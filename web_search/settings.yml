@@ -1,0 +1,15 @@
+# SearXNG configuration for local Omni-BI web search.
+# Full reference: https://docs.searxng.org/admin/settings/
+
+use_default_settings: true
+
+search:
+  safe_search: 1
+  formats:
+    - html
+    - json
+
+server:
+  limiter: false
+  public_instance: false
+  image_proxy: false
