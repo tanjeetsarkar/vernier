@@ -1,0 +1,130 @@
+# ARCHITECTURE.md — Omni-BI System Architecture
+
+## 1. Architectural Vision
+
+`omni-bi` is a **local-first, modular Hybrid Business Intelligence platform**. It unifies:
+- **Unstructured Intelligence** (news feeds, web pages, articles, notes) from `omni-g`'s vision.
+- **Structured Analytics** (CSV, Parquet, JSON, SQL datasets) required for quantitative BI.
+- **Bounded Agentic Research** (step/cost budgets, tool calling, streaming, human-in-the-loop approvals) distilled from `haas`.
+
+The core architectural thesis is **modularity through clean Python protocols, not through premature distributed infrastructure**. Every component runs inside a single Python process on Day 1, while preserving clean seam boundaries so storage, queues, and auth can scale independently when real usage demands it.
+
+## 2. The 5-Stage Hybrid BI Behavioral Loop
+
+Every feature in `omni-bi` maps to one of five core Business Intelligence behaviors:
+
+```mermaid
+flowchart TB
+    subgraph S1["Stage 1: Ingest & Normalize"]
+        I1["RSS / News Plugin"] --> N["Canonical Normalizer<br/>(SHA-256 Dedup + Provenance)"]
+        I2["Web URL Plugin"] --> N
+        I3["CSV / Parquet Plugin"] --> N
+    end
+
+    subgraph S2["Stage 2: Sense-Make & Model"]
+        N -->|"Unstructured"| DB1["SQLite Store<br/>(Docs + FTS5 + sqlite-vec + Entities/Edges)"]
+        N -->|"Structured"| DB2["DuckDB Engine<br/>(Columnar Tables + Schema Profiles)"]
+        N -->|"Raw Artifacts"| FS["Local Blob Store<br/>(data/blobs/)"]
+    end
+
+    subgraph S3["Stage 3: Investigate & Research (Simplified Harness)"]
+        Q["User Question / Thread"] --> H["Async Harness Loop<br/>(Step & Token Budgets)"]
+        H <-->|"Tool Calls"| T["Tools: duckdb_sql, doc_search,<br/>web_fetch, extract_entities"]
+        T <--> DB1
+        T <--> DB2
+        H <-->|"OpenAI-Compatible API"| LLM["Ollama / Cloud LLM"]
+    end
+
+    subgraph S4["Stage 4: Synthesize & Visualize"]
+        H -->|"ViewSpec JSON"| V["Visualizers<br/>(Chart, Table, Graph, Brief)"]
+        V -->|"SSE Stream"| UI["Thin Web Workbench<br/>(Chat + Data + Viz Canvas)"]
+    end
+
+    subgraph S5["Stage 5: Decide & Act"]
+        H -->|"Decision Record"| DEC["Auditable Decision<br/>(Options, Evidence, Confidence)"]
+        DEC -->|"Action Plugin"| GATE["HITL Approval Gate"]
+        GATE -->|"Approved"| ACT["Webhook / Export / Monitor"]
+    end
+```
+
+### Behavioral Responsibilities
+1. **Ingest & Normalize:** Converts any external source into either a `Document` (unstructured text + metadata) or a `Dataset` (structured table registered in DuckDB). Computes a SHA-256 `content_hash` to guarantee idempotent ingestion.
+2. **Sense-Make & Model:** Indexes documents in SQLite FTS5 (lexical) and `sqlite-vec` (semantic embeddings), optionally extracts `Entity` and `Edge` triples, and profiles `Dataset` schemas (column types, row counts, null rates, min/max/sample values) so the LLM understands the data before writing SQL.
+3. **Investigate & Research:** Runs an iterative, bounded `asyncio` tool-calling loop (`Harness`). The agent plans queries, joins insights across structured DuckDB tables and unstructured SQLite documents, fetches live web data when local context is stale, and cites exact source IDs.
+4. **Synthesize & Visualize:** Emits declarative `ViewSpec` objects (ECharts config, data table, entity graph, or Markdown decision brief) attached to the run. The frontend renders specs dynamically without hardcoding domain-specific dashboards.
+5. **Decide & Act:** Captures a structured `Decision` record linked to supporting evidence (`Document` IDs, SQL query snapshots, `ViewSpec` IDs). Any side-effecting `Action` plugin pauses at an explicit Human-in-the-Loop (HITL) approval gate before executing.
+
+## 3. System Components & Boundaries
+
+### 3.1 Core Layer (`src/omni_bi/`)
+- **`models.py`**: Single source of truth for all Pydantic v2 domain schemas.
+- **`config.py`**: Environment-driven settings via `pydantic-settings` (`.env` support for LLM base URL, API key, model names, data directory, default run budgets).
+- **`store/base.py`**: Abstract `MetadataStore` and `AnalyticsStore` protocols. No component outside `store/` may issue raw SQLite or DuckDB driver calls.
+
+### 3.2 Embedded Storage Layer (`src/omni_bi/store/`)
+- **`sqlite_store.py` (`data/omni.db`)**:
+  - Transactional state: `threads`, `runs`, `run_events`, `approvals`, `decisions`, `view_specs`.
+  - Knowledge store: `documents` (with `content_hash` unique constraint), `documents_fts` (FTS5 virtual table), `document_chunks_vec` (`sqlite-vec` embeddings), `entities`, and `edges` (lightweight knowledge graph).
+  - Configured with `WAL` journal mode, foreign keys enabled, and busy timeout.
+- **`duckdb_store.py` (`data/analytics.duckdb`)**:
+  - Registers ingested CSV, Parquet, and JSON files as queryable tables inside a dedicated `datasets` schema.
+  - Generates automatic `DatasetProfile` summaries (columns, types, row count, sample rows) stored in SQLite metadata.
+  - Executes LLM-generated analytical SQL in strict read-only mode with timeout and row limits.
+- **Blob Store (`data/blobs/`)**:
+  - Stores raw downloaded files (original CSV/Parquet, raw HTML snapshots, exported reports) addressed by SHA-256 hash.
+
+### 3.3 Simplified Harness (`src/omni_bi/harness/`)
+Distilled from `haas` into three focused modules:
+- **`llm.py`**: Thin wrapper over the `openai` Python SDK (`AsyncOpenAI`), supporting Ollama (`http://localhost:11434/v1`) and any OpenAI-compatible cloud provider via config. Supports chat completions with tool calling and embeddings.
+- **`events.py`**: In-process `EventBus` that persists every `RunEvent` to SQLite (with monotonic `seq` numbers) and fans out live events to SSE subscribers. Supports gapless replay via `Last-Event-ID`.
+- **`engine.py`**: The bounded `HarnessEngine`:
+  - Loads thread history and enabled tool definitions from `PluginRegistry`.
+  - Executes the loop: `LLM call -> tool dispatch -> budget check -> event emit`.
+  - Enforces hard limits: `max_steps` (default 12), `max_total_tokens` (default 64,000), `timeout_seconds` (default 180).
+  - Implements **HITL Pause/Resume**: when a tool or action has `requires_approval=True`, the engine persists an `ApprovalRequest`, sets run status to `awaiting_approval`, emits an `approval_required` SSE event, and exits cleanly. When the user approves via API, the engine resumes execution from the persisted state.
+
+### 3.4 Plugin System (`src/omni_bi/plugins/`)
+Four Python `Protocol` interfaces auto-discovered by `PluginRegistry`:
+- **`Ingestor`**: External source -> `Document` / `Dataset`.
+- **`Tool`**: Callable by the LLM during a `Run` -> structured JSON + optional citations.
+- **`Visualizer`**: Data/analysis payload -> declarative `ViewSpec`.
+- **`Action`**: Side-effecting real-world operation -> `ActionResult` (HITL-gated by default).
+- **Optional MCP Bridge (`mcp_adapter.py`)**: Wraps external Model Context Protocol (MCP) servers as standard `Tool` plugins so existing `omni-g` MCP plugins remain usable without requiring MCP for native plugins.
+
+### 3.5 API & Thin Frontend (`api/` + `web/`)
+- **FastAPI (`api/`)**: Exposes versioned REST endpoints (`/v1/*`) and Server-Sent Events (`/v1/runs/{run_id}/stream`). In production/local single-binary mode, FastAPI serves the built `web/dist` static bundle directly on one port (`http://localhost:8000`).
+- **Web Workbench (`web/`)**: Vite + React + TypeScript app organized into four panels:
+  1. **Sources & Datasets:** Upload CSV/Parquet, add URLs/RSS feeds, inspect schema profiles.
+  2. **Research Thread:** Chat interface with live collapsible tool-call trace (from SSE) and inline HITL Approve/Reject cards.
+  3. **Visual Canvas:** Dynamic renderer for `ViewSpec` artifacts (ECharts, TanStack Table, React Flow, Markdown Briefs) with pin-to-board support.
+  4. **Decisions Log:** Auditable history of decisions, linked evidence, and executed actions.
+
+## 4. API Surface Summary
+
+| Method & Path | Purpose |
+| :--- | :--- |
+| `POST /v1/ingest` | Run an `Ingestor` plugin (URL, RSS feed, or file upload) and persist normalized data |
+| `GET /v1/documents` | List or search ingested documents (hybrid FTS5 + vector query) |
+| `GET /v1/datasets` | List registered DuckDB datasets and their profiled schemas |
+| `POST /v1/threads` | Create a new research thread |
+| `POST /v1/threads/{id}/runs` | Start a bounded harness run on a thread |
+| `GET /v1/runs/{id}/stream` | SSE stream of typed `RunEvent`s (supports `Last-Event-ID` replay) |
+| `POST /v1/runs/{id}/cancel` | Cooperatively cancel an active run |
+| `POST /v1/approvals/{id}/decide` | Approve or reject a paused HITL action and resume the run |
+| `GET /v1/decisions` | List saved `Decision` records with linked `ViewSpec`s and sources |
+| `GET /v1/plugins` | List discovered plugins, schemas, and enabled/disabled status |
+
+## 5. Security & Reliability Model (v1)
+
+- **Read-Only Analytical SQL:** `duckdb_sql` parses/validates SQL and runs against a read-only connection so prompt injection in scraped web pages cannot mutate or drop datasets.
+- **Prompt Injection Boundary:** Scraped web/news text returned by `doc_search` or `web_fetch` is wrapped in explicit data delimiters and never concatenated into system instructions.
+- **No Unapproved Side Effects:** `Action` plugins cannot execute without an approved `ApprovalRequest` record bound to a SHA-256 digest of the exact action arguments.
+- **Deterministic Replay:** Every run event, tool input/output, and SQL query is stored in SQLite, making any BI conclusion fully auditable and reproducible.
+
+## 6. Evolution & Scaling Path
+
+| Stage | Trigger to Advance | What Changes (Interfaces Stay Identical) |
+| :--- | :--- | :--- |
+| **Stage 1: Local Base (v1)** | Default starting state | Single Python process, SQLite (`FTS5` + `sqlite-vec`), DuckDB, local `data/blobs/`, in-process `asyncio` harness. |
+| **Stage 2: Scheduled & Heavy Ingest (v2)** | Automated background crawlers, 100+ RSS/web monitors, or slow LLM batch extraction | Add lightweight worker queue (`TaskIQ` or `Huey`) for `Ingestor` jobs and scheduled `Monitor` rules. Interactive harness stays fast in FastAPI. |
+| **Stage 3: Multi-User / Team Scale (v3)** | Multiple concurrent users, >50 GB datasets, or enterprise compliance needs | Swap `SQLiteStore` -> `PostgresStore` (`pgvector` + optional RLS), `data/blobs/` -> S3/MinIO, add OIDC auth middleware, and optionally externalize workers. |
