@@ -27,8 +27,8 @@ pytestmark = pytest.mark.live
 
 async def test_live_hybrid_scenario(tmp_path: Path) -> None:
     settings = Settings(omni_data_dir=tmp_path / "data")
-    if settings.llm_provider != "openai":
-        pytest.skip("LLM_PROVIDER must be 'openai' (an OpenAI-compatible endpoint) for live runs")
+    if settings.llm_provider == "mock":
+        pytest.skip("Live runs require an OpenAI-compatible endpoint or OpenRouter, not mock")
     services = await build_services(settings)
     try:
         await services.ingest("local_dataset", {"path": str(FIXTURES / "sample_sales.csv")})

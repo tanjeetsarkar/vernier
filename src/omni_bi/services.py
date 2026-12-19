@@ -111,12 +111,26 @@ def build_llm(settings: Settings) -> LLMClient:
         return MockLLMClient(
             embedding_dim=settings.embedding_dim, delay_ms=settings.omni_mock_delay_ms
         )
+
+    base_url = settings.llm_base_url
+    api_key = settings.llm_api_key
+    expected_embedding_dim = None
+    if settings.llm_provider == "openrouter":
+        api_key = api_key.strip()
+        if api_key in {"", "ollama"}:
+            raise ValueError(
+                "LLM_PROVIDER=openrouter requires an OpenRouter API key in LLM_API_KEY"
+            )
+        base_url = "https://openrouter.ai/api/v1"
+        expected_embedding_dim = settings.embedding_dim
+
     return OpenAILLMClient(
-        settings.llm_base_url,
-        settings.llm_api_key,
+        base_url,
+        api_key,
         settings.llm_model,
         settings.embedding_model,
         settings.llm_timeout_seconds,
+        expected_embedding_dim=expected_embedding_dim,
     )
 
 
@@ -134,6 +148,7 @@ async def build_services(
     search: SearchProvider | None = None,
     registry: PluginRegistry | None = None,
 ) -> Services:
+    llm = llm or build_llm(settings)
     settings.ensure_dirs()
     registry = registry or PluginRegistry.discover(settings)
     if settings.mcp_enabled:
@@ -145,7 +160,7 @@ async def build_services(
         store=SQLiteStore(settings.sqlite_path, embedding_dim=settings.embedding_dim),
         analytics=DuckDBAnalyticsStore(settings.duckdb_path),
         blobs=LocalBlobStore(settings.blob_dir),
-        llm=llm or build_llm(settings),
+        llm=llm,
         fetcher=fetcher
         or SafeFetcher(
             max_bytes=settings.fetch_max_bytes, timeout_seconds=settings.fetch_timeout_seconds

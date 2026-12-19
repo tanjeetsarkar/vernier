@@ -81,11 +81,14 @@ class OpenAILLMClient:
         model: str,
         embedding_model: str,
         timeout_seconds: float = 120.0,
+        *,
+        expected_embedding_dim: int | None = None,
     ) -> None:
         from openai import AsyncOpenAI
 
         self.model = model
         self.embedding_model = embedding_model
+        self._expected_embedding_dim = expected_embedding_dim
         self._client = AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=timeout_seconds)
 
     async def chat(self, messages: list[Message], tools: list[dict[str, Any]]) -> ChatResponse:
@@ -122,7 +125,15 @@ class OpenAILLMClient:
             result = await self._client.embeddings.create(model=self.embedding_model, input=texts)
         except openai.OpenAIError as exc:
             raise LLMError(f"embedding provider error: {type(exc).__name__}") from exc
-        return [list(item.embedding) for item in result.data]
+        vectors = [list(item.embedding) for item in result.data]
+        if self._expected_embedding_dim is not None:
+            for vector in vectors:
+                if len(vector) != self._expected_embedding_dim:
+                    raise LLMError(
+                        f"embedding model returned {len(vector)} dimensions; "
+                        f"expected EMBEDDING_DIM={self._expected_embedding_dim}"
+                    )
+        return vectors
 
 
 class MockTurn(BaseModel):

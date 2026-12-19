@@ -48,11 +48,26 @@ uv sync
 uv run omni-bi serve                           # open http://localhost:8000
 ```
 
-To use a cloud model, set these in `.env`:
+For a generic OpenAI-compatible endpoint, keep `LLM_PROVIDER=openai` and set these in `.env`:
 - `LLM_BASE_URL`, for example `https://api.openai.com/v1`
 - `LLM_API_KEY`
 - `LLM_MODEL`
 - `EMBEDDING_MODEL` and `EMBEDDING_DIM`, which must match the embedding model's output size
+
+### Use OpenRouter
+Create an [OpenRouter API key](https://openrouter.ai/settings/keys) and set the following in `.env`, replacing the Ollama values:
+
+```dotenv
+LLM_PROVIDER=openrouter
+LLM_API_KEY=<your OpenRouter API key>
+LLM_MODEL=openai/gpt-4.1-mini
+EMBEDDING_MODEL=openai/text-embedding-3-small
+EMBEDDING_DIM=1536
+```
+
+Restart `uv run omni-bi serve`. You don't need Ollama for this setup: chat and embeddings both use `https://openrouter.ai/api/v1`, regardless of `LLM_BASE_URL`. You can choose a different [tool-capable chat model](https://openrouter.ai/models?supported_parameters=tools) or [embedding model](https://openrouter.ai/api/v1/embeddings/models); match `EMBEDDING_DIM` to the embedding model's output size.
+
+If you're switching embedding models, set `OMNI_DATA_DIR` to a new directory and re-ingest your sources there. Existing document vectors aren't compatible with a different model, even if the dimensions match. OpenRouter receives prompts, relevant context (including tool results), and text being embedded. Use a local model if this data must stay on your machine.
 
 ### Try it without a model (demo mode)
 A scripted demo model replays a fixed investigation, which is useful for learning the UI:
@@ -288,9 +303,9 @@ All settings are read from environment variables or `.env`. See `.env.example` f
 | `OMNI_DATA_DIR` | `data` | Folder for `omni.db`, `analytics.duckdb`, `blobs/` and `exports/`. |
 | `OMNI_API_KEY` | *(unset)* | If set, every API call must send it in `X-API-Key`. |
 | `OMNI_HOST` / `OMNI_PORT` | `127.0.0.1` / `8000` | Bind address for `serve`. |
-| `LLM_PROVIDER` | `openai` | `openai` (any OpenAI-compatible endpoint) or `mock` (scripted demo model). |
-| `LLM_BASE_URL` | `http://localhost:11434/v1` | Model endpoint (Ollama by default). |
-| `LLM_API_KEY` | `ollama` | Model API key. |
+| `LLM_PROVIDER` | `openai` | `openai` (configurable OpenAI-compatible endpoint), `openrouter` (hosted OpenRouter API), or `mock` (scripted demo model). |
+| `LLM_BASE_URL` | `http://localhost:11434/v1` | Endpoint for `openai` mode. OpenRouter uses `https://openrouter.ai/api/v1` instead. |
+| `LLM_API_KEY` | `ollama` | Model API key. Required when selecting `openrouter`. |
 | `LLM_MODEL` | `qwen2.5:3b` | Chat model with tool calling. |
 | `LLM_TIMEOUT_SECONDS` | `120` | Per-call model timeout. |
 | `EMBEDDING_MODEL` / `EMBEDDING_DIM` | `nomic-embed-text` / `768` | Embedding model for semantic search; the dimension must match the model. |
@@ -318,7 +333,8 @@ All settings are read from environment variables or `.env`. See `.env.example` f
 | Symptom | Likely cause and fix |
 | :--- | :--- |
 | The page shows `{"detail":"Not Found"}` at `/` | The UI is not built. Run `cd web && npm install && npm run build`, then restart `serve`. |
-| A run fails immediately with a connection error | The model endpoint is unreachable. Check `LLM_BASE_URL` and that Ollama is running (`ollama list`). |
+| A run fails immediately with a connection error | The model endpoint is unreachable. For Ollama, check `LLM_BASE_URL` and that Ollama is running (`ollama list`). For OpenRouter, check connectivity to `openrouter.ai`. |
+| OpenRouter reports an authentication or model error | Check your OpenRouter key in `LLM_API_KEY`, your account's access to the selected models, and the IDs in `LLM_MODEL` and `EMBEDDING_MODEL`. |
 | Every request returns 401 | `OMNI_API_KEY` is set. Click **🔑 API key** and enter it. |
 | The source plan says no dataset matches | Your question doesn't mention column names or values. Name the measure or slice (e.g. "revenue by region"), or check the dataset profile. |
 | Documents are not found by meaning | Semantic search needs an embedding model. Check `EMBEDDING_MODEL`, and that `EMBEDDING_DIM` matches its output. |

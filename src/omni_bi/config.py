@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     omni_host: str = "127.0.0.1"
     omni_port: int = 8000
 
-    llm_provider: Literal["openai", "mock"] = "openai"
+    llm_provider: Literal["openai", "openrouter", "mock"] = "openai"
     llm_base_url: str = "http://localhost:11434/v1"
     llm_api_key: str = "ollama"
     llm_model: str = "qwen2.5:3b"

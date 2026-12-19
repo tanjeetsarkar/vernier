@@ -51,6 +51,7 @@ cd web && npm run dev
 ```
 
 Use a real model by dropping `LLM_PROVIDER=mock` and running Ollama (`ollama pull qwen2.5:3b nomic-embed-text`).
+For hosted models, follow the [OpenRouter setup](user_guide.md#use-openrouter) instead.
 
 **npm scripts** (`web/package.json`):
 
@@ -94,7 +95,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/store/sql_guard.py` | Static SQL validator (single `SELECT`/`WITH`; no DDL/DML/`COPY`/`ATTACH`/…). |
 | `omni_bi/store/blob_store.py` | Content-addressed `data/blobs/<sha256>`. |
 | `omni_bi/harness/__init__.py` | Harness package. |
-| `omni_bi/harness/llm.py` | `LLMClient` protocol, OpenAI-compatible client, `MockLLMClient`, hashing embedder. |
+| `omni_bi/harness/llm.py` | `LLMClient` protocol, OpenAI-compatible client (also used for OpenRouter), `MockLLMClient`, hashing embedder. |
 | `omni_bi/harness/events.py` | `EventBus` (persist then fan out), SSE serialization, `StepRecorder`. |
 | `omni_bi/harness/intents.py` | Tokenization and keyword intent detection. |
 | `omni_bi/harness/probes.py` | Dataset, document and web probes used by routing. |
@@ -432,7 +433,7 @@ If `OMNI_API_KEY` is set, add `-H "X-API-Key: $KEY"` to every call.
 | Unit | `tests/unit/` | `uv run pytest tests/unit` | Models, stores, SQL guard, egress/SSRF, registry, routing, MCP adapter, CLI, docs sync. |
 | Integration | `tests/integration/` | `uv run pytest tests/integration` | Full API runs with the mock model: SSE replay, HITL approve/reject, budgets, cancel, recovery, and the hybrid BI scenario. |
 | Contract | `tests/integration/test_web_contract.py` | (part of pytest) | Backend event shapes still match the UI fixture. |
-| Live | `tests/integration/test_live_llm.py` | `uv run pytest -m live` | The scenario works against a real model (Ollama). |
+| Live | `tests/integration/test_live_llm.py` | `uv run pytest -m live` | The scenario works against a configured real model (e.g. Ollama or OpenRouter). |
 | UI unit | `web/src/**/*.test.ts` | `cd web && npm test` | The timeline reducer against the real event log. |
 | End-to-end | `web/e2e/workbench.spec.ts` | `cd web && npm run build && npm run e2e` | Upload → ask → live steps → chart → approve → cited answer → decision log. |
 | Guide screenshots | `web/e2e/guide.shots.ts` | `cd web && npm run build && npm run screenshots` | The guides' images match the current UI. |
@@ -446,7 +447,7 @@ If `OMNI_API_KEY` is set, add `-H "X-API-Key: $KEY"` to every call.
 
 When the script runs out, the model answers "No further steps scripted."
 
-Shared fixtures live in `tests/conftest.py`: `settings`, `store`, `analytics`, `services`, `fake_search` and `fetch_routes`. Tests never touch the network: `fetch_routes` serves URLs offline.
+Shared fixtures live in `tests/conftest.py`: `settings`, `store`, `analytics`, `services`, `fake_search` and `fetch_routes`. The default suite runs offline: `fetch_routes` serves URLs, and `tests/unit/test_llm.py` exercises OpenRouter requests through the real SDK with a mock HTTP transport. The opt-in live test sends fixture data and prompts to the configured model.
 
 ## 13. Configuration for developers
 

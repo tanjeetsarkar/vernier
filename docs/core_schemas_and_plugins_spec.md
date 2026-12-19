@@ -436,7 +436,8 @@ Public web search is used only when a provider is configured (`WEB_SEARCH_PROVID
 - **SQLite tables:** adds `meta` (schema version) and `workspace_settings`.
 - **Store modules:** `sqlite_store.py` is composed from `sqlite_base.py`, `sqlite_knowledge.py`, `sqlite_runs.py`, and `sqlite_approvals.py`. `sql_guard.py` holds the DuckDB read-only validator.
 - **Harness modules:** `engine.py` is split into `runner.py` (run lifecycle), `dispatch.py` (tool dispatch and HITL), `prompts.py`, `routing.py`, `intents.py`, and `probes.py`.
-- **Settings:** adds `LLM_PROVIDER` (`openai` | `mock`), `OMNI_MOCK_SCRIPT`, `OMNI_MOCK_DELAY_MS`, `DEFAULT_MAX_TOOL_CALLS`, `ROUTE_SEMANTIC_MAX_DISTANCE`, `WEB_SEARCH_PROVIDER`/`WEB_SEARCH_URL`/`WEB_SEARCH_MAX_RESULTS`, `UPLOAD_MAX_BYTES`, `OMNI_PLUGIN_DIRS`, `MCP_ENABLED`, and `MCP_SERVERS_JSON`. All are listed in `.env.example`.
+- **Settings:** adds `LLM_PROVIDER` (`openai` | `openrouter` | `mock`), `OMNI_MOCK_SCRIPT`, `OMNI_MOCK_DELAY_MS`, `DEFAULT_MAX_TOOL_CALLS`, `ROUTE_SEMANTIC_MAX_DISTANCE`, `WEB_SEARCH_PROVIDER`/`WEB_SEARCH_URL`/`WEB_SEARCH_MAX_RESULTS`, `UPLOAD_MAX_BYTES`, `OMNI_PLUGIN_DIRS`, `MCP_ENABLED`, and `MCP_SERVERS_JSON`. All are listed in `.env.example`.
+- **OpenRouter:** `LLM_PROVIDER=openrouter` uses `https://openrouter.ai/api/v1` for chat and embeddings, requires `LLM_API_KEY`, and checks embedding vector lengths against `EMBEDDING_DIM`. `LLM_BASE_URL` remains configurable in `openai` mode.
 
 ### 6.4 Plugin additions
 - `web_search` (Tool): uses SearXNG and is unavailable unless configured and opted in. Results are leads only; the model must `web_fetch` a page before citing it.
