@@ -57,10 +57,12 @@ uv run pytest -m live                 # real model scenario (needs Ollama)
 cd web && npm run lint && npm test && npm run build && npm run e2e   # e2e needs: npx playwright install chromium
 ```
 
-`pytest` also checks the documentation (`tests/unit/test_docs.py`): links must resolve, and every event type, setting, and API route must be documented.
+`pytest` also checks the documentation (`tests/unit/test_docs.py`): links must resolve; every event type, setting, and API route must be documented; and the user/developer guides must cover every setting, plugin, CLI command, module, and screenshot (their code examples are executed). After UI changes, refresh the guide screenshots with `cd web && npm run build && npm run screenshots`. Enable the guide-sync commit hook once per clone with `git config core.hooksPath .githooks`.
 
 ## Documentation
 
+- [docs/user_guide.md](docs/user_guide.md): **start here as a user.** Illustrated walkthrough of the workbench, live activity timeline, approvals, decisions, configuration, and troubleshooting.
+- [docs/developer_guide.md](docs/developer_guide.md): **start here as a developer.** Setup, codebase map, how a question flows, writing plugins, testing, and keeping the guides in sync.
 - [agents.md](agents.md): operating manual, v1 guardrails, repo layout, and verification commands for coding agents.
 - [docs/architecture.md](docs/architecture.md): the 5-stage BI loop, module boundaries, source routing, the live activity timeline, and the API.
 - [docs/technical_glossary_and_decisions.md](docs/technical_glossary_and_decisions.md): every concept in v1 vs. future state, with upgrade triggers.

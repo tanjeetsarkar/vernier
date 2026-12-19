@@ -9,7 +9,8 @@
     "typecheck": "tsc -b",
     "lint": "oxlint src e2e",
     "test": "vitest run",
-    "e2e": "playwright test",
+    "e2e": "playwright test --project=e2e",
+    "screenshots": "E2E_MOCK_DELAY_MS=900 playwright test --project=guide",
     "preview": "vite preview"
   },
   "dependencies": {

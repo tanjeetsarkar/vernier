@@ -13,7 +13,7 @@ Execute these milestones strictly in order. Do not begin the next milestone unti
 | M4 Web workbench | Done | `web`: `npm run lint && npm test && npm run build`, `npm run e2e` (Playwright, mock LLM) |
 | M5 Hybrid scenario + MCP | Done | `tests/integration/test_hybrid_bi_scenario.py`, `tests/unit/test_mcp_adapter.py`, `uv run pytest -m live` (Ollama) |
 
-The documentation itself is checked by `tests/unit/test_docs.py`, which verifies that links resolve and that every event type, setting, and route is documented. Contract changes made during implementation are recorded in `core_schemas_and_plugins_spec.md` §6.
+The documentation itself is checked by `tests/unit/test_docs.py`, which verifies that links resolve and that every event type, setting, and route is documented. The [user guide](user_guide.md) and [developer guide](developer_guide.md) are held in sync with the code by the same tests (settings, plugins, CLI, step vocabulary, module map, npm scripts, screenshots, runnable examples) and by `.githooks/commit-msg`; screenshots are regenerated with `cd web && npm run screenshots`. Contract changes made during implementation are recorded in `core_schemas_and_plugins_spec.md` §6.
 
 ## Milestone 0: Project Skeleton & Config Foundation
 

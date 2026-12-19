@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Rejects commits that change user-facing code without touching the guides.
+# Enable once per clone:  git config core.hooksPath .githooks
+# Opt out per commit with a trailer explaining why, e.g.:
+#   Guides-not-needed: internal refactor, no behaviour change
+set -euo pipefail
+
+msg_file="$1"
+staged=$(git diff --cached --name-only --diff-filter=ACMRD)
+
+user_facing=$(printf '%s\n' "$staged" | grep -E \
+  '^(src/omni_bi/(api|plugins|harness)/|src/omni_bi/(config|cli|models)\.py$|web/src/|\.env\.example$)' \
+  | grep -vE '(\.test\.ts|__fixtures__/)' || true)
+guides=$(printf '%s\n' "$staged" | grep -E '^docs/(user|developer)_guide\.md$' || true)
+
+if [[ -n "$user_facing" && -z "$guides" ]] && ! grep -qiE '^Guides-not-needed: *[^ ]' "$msg_file"; then
+  cat >&2 <<MSG
+commit-msg: user-facing files changed but neither guide was updated:
+$(printf '  %s\n' $user_facing)
+
+Update docs/user_guide.md and/or docs/developer_guide.md (and run
+'cd web && npm run build && npm run screenshots' if the UI changed), or add a
+trailer to the commit message explaining why no guide change is needed:
+
+  Guides-not-needed: <reason>
+
+See docs/developer_guide.md §14.
+MSG
+  exit 1
+fi

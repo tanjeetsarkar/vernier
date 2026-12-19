@@ -1,0 +1,511 @@
+# Omni-BI Developer Guide
+
+This is the hands-on guide for working on Omni-BI: setting up, understanding how a question flows through the system, extending it with plugins, changing the UI, testing, and keeping the documentation true.
+
+It complements the reference documents:
+- [architecture.md](architecture.md): boundaries, the 5-stage loop and the scaling path.
+- [core_schemas_and_plugins_spec.md](core_schemas_and_plugins_spec.md): the exact contracts. §6 is as-built.
+- [technical_glossary_and_decisions.md](technical_glossary_and_decisions.md): v1 decisions and their upgrade triggers.
+- [implementation_roadmap.md](implementation_roadmap.md): milestones and status.
+- [user_guide.md](user_guide.md): end-user behaviour. Update it together with this guide.
+- [../agents.md](../agents.md): guardrails for coding agents.
+
+## Contents
+1. [Development setup](#1-development-setup)
+2. [Codebase map](#2-codebase-map)
+3. [How a question flows through the system](#3-how-a-question-flows-through-the-system)
+4. [Source routing internals](#4-source-routing-internals)
+5. [The harness: budgets, HITL, recovery](#5-the-harness-budgets-hitl-recovery)
+6. [Events and the activity timeline](#6-events-and-the-activity-timeline)
+7. [Writing plugins](#7-writing-plugins)
+8. [The MCP bridge](#8-the-mcp-bridge)
+9. [Storage layer](#9-storage-layer)
+10. [The web workbench](#10-the-web-workbench)
+11. [HTTP API walkthrough](#11-http-api-walkthrough)
+12. [Testing strategy](#12-testing-strategy)
+13. [Configuration for developers](#13-configuration-for-developers)
+14. [Keeping the guides in sync](#14-keeping-the-guides-in-sync)
+15. [Definition of done](#15-definition-of-done)
+16. [Troubleshooting for developers](#16-troubleshooting-for-developers)
+
+---
+
+## 1. Development setup
+
+```bash
+uv sync                                    # Python 3.12+ venv with dev tools (ruff, pyright, pytest)
+(cd web && npm install)                    # Node 20+
+(cd web && npx playwright install chromium)  # only for e2e and screenshots
+git config core.hooksPath .githooks        # enables the guide-sync commit check (§14)
+cp .env.example .env
+```
+
+Typical inner loop, using two terminals:
+
+```bash
+# terminal 1: backend (mock model, fast demo pacing)
+LLM_PROVIDER=mock OMNI_MOCK_SCRIPT=tests/fixtures/mock_script_northeast.json OMNI_MOCK_DELAY_MS=300 \
+  uv run omni-bi serve
+# terminal 2: UI with hot reload on http://localhost:5173 (proxies /v1 to :8000)
+cd web && npm run dev
+```
+
+Use a real model by dropping `LLM_PROVIDER=mock` and running Ollama (`ollama pull qwen2.5:3b nomic-embed-text`).
+
+**npm scripts** (`web/package.json`):
+
+| Script | What it does |
+| :--- | :--- |
+| `dev` | Vite dev server with hot reload; proxies `/v1` and `/healthz` to `OMNI_API_URL` (default `http://127.0.0.1:8000`). |
+| `build` | Type-checks (`tsc -b`) and builds to `web/dist`, which FastAPI serves. |
+| `typecheck` | `tsc -b` only. |
+| `lint` | `oxlint src e2e`. |
+| `test` | Vitest unit tests (`src/**/*.test.ts`). |
+| `e2e` | Playwright behavioural test against a real backend with a mock model. |
+| `screenshots` | Regenerates every guide screenshot into `docs/images/` (§14). |
+| `preview` | Serves the built bundle with Vite. |
+
+## 2. Codebase map
+
+Every module has a docstring stating its single responsibility. `tests/unit/test_docs.py` fails if a module or component is missing from this map.
+
+### Backend (`src/omni_bi/`)
+
+| Module | Responsibility |
+| :--- | :--- |
+| `omni_bi/__init__.py` | Package version. |
+| `omni_bi/cli.py` | Typer CLI: `serve`, `ingest`, `plugins`, `schema`, `version`. |
+| `omni_bi/config.py` | `Settings` (pydantic-settings), `McpServerConfig`, data-dir paths. |
+| `omni_bi/models.py` | Canonical Pydantic models, event types and payload models. This is the single source of truth. |
+| `omni_bi/services.py` | Composition root: builds stores, LLM, fetcher, search and the plugin registry; `context()` builds a `PluginContext`; `ingest()`. |
+| `omni_bi/knowledge.py` | Document normalization, chunking, embedding and persistence. |
+| `omni_bi/redact.py` | Redaction for anything shown in the timeline, replay or logs. |
+| `omni_bi/net/__init__.py` | Network egress boundary package. |
+| `omni_bi/net/egress.py` | `SafeFetcher`: SSRF-safe HTTP. Every hop, including redirects, must resolve to a public IP. |
+| `omni_bi/net/search.py` | `SearchProvider` protocol, SearXNG client and `minimize_query`. |
+| `omni_bi/store/__init__.py` | Storage package. |
+| `omni_bi/store/base.py` | `MetadataStore`, `AnalyticsStore` and `BlobStore` protocols. Code outside `store/` depends only on these. |
+| `omni_bi/store/sqlite_store.py` | `SQLiteStore`, composed from the mixins below. |
+| `omni_bi/store/sqlite_base.py` | Connection, DDL and migrations (`meta` version), plus the `asyncio.to_thread` helper. |
+| `omni_bi/store/sqlite_knowledge.py` | Documents, hybrid FTS5 + sqlite-vec search (RRF), datasets, entities/edges. |
+| `omni_bi/store/sqlite_runs.py` | Threads, runs, ordered events, views and decisions. |
+| `omni_bi/store/sqlite_approvals.py` | Approvals (digest-bound, exactly-once) and workspace settings. |
+| `omni_bi/store/duckdb_store.py` | Dataset registration, profiling and guarded read-only SQL. |
+| `omni_bi/store/sql_guard.py` | Static SQL validator (single `SELECT`/`WITH`; no DDL/DML/`COPY`/`ATTACH`/…). |
+| `omni_bi/store/blob_store.py` | Content-addressed `data/blobs/<sha256>`. |
+| `omni_bi/harness/__init__.py` | Harness package. |
+| `omni_bi/harness/llm.py` | `LLMClient` protocol, OpenAI-compatible client, `MockLLMClient`, hashing embedder. |
+| `omni_bi/harness/events.py` | `EventBus` (persist then fan out), SSE serialization, `StepRecorder`. |
+| `omni_bi/harness/intents.py` | Tokenization and keyword intent detection. |
+| `omni_bi/harness/probes.py` | Dataset, document and web probes used by routing. |
+| `omni_bi/harness/routing.py` | `plan_sources`: builds and emits the source plan. |
+| `omni_bi/harness/prompts.py` | System prompt (including the plan hint) and message builders. |
+| `omni_bi/harness/engine.py` | `HarnessEngine`: the bounded loop, budgets and final synthesis. |
+| `omni_bi/harness/dispatch.py` | Runs one tool or action call as a visible, timed step; creates approval requests. |
+| `omni_bi/harness/runner.py` | `RunManager`: start, cancel, decide (exactly-once), and crash recovery. |
+| `omni_bi/plugins/__init__.py` | Plugin package. |
+| `omni_bi/plugins/protocols.py` | `Ingestor`, `Tool`, `Visualizer`, `Action`, `PluginContext`, `ToolResult` and `ToolBase`. |
+| `omni_bi/plugins/registry.py` | Discovery (built-ins, `OMNI_PLUGIN_DIRS`, entry points), validation and OpenAI tool schemas. |
+| `omni_bi/plugins/mcp_adapter.py` | Read-only MCP bridge (§8). |
+| `omni_bi/plugins/ingestors/__init__.py` | Built-in ingestors package. |
+| `omni_bi/plugins/ingestors/local_dataset.py` | CSV, Parquet or JSON file → profiled DuckDB table. |
+| `omni_bi/plugins/ingestors/rss_news.py` | RSS or Atom feed → deduplicated documents. |
+| `omni_bi/plugins/ingestors/web_url.py` | Public page → main-text document (trafilatura). |
+| `omni_bi/plugins/tools/__init__.py` | Built-in tools package. |
+| `omni_bi/plugins/tools/list_sources.py` | Inventory of datasets and documents. |
+| `omni_bi/plugins/tools/duckdb_sql.py` | Read-only SQL with a row cap and a timeout. |
+| `omni_bi/plugins/tools/doc_search.py` | Hybrid document search. |
+| `omni_bi/plugins/tools/web_fetch.py` | Fetches a URL seen in this run and stores it as a citeable document. |
+| `omni_bi/plugins/tools/web_search.py` | Opt-in public search with a minimized query; returns leads only. |
+| `omni_bi/plugins/tools/create_view.py` | Dispatches to a visualizer and persists the `ViewSpec`. |
+| `omni_bi/plugins/tools/record_decision.py` | Persists a `Decision`. Evidence must have been observed in this run. |
+| `omni_bi/plugins/visualizers/__init__.py` | Built-in visualizers package. |
+| `omni_bi/plugins/visualizers/chart_spec.py` | Categories and series → ECharts option. |
+| `omni_bi/plugins/visualizers/table_spec.py` | Columns and rows → grid spec. |
+| `omni_bi/plugins/visualizers/graph_spec.py` | Nodes and edges → React Flow layout. |
+| `omni_bi/plugins/visualizers/brief_spec.py` | Cited Markdown. |
+| `omni_bi/plugins/actions/__init__.py` | Built-in actions package. |
+| `omni_bi/plugins/actions/export_report.py` | Decision brief → `data/exports/` (approval required). |
+| `omni_bi/plugins/actions/webhook.py` | Decision summary → `WEBHOOK_URL` (approval required). |
+| `omni_bi/api/__init__.py` | API package. |
+| `omni_bi/api/app.py` | `create_app`: `/v1` routers, `/healthz`, lifespan (recovery) and the SPA mount from `web/dist`. |
+| `omni_bi/api/deps.py` | `ServicesDep`, `RunManager` access and the optional `X-API-Key` check. |
+| `omni_bi/api/routes/__init__.py` | Route package. |
+| `omni_bi/api/routes/ingest.py` | `POST /v1/ingest` (URL plugins) and `POST /v1/ingest/upload` (files). |
+| `omni_bi/api/routes/documents.py` | List, search and get documents. |
+| `omni_bi/api/routes/datasets.py` | List and get datasets. |
+| `omni_bi/api/routes/threads.py` | Threads, and starting runs. |
+| `omni_bi/api/routes/runs.py` | Run status, events, SSE stream, views, approvals and cancel. |
+| `omni_bi/api/routes/approvals.py` | List approvals and decide on them. |
+| `omni_bi/api/routes/decisions.py` | Decision log, decision detail and view lookup. |
+| `omni_bi/api/routes/plugins.py` | Plugin catalogue with schemas and availability. |
+| `omni_bi/api/routes/workspace.py` | Workspace status and web-search opt-in. |
+
+### Frontend (`web/src/`)
+
+| File | Responsibility |
+| :--- | :--- |
+| `web/src/main.tsx` | React entry. |
+| `web/src/App.tsx` | Three-pane layout; owns runs, the selected run and the right-hand tabs. |
+| `web/src/api/types.ts` | TypeScript mirrors of the backend models and event payloads. |
+| `web/src/api/client.ts` | `api.*` REST calls, `apiKey`, `parseSseChunk` and `followRun` (fetch-based SSE with resume and back-off). |
+| `web/src/lib/timeline.ts` | Pure reducer: events → `RunView` (steps, plan, approvals, views, answer). |
+| `web/src/lib/useRun.ts` | Hook: follows a run's stream and exposes `decide` and `cancel`. |
+| `web/src/lib/citations.ts` | `linkCitations`: evidence IDs → `#cite-<id>` links. |
+| `web/src/components/WorkspaceBar.tsx` | Header: model, web-search opt-in and API key. |
+| `web/src/components/SourcesPanel.tsx` | Upload, URL/RSS ingest, dataset profiles and documents. |
+| `web/src/components/ThreadChat.tsx` | Prompt box, example questions and the run list. |
+| `web/src/components/RunCard.tsx` | One run: status, the "Now:" banner, timeline and answer. |
+| `web/src/components/ActivityTimeline.tsx` | Step rows, source plan and expandable request/result/evidence. |
+| `web/src/components/ApprovalCard.tsx` | Approve or reject, with an optional note. |
+| `web/src/components/CitedMarkdown.tsx` | Markdown with citation badges and the unverified-ID warning. |
+| `web/src/components/ViewCanvas.tsx` | `ViewCard` dispatcher by `ViewSpec.kind`, and the views list. |
+| `web/src/components/views/ChartView.tsx` | ECharts renderer. |
+| `web/src/components/views/TableView.tsx` | TanStack Table renderer. |
+| `web/src/components/views/GraphView.tsx` | React Flow renderer. |
+| `web/src/components/DecisionsLog.tsx` | Filterable decisions with evidence and linked views. |
+
+## 3. How a question flows through the system
+
+```mermaid
+sequenceDiagram
+    participant UI as Web workbench
+    participant API as FastAPI /v1
+    participant RM as RunManager
+    participant R as Router (routing/probes)
+    participant E as HarnessEngine
+    participant P as Plugins
+    participant S as SQLite / DuckDB
+    UI->>API: POST /v1/threads/{id}/runs {prompt}
+    API->>RM: start() → Run(queued)
+    API-->>UI: 202 Run
+    UI->>API: GET /v1/runs/{id}/stream (SSE)
+    RM->>E: run task (asyncio)
+    E->>R: plan_sources(prompt)
+    R->>S: probes (schemas, values, hybrid search)
+    R-->>UI: step_started / sources_planned / step_completed
+    loop until answer or budget
+        E->>E: LLM call (step kind "llm")
+        E->>P: tool call (step kind "tool")
+        P->>S: read-only SQL, search, persist views/decisions
+        P-->>UI: tool_call / tool_result / view_spec / decision_created
+    end
+    E-->>UI: approval_required (stream closes, run awaiting_approval)
+    UI->>API: POST /v1/approvals/{id}/decide {approved}
+    API->>RM: decide() → execute action exactly once → resume
+    E-->>UI: run_resumed … run_completed {final_answer, citations, unverified_ids}
+```
+
+The reference scenario (`tests/fixtures/mock_script_northeast.json`) produces this sequence. Every event is persisted with a gapless `seq` before it is broadcast:
+
+| Phase | Events |
+| :--- | :--- |
+| Start | `run_started {model, web_search, budget}` |
+| Routing | `step_started(routing)`, nested `step_started/completed(probe)` for documents and datasets, `sources_planned`, `step_completed(routing)` |
+| Each model turn | `step_started(llm)` → optional `thinking` → `step_completed(llm, "Next: duckdb_sql, doc_search")` |
+| Each tool | `step_started(tool)` → `tool_call` → `tool_result` (+ `view_spec` / `decision_created`) → `step_completed` |
+| Approval | `step_started(action, "Requesting approval…")` → `step_completed` → `approval_required` *(the stream closes)* |
+| Resume | `approval_resolved` → `run_resumed` → `step_started(action)` → `tool_call` → `tool_result` → `step_completed` |
+| Finish | `step_started(llm)` → `step_completed("Answer drafted")` → `run_completed` |
+
+The full recorded log is `web/src/lib/__fixtures__/northeast_events.json`.
+
+## 4. Source routing internals
+
+`harness/routing.py::plan_sources` runs before the first model call and is fully deterministic:
+
+1. **Intents** (`intents.py`): `detect_intents()` matches keyword sets (`INTENT_TERMS`) to produce `quantitative`, `explanatory`, `external` and `decision`. `terms()` extracts content words, with stop words removed.
+2. **Probes** (`probes.py`):
+   - `probe_datasets`: scores each dataset by overlap with table and column names and sample values. `_value_probe` then runs a bounded `COUNT(*)` over up to `MAX_VALUE_PROBE_COLUMNS` text columns, to confirm that values like "Northeast" really exist.
+   - `probe_documents`: hybrid search (`DOC_PROBE_LIMIT` hits). Lexical hits always count; semantic-only hits count only when `distance <= ROUTE_SEMANTIC_MAX_DISTANCE` (setting, default 0.55).
+   - `probe_web`: is web search effective (configured and opted in)? Web is selected for `external` intent, or when nothing in the workspace matches.
+   - MCP tools registered with origin `mcp` become `mcp` candidates.
+3. **Plan:** each candidate is a `SourceCandidate(source_id, kind, name, selected, reason, …)`. The router emits `sources_planned` and returns a `RoutingPlan`. `prompts.py` renders it as a ranked hint in the system prompt, and `ctx.private_terms` (dataset and column names) is filled in so `net/search.py::minimize_query` strips them from public web queries.
+
+**Tuning:**
+- Add vocabulary to `INTENT_TERMS`.
+- Adjust `ROUTE_SEMANTIC_MAX_DISTANCE`.
+- Add a probe for a new source kind: extend `SourceKind` in `models.py`, add `SOURCE_ICON` in `ActivityTimeline.tsx`, and add a test in `tests/unit/test_routing.py`.
+
+Every `reason` string is user-facing, so write it in plain English. Skipped reasons start with `Skipped:`.
+
+## 5. The harness: budgets, HITL, recovery
+
+- **Budgets** (`RunBudget`): `max_steps`, `max_total_tokens`, `max_tool_calls` and `timeout_seconds`. They are checked before every model call and tool dispatch. Time counts only while the run is active (`Run.active_ms`); waiting for approval doesn't count. When a budget is nearly exhausted, the engine performs one tool-less `synthesis` step.
+- **Evidence tracking:** `PluginContext.observed_ids` collects every ID a tool returned. `record_decision` refuses evidence that was not observed. `run_completed.unverified_ids` lists IDs cited in the answer that were never observed.
+- **HITL:** any plugin with `requires_approval=True` is never executed inline. `dispatch.py` persists an `ApprovalRequest` with `args_digest = sha256(canonical_json(args))`, emits `approval_required` and ends the segment. `RunManager.decide()` verifies the digest and claims execution atomically (`execution_status`: `not_started` → `running` → `succeeded`/`failed`), then resumes. A crash mid-action leaves the status `uncertain`, which is never retried automatically.
+- **Recovery:** on startup, `RunManager.recover()` marks runs that were `running` as `failed`. Runs that are `awaiting_approval` stay resumable.
+- **Cancellation:** `POST /v1/runs/{id}/cancel` cancels the task. The open step is closed with status `cancelled` and the run emits `run_cancelled`.
+- **Tool isolation:** each tool call runs under the `TOOL_TIMEOUT_SECONDS` setting. Exceptions become `ToolResult(ok=False)` and an `error` step, and the model sees the error and can adapt.
+
+## 6. Events and the activity timeline
+
+All user-visible progress goes through `StepRecorder` (`harness/events.py`):
+
+```python
+async with recorder.step("probe", "Matching the question to dataset columns and values") as step:
+    ...                                   # do the work
+    step.summary = "1 of 1 dataset(s) match"
+    step.details = [ActivityDetail(label="Datasets", value="sample_sales")]
+```
+
+This emits `step_started` and then `step_completed` with the status (`ok`, `error`, `skipped` or `cancelled`) and the duration. Details pass through `redact.py`.
+
+**Checklist for adding a new event type:**
+1. Add it to `EventType` in `models.py`, plus a payload model if needed. Add it to `STREAM_CLOSING_EVENTS` (also in `models.py`) if the SSE stream should close on it.
+2. Document it in [core_schemas_and_plugins_spec.md §6.1](core_schemas_and_plugins_spec.md#61-transparency-events-live-activity-timeline). `test_docs.py` enforces this.
+3. Mirror it in `web/src/api/types.ts` and handle it in `web/src/lib/timeline.ts::reduceEvent`.
+4. Regenerate the contract fixture with `OMNI_UPDATE_WEB_FIXTURE=1 uv run pytest tests/integration/test_web_contract.py`, then run `cd web && npm test`.
+5. If users can see it, update [user_guide.md §6](user_guide.md#6-watching-the-app-work) and regenerate the screenshots.
+
+## 7. Writing plugins
+
+A plugin is any object that satisfies one of the four protocols in `plugins/protocols.py`, exported from a module as `PLUGINS = [instance, ...]`. Discovery needs no edits to core code. Plugins are found in:
+
+1. **Built-in** modules under `omni_bi/plugins/{ingestors,tools,visualizers,actions}/`.
+2. `.py` files in any directory listed in `OMNI_PLUGIN_DIRS`.
+3. Installed packages exposing the `omni_bi.plugins` entry-point group:
+   ```toml
+   [project.entry-points."omni_bi.plugins"]
+   my_plugins = "my_package.omni_plugins"   # a module with PLUGINS, or a list/instance
+   ```
+
+The registry validates each plugin:
+- the name is unique and `[a-z0-9_]`;
+- `InputSchema` is a Pydantic model;
+- every action declares `requires_approval = True`.
+
+The model sees each tool's `description` and the JSON Schema generated from `InputSchema`.
+
+### 7.1 A complete tool
+
+The block below is executed by `tests/unit/test_docs.py`, so it must keep working. Drop it into a file in `OMNI_PLUGIN_DIRS` to try it.
+
+```python
+# example: tool plugin
+from pydantic import BaseModel, ConfigDict, Field
+
+from omni_bi.models import ActivityDetail
+from omni_bi.plugins.protocols import PluginContext, ToolBase, ToolResult
+
+
+class FreshnessInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # reject unknown arguments from the model
+
+    max_age_days: int = Field(default=30, ge=1, le=3650)
+
+
+class DatasetFreshnessTool(ToolBase):
+    name = "dataset_freshness"
+    description = "Report when each dataset was ingested, flagging ones older than max_age_days."
+    InputSchema = FreshnessInput
+    activity_label = "Checking how fresh the datasets are"  # shown live in the timeline
+
+    def describe_call(self, params: FreshnessInput) -> list[ActivityDetail]:
+        return [ActivityDetail(label="Max age (days)", value=str(params.max_age_days))]
+
+    async def execute(self, ctx: PluginContext, params: FreshnessInput) -> ToolResult:
+        datasets = await ctx.store.list_datasets()
+        rows = [{"id": d.id, "name": d.name, "ingested_at": d.ingested_at.isoformat()} for d in datasets]
+        return ToolResult(
+            ok=True,
+            data=rows,
+            citations=[d.id for d in datasets],  # makes the IDs citeable evidence
+            summary=f"{len(rows)} dataset(s) checked",  # the step's one-line outcome
+        )
+
+
+PLUGINS = [DatasetFreshnessTool()]
+```
+
+**`ToolBase` hooks** (all optional):
+
+| Hook | Use |
+| :--- | :--- |
+| `activity_label` | Plain-English progress text for the timeline. |
+| `describe_call(params)` | Allowlisted request details for the timeline. Never include secrets. |
+| `availability(settings)` | Return a reason string to disable the tool (shown in `omni-bi plugins`). |
+| `uses_web = True` | The tool is offered only when web search is effective for the workspace. |
+| `requires_approval = True` | Turns a tool into a HITL-gated action. |
+
+**`ToolResult` fields that matter:**
+- `summary` and `details` are what the user sees.
+- `citations` become evidence.
+- `view_spec` and `decision` are persisted and streamed.
+- `leads` are URLs the model may `web_fetch` next.
+- `ok=False` with `error` tells the model what went wrong.
+
+### 7.2 Actions
+Actions use the same shape as tools but **must** set `requires_approval = True`; `actions/webhook.py` is the reference. Make `execute` safe to call exactly once, and make its result `summary` describe the side effect ("Exported dec_….md").
+
+### 7.3 Ingestors
+Implement `name`, `description`, `InputSchema` and `async def ingest(ctx, params) -> IngestResult`.
+- Use `ctx.fetcher` for HTTP (SSRF-safe).
+- Use `omni_bi.knowledge` to persist documents: it hashes, deduplicates, chunks and embeds them.
+- Use `ctx.analytics` and `ctx.blobs` for tabular files.
+- Always set `source_uri` and `ingested_at` (provenance).
+
+If the ingestor should be reachable from the UI, wire it into `SourcesPanel.tsx`.
+
+### 7.4 Visualizers
+Implement `name`, `kind`, `description` and `InputSchema`, plus `build_spec(run_id, params) -> ViewSpec`; `visualizers/brief_spec.py` is the smallest example. `create_view` lists every visualizer's `description` to the model, so keep it a compact schema summary. A **new `kind`** also needs:
+- `ViewKind` in `models.py` and in `web/src/api/types.ts`;
+- a renderer under `web/src/components/views/`;
+- a `case` in `ViewCanvas.tsx` (unknown kinds fall back to JSON);
+- the views table in [user_guide.md §7](user_guide.md#7-views-charts-tables-graphs-briefs).
+
+### 7.5 Plugin safety rules
+- Never import `sqlite3` or `duckdb` in plugins. Go through `ctx.store`, `ctx.analytics` and `ctx.blobs`.
+- Treat fetched content as data: return it in `data` and never put it into instructions.
+- Keep `describe_call` and `details` free of secrets; `redact.py` is the last line of defence, not the first.
+- Add the plugin to the plugin table in [user_guide.md §13](user_guide.md#13-what-the-app-can-do-plugins). `test_docs.py` enforces this for built-ins.
+
+## 8. The MCP bridge
+
+`plugins/mcp_adapter.py` speaks MCP Streamable HTTP (JSON-RPC: `initialize` → `tools/list` → `tools/call`, with `Mcp-Session-Id` handling and JSON or SSE replies). Enable it with:
+
+```bash
+MCP_ENABLED=true
+MCP_SERVERS_JSON='[{"name":"news","url":"http://localhost:9000/mcp","allowed_tools":["search_news"],"timeout_seconds":20,"max_output_chars":8000,"headers":{}}]'
+```
+
+At start-up:
+- Each allowlisted tool is registered as `mcp_<server>_<tool>`, using the remote JSON Schema.
+- Tools annotated `readOnlyHint=false` or `destructiveHint=true` are refused.
+- Unreachable servers are skipped with a log line.
+
+MCP tools appear as 🔌 candidates in the source plan. Tests use an in-process transport (`tests/unit/test_mcp_adapter.py`).
+
+## 9. Storage layer
+
+| Store | File | Holds |
+| :--- | :--- | :--- |
+| `SQLiteStore` | `data/omni.db` (WAL) | documents + `documents_fts` (FTS5) + `document_chunks_vec` (sqlite-vec), datasets metadata, entities/edges, threads, runs, `run_events`, views, decisions, approvals, `workspace_settings`, `meta` (schema version) |
+| `DuckDBAnalyticsStore` | `data/analytics.duckdb` | One table per dataset. Queries run on a read-only connection after `sql_guard` validation, with a row cap and a timeout. |
+| `LocalBlobStore` | `data/blobs/<sha256>` | Raw uploaded or fetched files. |
+| exports | `data/exports/` | Briefs written by `export_report`. |
+
+All blocking I/O runs in `asyncio.to_thread`. A schema change requires:
+- bumping the version in `sqlite_base.py`, with an idempotent migration;
+- updating the DDL in the spec (§2, or §6 if it is an addition);
+- adding a store test.
+
+## 10. The web workbench
+
+The UI is a thin client. It never decides anything; it renders events and `ViewSpec`s.
+
+- **Data flow:** `followRun()` (fetch + `ReadableStream`) → `parseSseChunk()` → `reduceEvent()` → `RunView` → components. `useRun` re-follows the stream after `approval_required` closes it, and again after a decision. Replays are idempotent because the reducer ignores `seq <= lastSeq`.
+- **Why fetch, not `EventSource`:** fetch can send `X-API-Key`, and it handles named events and resume via `?after=`.
+- **Styling:** Tailwind v4 utility classes; there are no component libraries.
+- **Test IDs:** e2e tests and screenshots rely on `data-testid` attributes (`timeline-step` with `data-kind`/`data-status`, `source-plan`, `approval-card`, `run-status`, `now-doing`, `final-answer`, `citation`, `view-card`, `upload-input`, `prompt-input`, `web-toggle`, `decisions-log`, `decision-evidence`, …). Keep them when refactoring.
+
+![A live run in the workbench](images/run-in-progress.png)
+
+## 11. HTTP API walkthrough
+
+Interactive documentation is served at `/docs`, and `uv run omni-bi schema` exports the OpenAPI document.
+
+![OpenAPI docs](images/api-docs.png)
+
+To drive a whole investigation with `curl`, first start the mock server shown in §1, with the fixtures ingested:
+
+```bash
+B=http://127.0.0.1:8000/v1
+curl -s -X POST $B/ingest/upload -F file=@tests/fixtures/sample_sales.csv | jq '.datasets[0].name'
+curl -s -X POST $B/ingest/upload -F file=@tests/fixtures/sample_news.xml | jq '.documents | length'
+T=$(curl -s -X POST $B/threads -H 'content-type: application/json' -d '{"title":"Q3 dip"}' | jq -r .id)
+R=$(curl -s -X POST $B/threads/$T/runs -H 'content-type: application/json' \
+  -d '{"prompt":"Why did Q3 revenue dip in the Northeast region, visualize the monthly trend, and recommend whether to shift supplier allocation?"}' | jq -r .id)
+curl -sN $B/runs/$R/stream                           # live SSE; closes at approval_required
+A=$(curl -s $B/runs/$R/approvals | jq -r '.[0].id')
+curl -s -X POST $B/approvals/$A/decide -H 'content-type: application/json' -d '{"decision":"approved"}' | jq .status
+curl -sN "$B/runs/$R/stream?after=$(curl -s $B/runs/$R/events | jq '.[-1].seq')"   # resumes, ends at run_completed
+curl -s $B/runs/$R | jq '{status, final_answer}'
+```
+
+If `OMNI_API_KEY` is set, add `-H "X-API-Key: $KEY"` to every call.
+
+## 12. Testing strategy
+
+| Layer | Location | Command | What it proves |
+| :--- | :--- | :--- | :--- |
+| Unit | `tests/unit/` | `uv run pytest tests/unit` | Models, stores, SQL guard, egress/SSRF, registry, routing, MCP adapter, CLI, docs sync. |
+| Integration | `tests/integration/` | `uv run pytest tests/integration` | Full API runs with the mock model: SSE replay, HITL approve/reject, budgets, cancel, recovery, and the hybrid BI scenario. |
+| Contract | `tests/integration/test_web_contract.py` | (part of pytest) | Backend event shapes still match the UI fixture. |
+| Live | `tests/integration/test_live_llm.py` | `uv run pytest -m live` | The scenario works against a real model (Ollama). |
+| UI unit | `web/src/**/*.test.ts` | `cd web && npm test` | The timeline reducer against the real event log. |
+| End-to-end | `web/e2e/workbench.spec.ts` | `cd web && npm run build && npm run e2e` | Upload → ask → live steps → chart → approve → cited answer → decision log. |
+| Guide screenshots | `web/e2e/guide.shots.ts` | `cd web && npm run build && npm run screenshots` | The guides' images match the current UI. |
+| Static | — | `uv run ruff check . && uv run ruff format --check . && uv run pyright`; `cd web && npm run lint` | Lint, format and types. |
+
+**Mock model scripts** are JSON lists of turns: `{"content"?: str, "tool_calls": [{"name", "arguments"}], "delay_ms"?: int, "raise_error"?: str}`. Arguments may use placeholders that resolve against the store at run time:
+- `{{ds:<name>}}`: a dataset ID;
+- `{{doc:<title substring>}}`: a document ID;
+- `{{viz:last}}`: the latest view;
+- `{{dec:last}}`: the latest decision.
+
+When the script runs out, the model answers "No further steps scripted."
+
+Shared fixtures live in `tests/conftest.py`: `settings`, `store`, `analytics`, `services`, `fake_search` and `fetch_routes`. Tests never touch the network: `fetch_routes` serves URLs offline.
+
+## 13. Configuration for developers
+
+Every setting is documented with its default in [user_guide.md §15](user_guide.md#15-configuration-reference) and `.env.example`. To add a setting:
+1. Add the field to `Settings` in `config.py`.
+2. Add it to `.env.example` with a comment.
+3. Add a row to the user guide's configuration table.
+
+`test_docs.py` fails if step 2 or step 3 is missing. In tests, build settings with `Settings(_env_file=None, ...)`, or use the `settings` fixture.
+
+## 14. Keeping the guides in sync
+
+The guides are part of the product. **Any change to user-visible behaviour, configuration, plugins, CLI, API, events or the module layout must update the guides in the same commit.** Three mechanisms enforce this.
+
+**1. Automated doc checks** (`tests/unit/test_docs.py`, run by `uv run pytest`) fail when:
+
+| Check | Fails when… |
+| :--- | :--- |
+| Links | A relative link in `readme.md`, `agents.md` or `docs/*.md` is broken. |
+| Section anchors | A `#section` link points to a heading that no longer exists. |
+| Events and routes | An `EventType` or `/v1` route is missing from the spec or the architecture doc. |
+| Settings | A `Settings` field is missing from `.env.example` or the user guide's configuration table. |
+| Plugins | A built-in plugin is missing from the user guide. |
+| CLI | A CLI command is missing from the user guide. |
+| Step vocabulary | A `StepKind` or step status is missing from the user guide. |
+| Module map | A Python module under `src/omni_bi/` or a file under `web/src/` (excluding tests and fixtures) is missing from this guide's §2. |
+| npm scripts | A script in `web/package.json` is missing from this guide's §1. |
+| Screenshots | A guide references an image that `web/e2e/guide.shots.ts` does not produce or that does not exist, or an image in `docs/images/` is unused. |
+| Code examples | The `# example:` code blocks in this guide no longer run (§7.1). |
+
+**2. Commit hook** (`.githooks/commit-msg`, enabled by `git config core.hooksPath .githooks`). If a commit touches user-facing code (`src/omni_bi/{api,plugins,harness}/`, `config.py`, `cli.py`, `models.py`, `web/src/`, `.env.example`) but neither guide, it is rejected. The exception is a commit message containing a trailer that explains why:
+
+```text
+Guides-not-needed: internal refactor, no behaviour change
+```
+
+**3. Screenshot refresh.** After any UI change, run `cd web && npm run build && npm run screenshots` and review the changed PNGs in `docs/images/` before committing. To add a new screenshot:
+1. Add a `shot(...)` call to `web/e2e/guide.shots.ts`.
+2. Reference the image from a guide.
+
+The doc checks fail if either half is missing.
+
+## 15. Definition of done
+
+- [ ] Code is typed, small (under 400 lines per file) and has a module docstring.
+- [ ] Tests are added or updated for the new behaviour.
+- [ ] `uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest` is green.
+- [ ] If `web/` changed: `cd web && npm run lint && npm test && npm run build && npm run e2e` is green.
+- [ ] **Guides updated:** [user_guide.md](user_guide.md) for user-visible behaviour and this guide for developer-facing changes. Screenshots regenerated if the UI changed.
+- [ ] The spec (§6) or glossary is updated if a contract or a decision changed.
+
+## 16. Troubleshooting for developers
+
+| Problem | Fix |
+| :--- | :--- |
+| `pyright` complains about `Settings(_env_file=None)` | Use the `settings` fixture, or add `# pyright: ignore[reportCallIssue]` as `tests/conftest.py` does. |
+| The UI shows stale code | `npm run build` again; FastAPI serves `web/dist` captured at app start-up, so restart `serve`. |
+| `test_web_contract` fails after an event change | Regenerate with `OMNI_UPDATE_WEB_FIXTURE=1`, then update `timeline.ts` and run `npm test`. |
+| Playwright cannot find a browser | `cd web && npx playwright install chromium`. |
+| Screenshots differ on every run | Expected: IDs, timestamps and durations change. Review visually and commit them with the UI change. |
+| `ruff format` rewrites Markdown code blocks | Markdown is excluded in `pyproject.toml` (`extend-exclude`); don't remove that. |
+| The commit is rejected by the guide hook | Update the guides, or add a `Guides-not-needed: <reason>` trailer when the change truly has no documentation impact. |
