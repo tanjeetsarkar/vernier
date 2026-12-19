@@ -1,0 +1,147 @@
+"""Run lifecycle: start, cancel, approve/reject (exactly-once), and crash recovery.
+
+Runs execute as in-process asyncio tasks (no broker in v1). A paused run holds no task; the
+approval endpoint resolves the pending request with a compare-and-set so concurrent clicks
+execute the action at most once, then resumes the loop in a new task.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from omni_bi.harness.engine import RunEngine
+from omni_bi.harness.events import EventBus
+from omni_bi.models import TERMINAL_STATUSES, ApprovalRequest, Run, RunBudget, new_id, utcnow
+from omni_bi.redact import redact_text
+from omni_bi.services import Services
+
+log = logging.getLogger(__name__)
+
+
+class NotFoundError(LookupError):
+    pass
+
+
+class ConflictError(RuntimeError):
+    pass
+
+
+class RunManager:
+    def __init__(self, services: Services, bus: EventBus | None = None) -> None:
+        self.services = services
+        self.store = services.store
+        self.bus = bus or EventBus(services.store)
+        self.engine = RunEngine(services, self.bus)
+        self._tasks: dict[str, asyncio.Task[None]] = {}
+
+    def default_budget(self) -> RunBudget:
+        s = self.services.settings
+        return RunBudget(
+            max_steps=s.default_max_steps,
+            max_total_tokens=s.default_max_total_tokens,
+            timeout_seconds=s.default_timeout_seconds,
+            max_tool_calls=s.default_max_tool_calls,
+        )
+
+    async def start(self, thread_id: str, prompt: str, budget: RunBudget | None = None) -> Run:
+        if await self.store.get_thread(thread_id) is None:
+            raise NotFoundError("thread not found")
+        now = utcnow()
+        run = Run(
+            id=new_id("run"),
+            thread_id=thread_id,
+            prompt=prompt,
+            budget=budget or self.default_budget(),
+            created_at=now,
+            updated_at=now,
+        )
+        await self.store.create_run(run)
+        self._spawn(run.id)
+        return run
+
+    def _spawn(self, run_id: str, approval_id: str | None = None) -> None:
+        task = asyncio.create_task(
+            self.engine.run(run_id, resume_approval_id=approval_id), name=f"run:{run_id}"
+        )
+        self._tasks[run_id] = task
+        task.add_done_callback(
+            lambda t: self._tasks.pop(run_id, None) if self._tasks.get(run_id) is t else None
+        )
+
+    async def wait(self, run_id: str) -> None:
+        """Await the active segment of a run (used by tests and the CLI)."""
+        task = self._tasks.get(run_id)
+        if task is not None:
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def cancel(self, run_id: str) -> Run:
+        run = await self.store.get_run(run_id)
+        if run is None:
+            raise NotFoundError("run not found")
+        if run.status in TERMINAL_STATUSES:
+            raise ConflictError(f"run already {run.status}")
+        task = self._tasks.get(run_id)
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        else:
+            for approval in await self.store.list_approvals(status="pending", run_id=run_id):
+                await self.store.resolve_approval(approval.id, "rejected", "run cancelled")
+            await self.store.update_run(run_id, status="cancelled")
+            await self.bus.publish(run_id, "run_cancelled", {"reason": "Cancelled by user"})
+        updated = await self.store.get_run(run_id)
+        assert updated is not None
+        return updated
+
+    async def decide(self, approval_id: str, decision: str, note: str = "") -> ApprovalRequest:
+        approval = await self.store.get_approval(approval_id)
+        if approval is None:
+            raise NotFoundError("approval not found")
+        run = await self.store.get_run(approval.run_id)
+        if run is None or run.status != "awaiting_approval":
+            raise ConflictError("run is not awaiting approval")
+        status = "approved" if decision == "approved" else "rejected"
+        if not await self.store.resolve_approval(approval_id, status, note):
+            raise ConflictError("approval already resolved")
+        await self.bus.publish(
+            approval.run_id,
+            "approval_resolved",
+            {
+                "approval_id": approval_id,
+                "action": approval.action_plugin,
+                "decision": status,
+                "note": redact_text(note, 300),
+            },
+        )
+        await self.store.update_run(approval.run_id, status="running")
+        await self.bus.publish(
+            approval.run_id,
+            "run_resumed",
+            {
+                "approval_id": approval_id,
+                "message": "Running the approved action"
+                if status == "approved"
+                else "Continuing without the action",
+            },
+        )
+        self._spawn(approval.run_id, approval_id)
+        resolved = await self.store.get_approval(approval_id)
+        assert resolved is not None
+        return resolved
+
+    async def recover(self) -> list[str]:
+        """Fail runs that were mid-flight when the process died; paused runs stay resumable."""
+        interrupted = await self.store.recover_interrupted_runs()
+        for run_id in interrupted:
+            await self.store.update_run(
+                run_id, status="failed", error="interrupted: server restarted"
+            )
+            await self.bus.publish(run_id, "run_failed", {"error": "interrupted: server restarted"})
+        return interrupted
+
+    async def shutdown(self) -> None:
+        tasks = list(self._tasks.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)

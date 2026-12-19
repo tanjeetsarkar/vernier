@@ -1,0 +1,209 @@
+"""SQLite connection, schema creation, and the async-over-thread call helper."""
+
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+import threading
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, TypeVar
+
+import sqlite_vec
+
+T = TypeVar("T")
+
+SCHEMA_VERSION = 1
+
+DDL = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS documents (
+    id TEXT PRIMARY KEY,
+    source_plugin TEXT NOT NULL,
+    source_uri TEXT NOT NULL,
+    title TEXT NOT NULL,
+    content_md TEXT NOT NULL,
+    content_hash TEXT NOT NULL UNIQUE,
+    published_at TEXT,
+    ingested_at TEXT NOT NULL,
+    metadata_json TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(
+    doc_id UNINDEXED, title, content_md, tokenize='porter unicode61'
+);
+
+CREATE TABLE IF NOT EXISTS datasets (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    source_plugin TEXT NOT NULL,
+    source_uri TEXT NOT NULL,
+    blob_hash TEXT NOT NULL,
+    row_count INTEGER NOT NULL,
+    profile_json TEXT NOT NULL,
+    ingested_at TEXT NOT NULL,
+    metadata_json TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS entities (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    aliases_json TEXT NOT NULL DEFAULT '[]',
+    source_doc_ids_json TEXT NOT NULL DEFAULT '[]'
+);
+
+CREATE TABLE IF NOT EXISTS edges (
+    id TEXT PRIMARY KEY,
+    source_entity_id TEXT NOT NULL REFERENCES entities(id),
+    target_entity_id TEXT NOT NULL REFERENCES entities(id),
+    relation TEXT NOT NULL,
+    evidence_doc_id TEXT NOT NULL REFERENCES documents(id),
+    confidence REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS threads (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+    id TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL REFERENCES threads(id),
+    prompt TEXT NOT NULL,
+    status TEXT NOT NULL,
+    budget_json TEXT NOT NULL,
+    messages_json TEXT NOT NULL DEFAULT '[]',
+    steps_used INTEGER NOT NULL DEFAULT 0,
+    tokens_used INTEGER NOT NULL DEFAULT 0,
+    tool_calls_used INTEGER NOT NULL DEFAULT 0,
+    active_ms INTEGER NOT NULL DEFAULT 0,
+    final_answer TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS run_events (
+    run_id TEXT NOT NULL REFERENCES runs(id),
+    seq INTEGER NOT NULL,
+    event_type TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (run_id, seq)
+);
+
+CREATE TABLE IF NOT EXISTS view_specs (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs(id),
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    spec_json TEXT NOT NULL,
+    source_ids_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS decisions (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs(id),
+    title TEXT NOT NULL,
+    recommendation TEXT NOT NULL,
+    rationale TEXT NOT NULL,
+    confidence TEXT NOT NULL,
+    assumptions_json TEXT NOT NULL DEFAULT '[]',
+    options_json TEXT NOT NULL DEFAULT '[]',
+    evidence_ids_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS approvals (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs(id),
+    action_plugin TEXT NOT NULL,
+    action_args_json TEXT NOT NULL,
+    args_digest TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    note TEXT,
+    execution_status TEXT NOT NULL DEFAULT 'not_started',
+    tool_call_id TEXT,
+    decided_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workspace_settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+"""
+
+
+class EmbeddingDimMismatchError(RuntimeError):
+    """The database was created with a different EMBEDDING_DIM than configured."""
+
+
+class SQLiteBase:
+    """Owns one connection guarded by a lock; async methods run blocking work in a thread."""
+
+    def __init__(self, path: Path | str, embedding_dim: int = 768) -> None:
+        self.embedding_dim = embedding_dim
+        self._lock = threading.RLock()
+        if isinstance(path, Path):
+            path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.enable_load_extension(True)
+        sqlite_vec.load(self._conn)
+        self._conn.enable_load_extension(False)
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA foreign_keys=ON")
+        self._conn.execute("PRAGMA busy_timeout=5000")
+        self._init_schema()
+
+    def _init_schema(self) -> None:
+        with self._lock:
+            self._conn.executescript(DDL)
+            row = self._conn.execute("SELECT value FROM meta WHERE key='embedding_dim'").fetchone()
+            if row is None:
+                self._conn.execute(
+                    "INSERT INTO meta(key, value) VALUES ('embedding_dim', ?)",
+                    (str(self.embedding_dim),),
+                )
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
+                    (str(SCHEMA_VERSION),),
+                )
+            elif int(row["value"]) != self.embedding_dim:
+                raise EmbeddingDimMismatchError(
+                    f"database uses EMBEDDING_DIM={row['value']} but {self.embedding_dim} is configured"
+                )
+            self._conn.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS document_chunks_vec USING vec0("
+                "chunk_id TEXT PRIMARY KEY, doc_id TEXT, +chunk_text TEXT, "
+                f"embedding FLOAT[{int(self.embedding_dim)}] distance_metric=cosine)"
+            )
+
+    async def _call(self, fn: Callable[..., T], *args: Any) -> T:
+        def locked() -> T:
+            with self._lock:
+                return fn(*args)
+
+        return await asyncio.to_thread(locked)
+
+    async def _call_tx(self, fn: Callable[[sqlite3.Connection], T]) -> T:
+        return await asyncio.to_thread(self._tx, fn)
+
+    def _tx(self, fn: Callable[[sqlite3.Connection], T]) -> T:
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                result = fn(self._conn)
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+            self._conn.execute("COMMIT")
+            return result
+
+    async def close(self) -> None:
+        with self._lock:
+            self._conn.close()

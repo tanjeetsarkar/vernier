@@ -386,3 +386,82 @@ When `POST /v1/approvals/{approval_id}/decide` receives `{"decision": "approved"
 
   ```
 - Close the stream cleanly after emitting `run_completed`, `run_failed`, `run_cancelled`, or `approval_required`.
+
+## 6. As-Built v1 Additions & Deviations
+
+The sections above are the original contract. The code extends it in the ways listed here, and `src/omni_bi/models.py` is authoritative for exact field lists. `uv run omni-bi schema` exports the generated OpenAPI document. `tests/unit/test_docs.py` fails if any `EventType` or `/v1` route is missing from this document.
+
+### 6.1 Transparency events (live activity timeline)
+Every unit of work runs as a **step**. The UI renders steps as a timeline in real time, and replay works through `Last-Event-ID` or `?after=<seq>`.
+
+| Event | Payload | Meaning |
+| :--- | :--- | :--- |
+| `run_started` | `{thread_id, budget, model, web_search}` | Run accepted; shows the active model and whether public web search is effective. |
+| `step_started` | `{step_id, kind, label}` | `kind` ∈ `routing`, `probe`, `llm`, `tool`, `action`, `synthesis`; `label` is a plain-English "doing now" line. |
+| `step_completed` | `{step_id, status, summary, details, duration_ms}` | `status` ∈ `ok`, `error`, `skipped`, `cancelled`; `details` is a redacted, expandable `ActivityDetail`. |
+| `sources_planned` | `{step_id, intents, candidates}` | Routing result: the detected intents plus every `SourceCandidate` (`kind` ∈ `dataset`, `documents`, `document`, `web`, `mcp`), each with `selected`, `score`, and a human-readable `reason`. Skipped sources say why, e.g. "Skipped: web search is not enabled for this workspace". |
+| `tool_call` / `tool_result` | `{step_id, tool, label, details}` / `{step_id, tool, ok, summary, details, citations}` | Tool I/O tied to its step. |
+| `thinking` | `{text}` | Short model narration between tool calls. |
+| `view_spec` | the full `ViewSpec` | A visual is ready. |
+| `decision_created` | `{decision_id, title, confidence, evidence_ids}` | A decision was recorded. |
+| `approval_required` / `approval_resolved` | `{approval_id, action, reason, label, details}` / `{approval_id, action, decision, note}` | HITL gate. |
+| `run_resumed` | `{approval_id, message}` | Emitted when a paused run continues after a decision. |
+| `token_delta` | `{text}` | Reserved for token streaming. |
+| `run_completed` / `run_failed` / `run_cancelled` | `{final_answer, citations, unverified_ids}` / `{error}` / `{reason}` | Terminal events. `unverified_ids` lists any IDs cited in the answer that were never returned by a tool in this run. |
+
+Every event also carries `seq` (gapless and monotonic per run), and the SSE `id:` equals `seq`.
+
+### 6.2 Source routing ("where to look")
+Before the first model call, `harness/routing.py` builds a source plan:
+1. `harness/intents.py` detects intents (`quantitative`, `explanatory`, `external`, `decision`) and key terms.
+2. `harness/probes.py` checks each source:
+   - **datasets:** table, column, and sample-value overlap, plus a value probe that counts matching rows;
+   - **documents:** hybrid FTS5 and vector search, where semantic-only hits count only below `ROUTE_SEMANTIC_MAX_DISTANCE`;
+   - **web:** policy-gated;
+   - **MCP:** registered `mcp_*` tools.
+3. The plan is emitted as `sources_planned`, and also passed to the model as a ranked, reasoned hint in the system prompt. The model may still call any enabled tool.
+
+Public web search is used only when a provider is configured (`WEB_SEARCH_PROVIDER=searxng`) **and** the workspace has opted in (`PUT /v1/workspace/settings {"web_search_enabled": true}`). Queries are minimized before they are sent (`net/search.py::minimize_query`): dataset names, column names, `snake_case` identifiers, URLs, emails, IP addresses, long numbers, and secret-like tokens are removed.
+
+### 6.3 Model, table, and setting additions
+- **Models:**
+  - `Run` adds `steps_used`, `tool_calls_used`, `tokens_used`, `active_ms`, `final_answer`, `error`, and `budget`.
+  - `RunBudget` adds `max_tool_calls`.
+  - `ApprovalRequest` adds `tool_call_id` and `execution_status` (`not_started`, `running`, `succeeded`, `failed`, `uncertain`) so a crash mid-action is never silently retried.
+  - `SearchHit` adds `distance` and `match`.
+  - Public payload models: `ActivityDetail`, `StepStartedPayload`, `StepCompletedPayload`, `SourceCandidate`, `SourcesPlannedPayload`, `ToolCallPayload`, `ToolResultPayload`, `WorkspaceSettings`, `WorkspaceStatus`.
+  - `PluginContext` is a dataclass.
+  - `ToolResult` (in `protocols.py`) carries `ok`, `data`, `citations`, `view_spec`, `decision`, `leads`, `summary`, `details`, `skipped`, and `error`.
+- **ID prefixes:** adds `stp_` (step) and `apr_` (approval).
+- **SQLite tables:** adds `meta` (schema version) and `workspace_settings`.
+- **Store modules:** `sqlite_store.py` is composed from `sqlite_base.py`, `sqlite_knowledge.py`, `sqlite_runs.py`, and `sqlite_approvals.py`. `sql_guard.py` holds the DuckDB read-only validator.
+- **Harness modules:** `engine.py` is split into `runner.py` (run lifecycle), `dispatch.py` (tool dispatch and HITL), `prompts.py`, `routing.py`, `intents.py`, and `probes.py`.
+- **Settings:** adds `LLM_PROVIDER` (`openai` | `mock`), `OMNI_MOCK_SCRIPT`, `OMNI_MOCK_DELAY_MS`, `DEFAULT_MAX_TOOL_CALLS`, `ROUTE_SEMANTIC_MAX_DISTANCE`, `WEB_SEARCH_PROVIDER`/`WEB_SEARCH_URL`/`WEB_SEARCH_MAX_RESULTS`, `UPLOAD_MAX_BYTES`, `OMNI_PLUGIN_DIRS`, `MCP_ENABLED`, and `MCP_SERVERS_JSON`. All are listed in `.env.example`.
+
+### 6.4 Plugin additions
+- `web_search` (Tool): uses SearXNG and is unavailable unless configured and opted in. Results are leads only; the model must `web_fetch` a page before citing it.
+- `extract_entities`: deferred, because v1 has no entity-extraction tool. The `entities` and `edges` tables exist for graph views.
+- **MCP bridge** (`plugins/mcp_adapter.py`): disabled by default (`MCP_ENABLED=false`).
+  - Uses Streamable HTTP JSON-RPC.
+  - Each allowlisted remote tool becomes a native `Tool` named `mcp_<server>_<tool>`.
+  - Tools annotated `readOnlyHint=false` or `destructiveHint=true` are refused.
+  - Output is capped at `max_output_chars`.
+  - Unreachable servers are skipped with a log line.
+
+### 6.5 Endpoint additions
+| Method & Path | Purpose |
+| :--- | :--- |
+| `POST /v1/ingest/upload` | Multipart file upload. `.xml`/`.rss`/`.atom` go to `rss_news`; everything else goes to `local_dataset`. Size is capped by `UPLOAD_MAX_BYTES`. |
+| `GET /v1/documents/{id}` | One document with provenance. |
+| `GET /v1/datasets/{id}` | One dataset with its column profile. |
+| `GET /v1/threads`, `GET /v1/threads/{id}`, `GET /v1/threads/{id}/runs` | Thread browsing. |
+| `GET /v1/runs/{id}` | Run status and budget usage. |
+| `GET /v1/runs/{id}/events?after=<seq>` | Non-streaming event replay. |
+| `GET /v1/runs/{id}/views`, `GET /v1/runs/{id}/approvals` | Artifacts of a run. |
+| `GET /v1/approvals` | Pending and resolved approvals. |
+| `GET /v1/decisions/{id}` | One decision with its evidence and views. |
+| `GET /v1/views/{id}` | One persisted `ViewSpec`. |
+| `GET /v1/workspace`, `PUT /v1/workspace/settings` | Model and web-search status; web-search opt-in. |
+| `GET /healthz` | Liveness and version (no auth). |
+
+`GET /v1/runs/{id}/stream` also accepts `?after=<seq>`, which is equivalent to `Last-Event-ID`. The web client uses `fetch` streaming rather than `EventSource` so that it can send `X-API-Key`.

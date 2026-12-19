@@ -1,0 +1,108 @@
+"""Environment-driven settings (`.env` supported). See `.env.example` for every option."""
+
+from __future__ import annotations
+
+import json
+from functools import cached_property
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class McpServerConfig(BaseModel):
+    """One explicitly trusted MCP endpoint and the read-only tools allowed from it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{0,30}$")
+    url: str
+    allowed_tools: list[str]
+    timeout_seconds: float = 20.0
+    max_output_chars: int = 8_000
+    headers: dict[str, str] = Field(default_factory=dict)
+
+
+class Settings(BaseSettings):
+    """All runtime configuration. Field names map to upper-case environment variables."""
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
+
+    omni_data_dir: Path = Path("data")
+    omni_api_key: str | None = None
+    omni_host: str = "127.0.0.1"
+    omni_port: int = 8000
+
+    llm_provider: Literal["openai", "mock"] = "openai"
+    llm_base_url: str = "http://localhost:11434/v1"
+    llm_api_key: str = "ollama"
+    llm_model: str = "qwen2.5:3b"
+    llm_timeout_seconds: float = 120.0
+    embedding_model: str = "nomic-embed-text"
+    embedding_dim: int = 768
+    omni_mock_script: Path | None = None
+    omni_mock_delay_ms: int = 0
+
+    default_max_steps: int = 12
+    default_max_total_tokens: int = 64_000
+    default_timeout_seconds: int = 180
+    default_max_tool_calls: int = 24
+    tool_timeout_seconds: float = 30.0
+    route_semantic_max_distance: float = 0.55
+    sql_row_limit: int = 500
+    sql_timeout_seconds: float = 10.0
+
+    web_search_provider: Literal["none", "searxng"] = "none"
+    web_search_url: str | None = None
+    web_search_max_results: int = 5
+    fetch_max_bytes: int = 2_000_000
+    upload_max_bytes: int = 200_000_000
+    fetch_timeout_seconds: float = 15.0
+    webhook_url: str | None = None
+
+    omni_plugin_dirs: str = ""
+
+    mcp_enabled: bool = False
+    mcp_servers_json: str = "[]"
+
+    @property
+    def data_dir(self) -> Path:
+        return self.omni_data_dir
+
+    @property
+    def sqlite_path(self) -> Path:
+        return self.omni_data_dir / "omni.db"
+
+    @property
+    def duckdb_path(self) -> Path:
+        return self.omni_data_dir / "analytics.duckdb"
+
+    @property
+    def blob_dir(self) -> Path:
+        return self.omni_data_dir / "blobs"
+
+    @property
+    def export_dir(self) -> Path:
+        return self.omni_data_dir / "exports"
+
+    @property
+    def upload_dir(self) -> Path:
+        return self.omni_data_dir / "uploads"
+
+    @property
+    def web_search_configured(self) -> bool:
+        return self.web_search_provider != "none" and bool(self.web_search_url)
+
+    @cached_property
+    def mcp_servers(self) -> list[McpServerConfig]:
+        raw = json.loads(self.mcp_servers_json or "[]")
+        return [McpServerConfig.model_validate(item) for item in raw]
+
+    def ensure_dirs(self) -> None:
+        for path in (self.omni_data_dir, self.blob_dir, self.export_dir, self.upload_dir):
+            path.mkdir(parents=True, exist_ok=True)
+
+
+def get_settings() -> Settings:
+    return Settings()

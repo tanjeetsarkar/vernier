@@ -2,6 +2,19 @@
 
 Execute these milestones strictly in order. Do not begin the next milestone until all acceptance criteria and automated tests for the current milestone pass (`uv run ruff check . && uv run pyright && uv run pytest`).
 
+## Status (as built)
+
+| Milestone | Status | Verified by |
+| :--- | :--- | :--- |
+| M0 Skeleton & config | Done | `tests/unit/test_models.py`, `tests/unit/test_cli.py` |
+| M1 Embedded storage | Done | `tests/unit/test_sqlite_store.py`, `test_duckdb_store.py`, `test_blob_store.py` |
+| M2 Plugins | Done | `tests/unit/test_plugins.py`, `test_registry.py`, `test_egress.py` |
+| M3 Harness + API + SSE | Done | `tests/integration/test_runs_api.py`, `tests/unit/test_routing.py` |
+| M4 Web workbench | Done | `web`: `npm run lint && npm test && npm run build`, `npm run e2e` (Playwright, mock LLM) |
+| M5 Hybrid scenario + MCP | Done | `tests/integration/test_hybrid_bi_scenario.py`, `tests/unit/test_mcp_adapter.py`, `uv run pytest -m live` (Ollama) |
+
+The documentation itself is checked by `tests/unit/test_docs.py`, which verifies that links resolve and that every event type, setting, and route is documented. Contract changes made during implementation are recorded in `core_schemas_and_plugins_spec.md` §6.
+
 ## Milestone 0: Project Skeleton & Config Foundation
 
 **Goal:** Bootable Python package, configuration loader, and test harness with zero external dependencies.

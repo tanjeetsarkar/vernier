@@ -1,0 +1,100 @@
+"""Source routing: the harness explains where it looks for each kind of question."""
+
+from __future__ import annotations
+
+from omni_bi.harness.events import EventBus
+from omni_bi.harness.routing import SourceRouter, detect_intents
+from omni_bi.models import RunBudget, SourceCandidate, WorkspaceSettings, new_id
+from omni_bi.net.search import SearchResult
+from omni_bi.services import Services
+from tests.helpers import FakeSearch
+
+
+async def plan(svc: Services, prompt: str) -> tuple[dict[str, SourceCandidate], list[str], str]:
+    bus = EventBus(svc.store)
+    thread = await svc.store.create_thread("t")
+    run_id = new_id("run")
+    from omni_bi.models import Run, utcnow
+
+    await svc.store.create_run(
+        Run(
+            id=run_id,
+            thread_id=thread.id,
+            prompt=prompt,
+            budget=RunBudget(),
+            created_at=utcnow(),
+            updated_at=utcnow(),
+        )
+    )
+    policy = await svc.web_policy()
+    ctx = svc.context(run_id, web=policy)
+    result = await SourceRouter(svc.registry, bus).plan(run_id, prompt, ctx, policy.reason)
+    by_kind = {
+        c.kind if c.kind != "dataset" else c.name: c
+        for c in result.candidates
+        if c.kind != "document"
+    }
+    summary = [e for e in await svc.store.list_events(run_id) if e.event_type == "step_completed"][
+        -1
+    ]
+    return by_kind, result.intents, summary.payload["summary"]
+
+
+def test_intents() -> None:
+    assert detect_intents("Why did revenue drop?") == ["quantitative", "explanatory"]
+    assert detect_intents("latest competitor prices") == ["quantitative", "external"]
+    assert detect_intents("hello there") == ["lookup"]
+
+
+async def test_dataset_question_selects_matching_table_by_value(seeded: Services) -> None:
+    cands, _, _ = await plan(seeded, "Total units for Acme Logistics in the Northeast")
+    sales = cands["sample_sales"]
+    assert sales.selected and "Acme Logistics" in sales.reason and "Northeast" in sales.reason
+
+
+async def test_document_question_selects_documents(seeded: Services) -> None:
+    cands, _, _ = await plan(seeded, "What happened with the port strike?")
+    assert cands["documents"].selected
+    assert not cands["sample_sales"].selected
+
+
+async def test_web_is_skipped_with_reason_when_not_opted_in(
+    seeded: Services, fake_search: FakeSearch
+) -> None:
+    cands, _, _ = await plan(seeded, "Latest industry news on freight rates")
+    assert not cands["web"].selected and "not enabled" in cands["web"].reason
+    assert fake_search.queries == []
+
+
+async def test_external_question_probes_web_with_minimized_query(
+    seeded: Services, fake_search: FakeSearch
+) -> None:
+    await seeded.store.set_workspace_settings(WorkspaceSettings(web_search_enabled=True))
+    fake_search._results = [
+        SearchResult(title="Freight rates climb", url="https://news.example.com/f")
+    ]
+    cands, intents, _ = await plan(seeded, "Latest industry news on freight rates for sample_sales")
+    assert "external" in intents and cands["web"].selected and "1 lead" in cands["web"].reason
+    assert fake_search.queries and "sample_sales" not in fake_search.queries[0]
+
+
+async def test_mixed_question_uses_datasets_and_documents(seeded: Services) -> None:
+    cands, intents, summary = await plan(seeded, "Why did Northeast revenue drop in Q3?")
+    assert {"quantitative", "explanatory"} <= set(intents)
+    assert cands["sample_sales"].selected and cands["documents"].selected
+    assert summary.startswith("Looking in: sample_sales")
+
+
+async def test_insufficient_evidence_is_reported(services: Services) -> None:
+    cands, _, summary = await plan(services, "What is our churn rate in Japan?")
+    assert not cands["documents"].selected and not cands["web"].selected
+    assert summary.startswith("No source matched")
+
+
+async def test_unrelated_question_falls_back_to_web_when_enabled(
+    seeded: Services, fake_search: FakeSearch
+) -> None:
+    await seeded.store.set_workspace_settings(WorkspaceSettings(web_search_enabled=True))
+    cands, _, _ = await plan(seeded, "Zebra migration patterns Serengeti")
+    assert cands["web"].selected and "No workspace source" in cands["web"].reason
+    assert fake_search.queries == ["Zebra migration patterns Serengeti"]

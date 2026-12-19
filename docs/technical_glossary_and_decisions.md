@@ -56,3 +56,21 @@ This document defines every technical term and architectural concept used across
 | **Frontend Stack** | The browser application for ingesting data, chatting with the harness, and viewing visualizations. | Next.js 15 (`omni-g`) + Textual TUI & marketplace web (`haas`). | **Vite + React + TypeScript + Tailwind** (SPA served statically by FastAPI). Zero SSR/Node server overhead in production. | Optional Next.js or desktop wrapper (Tauri/Electron) if SEO, SSR, or native OS integration is needed. | Need for public SEO-indexed reports or native desktop offline packaging. |
 | **Observability** | Logs, metrics, and traces used to debug failures and monitor performance. | Prometheus + Grafana + Loki (`omni-g`) + OpenTelemetry (`haas`). | Structured JSON logging (`structlog` or stdlib JSON) + full `run_events` inspection directly in the UI and SQLite. | OpenTelemetry OTLP exporter to Grafana/Jaeger/Langfuse. | Production SLA monitoring across multiple deployed services. |
 | **Authentication & Tenancy** | Identifying users and isolating their data from other users. | OIDC JWTs, API keys, 4-role RBAC, PostgreSQL forced RLS (`haas`). | **None (localhost single-workspace)** with optional static `OMNI_API_KEY` header if exposed on a LAN/VPN. | OIDC/OAuth2 login + `workspace_id` scoping (application-level or Postgres RLS). | Hosting `omni-bi` as a shared team or SaaS server. |
+
+## 7. Source Routing & Run Transparency (added during implementation)
+
+| Term | Plain-English Definition | Previous State (`omni-g` / `haas`) | Current Proposed State (v1) | Future State (v2/v3) | Upgrade Trigger |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Source Routing** | Deciding, before the model reasons, which sources can probably answer a question, and saying why. | Implicit: the LLM picked tools blindly. | Deterministic keyword intents plus cheap probes of dataset schemas, sample values, and hybrid document search. Web and MCP are policy-gated. The plan is emitted as `sources_planned` and injected into the prompt as a ranked hint. | A learned or LLM-assisted router with per-source quality feedback, and query decomposition across sources. | Users regularly ask questions whose right source the keyword intents and probes miss (visible as "no workspace match" plans that later succeed elsewhere). |
+| **Activity Timeline** | A live, human-readable list of every step the app takes: what it is doing now, why, its result, and how long it took. | Raw tool-call logs. | `step_started`/`step_completed` events around every routing, probe, LLM, tool, action, and synthesis step. Details are redacted (`redact.py`) and expandable. The UI shows a "Now:" banner. | Cross-run analytics: slowest tools, failure hotspots, cost per step. | Teams needing operational dashboards across many runs. |
+| **Web Search Policy** | Rules for when the app may send a query to the public internet. | Unrestricted scraping. | Off unless a provider is configured (SearXNG) **and** the workspace opts in. Queries are minimized to strip workspace identifiers. Skips are shown in the timeline. Results are leads that must be fetched before they can be cited. | Per-domain allow/deny lists, paid search APIs, and cached results. | Regular use of external context, or a compliance review of outbound traffic. |
+| **Citation Verification** | Checking that every ID the answer cites was actually returned by a tool in this run. | None. | `run_completed.unverified_ids` lists IDs that were cited but never returned by a tool; the UI warns about them. | Claim-level entailment checks against the cited snippets. | Users acting on answers without reading the sources. |
+| **Mock / Scripted LLM** | A deterministic stand-in model that replays a JSON script of tool calls. | Mock billing only. | `LLM_PROVIDER=mock` with `OMNI_MOCK_SCRIPT`. It powers CI, the Playwright e2e test, and offline demos. | Recorded-cassette replay of real model sessions. | Prompt regressions that scripted tests cannot catch. |
+
+**Recorded v1 deviations:**
+- `extract_entities` is deferred.
+- `web_search` was added.
+- Harness and store modules were split to stay under 400 lines.
+- The UI uses `fetch` streaming instead of `EventSource` so it can send `X-API-Key`.
+
+See `core_schemas_and_plugins_spec.md` §6 for the exact contract changes.

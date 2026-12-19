@@ -1,0 +1,27 @@
+[
+  {"tool_calls": [{"name": "list_sources", "arguments": {}}]},
+  {"content": "Measuring Q3 revenue by region, then checking news for causes.",
+   "tool_calls": [
+    {"name": "duckdb_sql", "arguments": {
+      "sql": "SELECT region, SUM(CASE WHEN month BETWEEN DATE '2024-04-01' AND DATE '2024-06-30' THEN revenue END) AS q2_revenue, SUM(CASE WHEN month BETWEEN DATE '2024-07-01' AND DATE '2024-09-30' THEN revenue END) AS q3_revenue FROM sample_sales GROUP BY region ORDER BY region",
+      "purpose": "Compare Q2 vs Q3 revenue per region"}},
+    {"name": "doc_search", "arguments": {"query": "Acme Logistics strike Northeast delays"}}
+  ]},
+  {"tool_calls": [{"name": "create_view", "arguments": {
+    "kind": "chart", "title": "Northeast monthly revenue, 2024",
+    "params": {"chart_type": "line",
+               "categories": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+               "series": [{"name": "Northeast revenue", "values": [114000, 116400, 120000, 122400, 123600, 124800, 98280, 89040, 92352, 123600, 129600, 134400]}],
+               "x_label": "Month", "y_label": "USD"},
+    "source_ids": ["{{ds:sample_sales}}"]}}]},
+  {"tool_calls": [{"name": "record_decision", "arguments": {
+    "title": "Diversify Northeast logistics away from Acme",
+    "recommendation": "Shift 30% of Northeast volume to a secondary carrier for Q4.",
+    "rationale": "Measured: Northeast Q3 revenue fell versus Q2 while other regions held steady. Explanation (hypothesis): the Acme Logistics port strike delayed deliveries.",
+    "confidence": "medium",
+    "assumptions": ["Strike effects persist into Q4"],
+    "options": [{"label": "Secondary carrier", "pros": ["Resilience"], "cons": ["Higher cost"]}],
+    "evidence_ids": ["{{ds:sample_sales}}", "{{doc:Port strike}}", "{{viz:last}}"]}}]},
+  {"tool_calls": [{"name": "export_report", "arguments": {"decision_id": "{{dec:last}}", "format": "md"}}]},
+  {"content": "Northeast revenue dropped in Q3 [{{ds:sample_sales}}], consistent with the Acme Logistics port strike [{{doc:Port strike}}]. Decision recorded and exported."}
+]

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Regional Supply Chain Wire (fixture)</title>
+    <link>https://news.example.com/</link>
+    <description>Offline fixture feed for the Omni-BI reference scenario.</description>
+    <item>
+      <title>Port strike disrupts Acme Logistics deliveries across the Northeast</title>
+      <link>https://news.example.com/2024/07/acme-port-strike</link>
+      <guid>fixture-acme-port-strike</guid>
+      <pubDate>Mon, 08 Jul 2024 09:00:00 GMT</pubDate>
+      <description>A dockworker strike at Northeast ports left Acme Logistics unable to fulfil retail orders for most of July and August. Retailers in Boston, New York and Philadelphia reported empty shelves for widgets and gadgets, and several said they would trial alternative suppliers such as Prairie Supply.</description>
+    </item>
+    <item>
+      <title>Acme Logistics warns Q3 backlog will persist into September</title>
+      <link>https://news.example.com/2024/08/acme-backlog</link>
+      <guid>fixture-acme-backlog</guid>
+      <pubDate>Thu, 22 Aug 2024 14:30:00 GMT</pubDate>
+      <description>Acme Logistics said its container backlog in the Northeast would not clear until late September, citing the port strike and a shortage of trucking capacity. Analysts expect regional retail revenue to remain depressed through the third quarter.</description>
+    </item>
+    <item>
+      <title>Prairie Supply expands Midwest distribution capacity</title>
+      <link>https://news.example.com/2024/06/prairie-expansion</link>
+      <guid>fixture-prairie-expansion</guid>
+      <pubDate>Tue, 11 Jun 2024 08:00:00 GMT</pubDate>
+      <description>Prairie Supply opened a new distribution hub and says it now has spare capacity to serve customers outside the Midwest, including the Northeast corridor, with on-time delivery above 97 percent.</description>
+    </item>
+    <item>
+      <title>West Coast retail sales hold steady over the summer</title>
+      <link>https://news.example.com/2024/09/west-steady</link>
+      <guid>fixture-west-steady</guid>
+      <pubDate>Fri, 06 Sep 2024 10:00:00 GMT</pubDate>
+      <description>Retailers served by Pacific Cargo reported stable summer sales with no notable supply disruptions.</description>
+    </item>
+  </channel>
+</rss>

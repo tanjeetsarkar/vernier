@@ -99,6 +99,25 @@ Four Python `Protocol` interfaces auto-discovered by `PluginRegistry`:
   3. **Visual Canvas:** Dynamic renderer for `ViewSpec` artifacts (ECharts, TanStack Table, React Flow, Markdown Briefs) with pin-to-board support.
   4. **Decisions Log:** Auditable history of decisions, linked evidence, and executed actions.
 
+### 3.6 Source Routing — Knowing Where to Look (as built)
+Before the model's first call, each run plans its sources (`harness/routing.py`):
+1. **Intent detection** (`harness/intents.py`): the question is classified into intents and key terms. For example, "why did revenue dip" maps to `quantitative` + `explanatory`, "latest news" maps to `external`, and "recommend" maps to `decision`.
+2. **Cheap probes** (`harness/probes.py`):
+   - Dataset schemas, sample values, and a row-count value probe.
+   - A hybrid document search, where semantic-only hits must fall below a distance threshold.
+   - Web-search availability under the workspace policy.
+   - Any registered MCP tools.
+3. **Plan:** each candidate gets a score, a `selected` flag, and a plain-English reason. Sources not selected say why, e.g. "Skipped: web search is not enabled for this workspace". The plan is streamed as `sources_planned` and injected into the system prompt, so the model starts with the right tools. It can still call any enabled tool.
+
+### 3.7 Live Activity Timeline (as built)
+All work runs as **steps** (`step_started` → `tool_call`/`tool_result` → `step_completed`). Each step carries a kind (`routing`, `probe`, `llm`, `tool`, `action`, `synthesis`), a plain-English label, an outcome summary, a duration, and redacted, expandable details. The web workbench reduces the event stream (`web/src/lib/timeline.ts`) into:
+- a "Now:" banner;
+- a step timeline with the source plan;
+- inline approval cards;
+- the cited final answer, which flags any unverified IDs.
+
+A contract test (`tests/integration/test_web_contract.py`) keeps the backend's event shapes in sync with the fixture that the UI's reducer tests use.
+
 ## 4. API Surface Summary
 
 | Method & Path | Purpose |
@@ -113,6 +132,9 @@ Four Python `Protocol` interfaces auto-discovered by `PluginRegistry`:
 | `POST /v1/approvals/{id}/decide` | Approve or reject a paused HITL action and resume the run |
 | `GET /v1/decisions` | List saved `Decision` records with linked `ViewSpec`s and sources |
 | `GET /v1/plugins` | List discovered plugins, schemas, and enabled/disabled status |
+| `GET /v1/workspace`, `PUT /v1/workspace/settings` | Model and web-search status; opt in to public web search |
+
+The full as-built endpoint list is in `core_schemas_and_plugins_spec.md` §6.5. The interactive OpenAPI docs are at `/docs` on a running server.
 
 ## 5. Security & Reliability Model (v1)
 

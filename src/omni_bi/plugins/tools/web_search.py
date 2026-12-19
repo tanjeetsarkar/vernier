@@ -1,0 +1,86 @@
+"""`web_search`: opt-in public discovery. Sends only a minimized query; results are leads.
+
+Search snippets are *not* citeable evidence: fetch a result with `web_fetch` to turn it into a
+stored, citeable document.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from omni_bi.models import ActivityDetail
+from omni_bi.net.search import minimize_query
+from omni_bi.plugins.protocols import PluginContext, ToolBase, ToolResult
+
+if TYPE_CHECKING:
+    from omni_bi.config import Settings
+
+
+class WebSearchInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(min_length=2, max_length=300, description="Public-information search query")
+    max_results: int = Field(default=5, ge=1, le=10)
+
+
+class WebSearchTool(ToolBase):
+    name = "web_search"
+    description = (
+        "Search the public web for external context (news, market events, public facts). "
+        "Never include workspace data in the query. Results are leads: use web_fetch on a "
+        "result URL before citing it."
+    )
+    InputSchema = WebSearchInput
+    uses_web = True
+    activity_label = "Searching the public web"
+
+    def availability(self, settings: Settings) -> str | None:
+        return None if settings.web_search_configured else "no search provider configured"
+
+    async def execute(self, ctx: PluginContext, params: WebSearchInput) -> ToolResult:
+        if not ctx.web_search_effective:
+            reason = (
+                "web search is not enabled for this workspace"
+                if ctx.search
+                else "no search provider configured"
+            )
+            return ToolResult(ok=False, skipped=True, error=reason, summary=f"Skipped: {reason}")
+        minimized = minimize_query(params.query, ctx.private_terms)
+        removed = ActivityDetail(
+            label="Removed before sending", value=", ".join(minimized.removed) or "nothing"
+        )
+        if minimized.query is None:
+            reason = "query could not be safely separated from workspace data"
+            return ToolResult(
+                ok=False,
+                skipped=True,
+                error=reason,
+                summary=f"Skipped: {reason}",
+                details=[removed],
+            )
+        assert ctx.search is not None
+        limit = min(params.max_results, ctx.settings.web_search_max_results)
+        results = await ctx.search.search(minimized.query, limit)
+        return ToolResult(
+            ok=True,
+            data={
+                "query_sent": minimized.query,
+                "note": "Leads only; fetch before citing.",
+                "results": [r.model_dump() for r in results],
+            },
+            leads=[r.url for r in results],
+            summary=f"{len(results)} public result(s) found (leads, not yet evidence)",
+            details=[
+                ActivityDetail(label="Query sent", value=minimized.query),
+                removed,
+                ActivityDetail(
+                    label="Domains",
+                    value=", ".join(dict.fromkeys(r.domain for r in results)) or "none",
+                ),
+            ],
+        )
+
+
+PLUGINS = [WebSearchTool()]

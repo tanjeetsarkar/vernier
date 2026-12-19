@@ -1,0 +1,345 @@
+"""Canonical Pydantic v2 domain models (single source of truth for API, storage, and plugins).
+
+The authoritative field reference lives in `docs/core_schemas_and_plugins_spec.md`.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+def new_id(prefix: str) -> str:
+    """Return a prefixed opaque identifier such as ``doc_3f2a...``."""
+    return f"{prefix}_{uuid.uuid4().hex}"
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+# --- Stage 1 & 2: Data & Knowledge ---
+
+
+class Document(BaseModel):
+    id: str
+    source_plugin: str
+    source_uri: str
+    title: str
+    content_md: str
+    content_hash: str
+    published_at: datetime | None = None
+    ingested_at: datetime
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class ColumnProfile(BaseModel):
+    name: str
+    dtype: str
+    null_pct: float
+    distinct_count: int
+    min: str | None = None
+    max: str | None = None
+    sample_values: list[Any] = Field(default_factory=list)
+
+
+class Dataset(BaseModel):
+    id: str
+    name: str
+    source_plugin: str
+    source_uri: str
+    blob_hash: str
+    row_count: int
+    columns: list[ColumnProfile]
+    ingested_at: datetime
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class Entity(BaseModel):
+    id: str
+    name: str
+    entity_type: str
+    aliases: list[str] = Field(default_factory=list)
+    source_doc_ids: list[str] = Field(default_factory=list)
+
+
+class Edge(BaseModel):
+    id: str
+    source_entity_id: str
+    target_entity_id: str
+    relation: str
+    evidence_doc_id: str
+    confidence: float = Field(ge=0.0, le=1.0, default=0.8)
+
+
+class SearchHit(BaseModel):
+    """One hybrid-search result. ``match`` tells which retriever found it."""
+
+    doc_id: str
+    title: str
+    snippet: str
+    source_uri: str
+    published_at: datetime | None = None
+    score: float
+    match: Literal["lexical", "semantic", "both"]
+    distance: float | None = None
+
+
+# --- Stage 3: Harness ---
+
+
+class RunBudget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    max_steps: int = Field(default=12, ge=1, le=100)
+    max_total_tokens: int = Field(default=64_000, ge=100)
+    timeout_seconds: int = Field(default=180, ge=1, le=3600)
+    max_tool_calls: int = Field(default=24, ge=1, le=200)
+
+
+RunStatus = Literal["queued", "running", "awaiting_approval", "completed", "failed", "cancelled"]
+TERMINAL_STATUSES: frozenset[str] = frozenset({"completed", "failed", "cancelled"})
+
+
+class Thread(BaseModel):
+    id: str
+    title: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class Run(BaseModel):
+    id: str
+    thread_id: str
+    prompt: str
+    status: RunStatus = "queued"
+    budget: RunBudget = Field(default_factory=RunBudget)
+    steps_used: int = 0
+    tokens_used: int = 0
+    tool_calls_used: int = 0
+    active_ms: int = 0
+    final_answer: str | None = None
+    error: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+EventType = Literal[
+    "run_started",
+    "sources_planned",
+    "step_started",
+    "step_completed",
+    "thinking",
+    "tool_call",
+    "tool_result",
+    "view_spec",
+    "approval_required",
+    "approval_resolved",
+    "run_resumed",
+    "decision_created",
+    "token_delta",
+    "run_completed",
+    "run_failed",
+    "run_cancelled",
+]
+
+STREAM_CLOSING_EVENTS: frozenset[str] = frozenset(
+    {"run_completed", "run_failed", "run_cancelled", "approval_required"}
+)
+
+
+class RunEvent(BaseModel):
+    seq: int
+    run_id: str
+    event_type: EventType
+    payload: dict[str, Any]
+    created_at: datetime
+
+
+# --- Public activity payloads (sanitized; never contain prompts, rows, or secrets) ---
+
+
+class ActivityDetail(BaseModel):
+    """One allowlisted, redacted key/value shown in an expandable timeline row."""
+
+    label: str
+    value: str
+
+
+StepKind = Literal["routing", "probe", "llm", "tool", "action", "synthesis"]
+StepStatus = Literal["ok", "error", "skipped", "cancelled"]
+
+
+class StepStartedPayload(BaseModel):
+    step_id: str
+    kind: StepKind
+    label: str
+
+
+class StepCompletedPayload(BaseModel):
+    step_id: str
+    status: StepStatus
+    summary: str
+    details: list[ActivityDetail] = Field(default_factory=list)
+    duration_ms: int = 0
+
+
+SourceKind = Literal["dataset", "documents", "document", "web", "mcp"]
+
+
+class SourceCandidate(BaseModel):
+    """A place the harness considered looking, with the operational reason for its choice."""
+
+    source_id: str
+    kind: SourceKind
+    name: str
+    selected: bool
+    reason: str
+    score: float = 0.0
+
+
+class SourcesPlannedPayload(BaseModel):
+    step_id: str
+    intents: list[str]
+    candidates: list[SourceCandidate]
+
+
+class ToolCallPayload(BaseModel):
+    step_id: str
+    tool: str
+    label: str
+    details: list[ActivityDetail] = Field(default_factory=list)
+
+
+class ToolResultPayload(BaseModel):
+    step_id: str
+    tool: str
+    ok: bool
+    summary: str
+    details: list[ActivityDetail] = Field(default_factory=list)
+    citations: list[str] = Field(default_factory=list)
+
+
+class Citation(BaseModel):
+    """Evidence reference resolved against sources actually observed in the run."""
+
+    id: str
+    kind: Literal["document", "dataset", "view", "decision"]
+    title: str
+    source_uri: str | None = None
+
+
+# --- Stage 4: Declarative Visualizations ---
+
+
+ViewKind = Literal["chart", "table", "graph", "brief"]
+
+
+class ViewSpec(BaseModel):
+    id: str
+    run_id: str
+    kind: ViewKind
+    title: str
+    spec: dict[str, Any]
+    source_ids: list[str] = Field(default_factory=list)
+    created_at: datetime
+
+
+# --- Stage 5: Decisions & HITL Approvals ---
+
+
+class DecisionOption(BaseModel):
+    label: str
+    pros: list[str] = Field(default_factory=list)
+    cons: list[str] = Field(default_factory=list)
+    estimated_impact: str | None = None
+
+
+class Decision(BaseModel):
+    id: str
+    run_id: str
+    title: str
+    recommendation: str
+    rationale: str
+    confidence: Literal["low", "medium", "high"]
+    assumptions: list[str] = Field(default_factory=list)
+    options: list[DecisionOption] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    created_at: datetime
+
+
+ExecutionStatus = Literal["not_started", "running", "succeeded", "failed", "uncertain"]
+
+
+class ApprovalRequest(BaseModel):
+    id: str
+    run_id: str
+    action_plugin: str
+    action_args: dict[str, Any]
+    args_digest: str
+    reason: str
+    status: Literal["pending", "approved", "rejected"] = "pending"
+    note: str | None = None
+    execution_status: ExecutionStatus = "not_started"
+    tool_call_id: str | None = None
+    decided_at: datetime | None = None
+    created_at: datetime
+
+
+# --- API request models (strict) ---
+
+
+class IngestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    plugin: str
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class IngestResponse(BaseModel):
+    plugin: str
+    documents: list[Document] = Field(default_factory=list)
+    datasets: list[Dataset] = Field(default_factory=list)
+    skipped_duplicates: int = 0
+    warnings: list[str] = Field(default_factory=list)
+
+
+class CreateThreadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(default="Untitled investigation", max_length=200)
+
+
+class CreateRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    prompt: str = Field(min_length=1, max_length=8_000)
+    budget: RunBudget | None = None
+
+
+class ApprovalDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approved", "rejected"]
+    note: str = Field(default="", max_length=2_000)
+
+
+class WorkspaceSettings(BaseModel):
+    """User-controlled workspace policy (persisted in SQLite)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    web_search_enabled: bool = False
+
+
+class WorkspaceStatus(BaseModel):
+    settings: WorkspaceSettings
+    web_search_configured: bool
+    web_search_provider: str
+    web_search_effective: bool
+    llm_provider: str
+    llm_model: str
+    mcp_enabled: bool

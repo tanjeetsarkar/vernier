@@ -1,0 +1,201 @@
+// TypeScript mirrors of the backend's public Pydantic models (src/omni_bi/models.py).
+// Keep field names identical; the backend is the source of truth.
+
+export type RunStatus =
+  | 'queued'
+  | 'running'
+  | 'awaiting_approval'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+
+export const TERMINAL_STATUSES: ReadonlySet<RunStatus> = new Set(['completed', 'failed', 'cancelled'])
+
+export interface ColumnProfile {
+  name: string
+  dtype: string
+  null_pct: number
+  distinct_count: number
+  min: string | null
+  max: string | null
+  sample_values: unknown[]
+}
+
+export interface Dataset {
+  id: string
+  name: string
+  source_plugin: string
+  source_uri: string
+  row_count: number
+  columns: ColumnProfile[]
+  ingested_at: string
+}
+
+export interface DocumentSummary {
+  id: string
+  source_plugin: string
+  source_uri: string
+  title: string
+  published_at: string | null
+  ingested_at: string
+}
+
+export interface IngestResponse {
+  plugin: string
+  documents: DocumentSummary[]
+  datasets: Dataset[]
+  skipped_duplicates: number
+  warnings: string[]
+}
+
+export interface RunBudget {
+  max_steps: number
+  max_total_tokens: number
+  timeout_seconds: number
+  max_tool_calls: number
+}
+
+export interface Thread {
+  id: string
+  title: string
+  created_at: string
+  updated_at: string
+}
+
+export interface Run {
+  id: string
+  thread_id: string
+  prompt: string
+  status: RunStatus
+  budget: RunBudget
+  steps_used: number
+  tokens_used: number
+  tool_calls_used: number
+  active_ms: number
+  final_answer: string | null
+  error: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type EventType =
+  | 'run_started'
+  | 'sources_planned'
+  | 'step_started'
+  | 'step_completed'
+  | 'thinking'
+  | 'tool_call'
+  | 'tool_result'
+  | 'view_spec'
+  | 'approval_required'
+  | 'approval_resolved'
+  | 'run_resumed'
+  | 'decision_created'
+  | 'token_delta'
+  | 'run_completed'
+  | 'run_failed'
+  | 'run_cancelled'
+
+export interface RunEvent {
+  seq: number
+  run_id: string
+  event_type: EventType
+  payload: Record<string, unknown>
+  created_at: string
+}
+
+export interface ActivityDetail {
+  label: string
+  value: string
+}
+
+export type StepKind = 'routing' | 'probe' | 'llm' | 'tool' | 'action' | 'synthesis'
+export type StepStatus = 'ok' | 'error' | 'skipped' | 'cancelled'
+
+export interface SourceCandidate {
+  source_id: string
+  kind: 'dataset' | 'documents' | 'document' | 'web' | 'mcp'
+  name: string
+  selected: boolean
+  reason: string
+  score: number
+}
+
+export interface Citation {
+  id: string
+  kind: 'document' | 'dataset' | 'view' | 'decision'
+  title: string
+  source_uri: string | null
+}
+
+export type ViewKind = 'chart' | 'table' | 'graph' | 'brief'
+
+export interface ViewSpec {
+  id: string
+  run_id: string
+  kind: ViewKind
+  title: string
+  spec: Record<string, unknown>
+  source_ids: string[]
+  created_at: string
+}
+
+export interface DecisionOption {
+  label: string
+  pros: string[]
+  cons: string[]
+  estimated_impact: string | null
+}
+
+export interface Decision {
+  id: string
+  run_id: string
+  title: string
+  recommendation: string
+  rationale: string
+  confidence: 'low' | 'medium' | 'high'
+  assumptions: string[]
+  options: DecisionOption[]
+  evidence_ids: string[]
+  created_at: string
+}
+
+export interface DecisionDetail {
+  decision: Decision
+  evidence: Citation[]
+  views: ViewSpec[]
+}
+
+export interface ApprovalRequest {
+  id: string
+  run_id: string
+  action_plugin: string
+  action_args: Record<string, unknown>
+  reason: string
+  status: 'pending' | 'approved' | 'rejected'
+  note: string | null
+  execution_status: 'not_started' | 'running' | 'succeeded' | 'failed' | 'uncertain'
+  decided_at: string | null
+  created_at: string
+}
+
+export interface WorkspaceStatus {
+  settings: { web_search_enabled: boolean }
+  web_search_configured: boolean
+  web_search_provider: string
+  web_search_effective: boolean
+  llm_provider: string
+  llm_model: string
+  mcp_enabled: boolean
+}
+
+export interface PluginInfo {
+  name: string
+  category: 'ingestor' | 'tool' | 'visualizer' | 'action'
+  description: string
+  requires_approval: boolean
+  uses_web: boolean
+  available: boolean
+  unavailable_reason: string | null
+  origin: 'builtin' | 'plugin_dir' | 'entry_point' | 'mcp'
+}

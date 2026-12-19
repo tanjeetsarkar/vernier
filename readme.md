@@ -4,30 +4,65 @@
 
 It replaces the multi-language, multi-broker complexity of `omni-g` and the multi-tenant enterprise overhead of `haas` with a single-process Python core, embedded SQLite + DuckDB storage, a 4-protocol plugin system, declarative visualizations, and Human-in-the-Loop (HITL) decision gates.
 
-## Documentation Pack (Start Here for Humans & Coding Agents)
+## What it does
 
-- **`AGENTS.md`**: Operating manual, strict v1 simplicity guardrails, repo layout, and verification commands for coding agents.
-- **`ARCHITECTURE.md`**: The 5-stage Hybrid BI behavioral loop, module boundaries, API surface, security model, and 3-stage scaling path.
-- **`TECHNICAL_GLOSSARY_AND_DECISIONS.md`**: Plain-English definitions of every technical concept with **Current Proposed State (v1)** vs. **Future State (v2/v3)** and concrete upgrade triggers.
-- **`CORE_SCHEMAS_AND_PLUGINS_SPEC.md`**: Authoritative Pydantic v2 models, SQLite DDL, DuckDB read-only rules, the 4 Plugin Protocols (`Ingestor`, `Tool`, `Visualizer`, `Action`), and the Harness/SSE contract.
-- **`IMPLEMENTATION_ROADMAP.md`**: Step-by-step milestones (M0–M5) with file targets and acceptance tests.
+1. **Ingest** CSV, Parquet, or JSON datasets (DuckDB), plus news feeds, web pages, and uploads (SQLite with FTS5 and vector search), all with provenance.
+2. **Route.** For each question, the app decides *where to look*: datasets, documents, the public web (opt-in), or MCP tools (opt-in). It explains each choice and each skipped source.
+3. **Investigate** with a bounded LLM harness using read-only SQL, hybrid document search, and web fetch. Every step streams live to the UI.
+4. **Visualize** with charts, tables, graphs, and cited briefs, rendered from declarative `ViewSpec`s.
+5. **Decide & act.** Decisions are recorded with their evidence. Side-effecting actions (export, webhook) pause for your approval.
 
-## Quickstart Target (Once Built via M0–M4)
+## Quickstart
+
+Requirements: Python 3.12+ with [uv](https://docs.astral.sh/uv/), Node 20+ (only to build the UI), and an OpenAI-compatible model. The default is local [Ollama](https://ollama.com).
 
 ```bash
-# 1. Configure your OpenAI-compatible LLM (Ollama or cloud)
-cp .env.example .env
-
-# 2. Install dependencies and start the unified app (zero Docker required)
+cp .env.example .env                    # model, budgets, optional web search / MCP
+ollama pull qwen2.5:3b && ollama pull nomic-embed-text
 uv sync
-uv run omni-bi serve
+(cd web && npm install && npm run build)  # FastAPI serves web/dist
+uv run omni-bi serve                      # http://localhost:8000 (API docs at /docs)
 ```
 
-Open `http://localhost:8000` to ingest sources, run bounded research threads, explore dynamically rendered charts/graphs/tables, and approve real-world actions.
+Try it without a model by using the deterministic scripted LLM:
 
-## How to Build This With a Coding Agent
+```bash
+uv run omni-bi ingest local_dataset --params '{"path": "tests/fixtures/sample_sales.csv"}'
+uv run omni-bi ingest rss_news --params '{"path": "tests/fixtures/sample_news.xml"}'
+LLM_PROVIDER=mock OMNI_MOCK_SCRIPT=tests/fixtures/mock_script_northeast.json OMNI_MOCK_DELAY_MS=400 \
+  uv run omni-bi serve
+# Ask: "Why did Q3 revenue dip in the Northeast region, visualize the monthly trend,
+#       and recommend whether to shift supplier allocation?"
+```
 
-1. Initialize a new git repository and copy all five Markdown files into the repo (keep `AGENTS.md` and `README.md` at the repo root, and place the other three inside `docs/`).
-2. Instruct your coding agent:
-   > *"Read `AGENTS.md` and the specs in `docs/`. Implement Milestone 0 and Milestone 1 from `docs/IMPLEMENTATION_ROADMAP.md`, run ruff, pyright, and pytest, and report results before moving to Milestone 2."*
-3. Review each milestone's tests before advancing so the codebase stays small, modular, and strictly aligned with v1 guardrails.
+Other CLI commands:
+- `uv run omni-bi plugins` lists every plugin, whether it is available, and why not.
+- `uv run omni-bi schema` exports the OpenAPI document.
+
+UI development: `cd web && npm run dev`. Vite proxies `/v1` to `OMNI_API_URL`, which defaults to `http://127.0.0.1:8000`.
+
+### Optional integrations
+- **Public web search:**
+  1. Set `WEB_SEARCH_PROVIDER=searxng` and `WEB_SEARCH_URL`.
+  2. Enable the "Web search" toggle in the UI (or `PUT /v1/workspace/settings`).
+  Only a minimized query (with workspace identifiers removed) is sent, and skips are shown in the timeline.
+- **MCP bridge:** set `MCP_ENABLED=true` and add allowlisted servers to `MCP_SERVERS_JSON`. Only read-only tools are registered, as `mcp_<server>_<tool>`.
+- **API key:** set `OMNI_API_KEY` when exposing the server beyond localhost. Enter the key in the UI's top bar.
+
+## Checks
+
+```bash
+uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest
+uv run pytest -m live                 # real model scenario (needs Ollama)
+cd web && npm run lint && npm test && npm run build && npm run e2e   # e2e needs: npx playwright install chromium
+```
+
+`pytest` also checks the documentation (`tests/unit/test_docs.py`): links must resolve, and every event type, setting, and API route must be documented.
+
+## Documentation
+
+- [agents.md](agents.md): operating manual, v1 guardrails, repo layout, and verification commands for coding agents.
+- [docs/architecture.md](docs/architecture.md): the 5-stage BI loop, module boundaries, source routing, the live activity timeline, and the API.
+- [docs/technical_glossary_and_decisions.md](docs/technical_glossary_and_decisions.md): every concept in v1 vs. future state, with upgrade triggers.
+- [docs/core_schemas_and_plugins_spec.md](docs/core_schemas_and_plugins_spec.md): models, DDL, plugin protocols, and the harness/SSE contract. §6 lists as-built additions.
+- [docs/implementation_roadmap.md](docs/implementation_roadmap.md): milestones M0–M5, with status and the tests that verify each.
