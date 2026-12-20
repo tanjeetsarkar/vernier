@@ -547,3 +547,18 @@ CREATE TABLE IF NOT EXISTS source_digests (
 - **Views:** `create_view` results get `for_view(view.source_ids)`, with passages renumbered from 1 within the view.
 - **Approval pause:** the raw collector state is saved on the run (`update_run(provenance=…)`) and seeds the collector when the run resumes.
 - **Client:** `[N]` pills and a source badge strip (`CitedMarkdown`), a passage popover on desktop or a bottom sheet on phones (`BottomSheet`, one sheet at a time, closes on browser Back), `FreshnessStrip` and the "How was this calculated?" `TrustDrawer` under answers and views.
+
+### 7.4 Mobile-first view kinds & responsive views (M9)
+- **Models** (`view_models.py`, all `extra="forbid"`; `KpiItem`/`KpiStripSpec` moved here from `models.py`). `ViewKind` = `chart` | `table` | `graph` | `brief` | `kpi_strip` | `card_list` | `ego_explorer` | `anomaly_card` | `comparison_matrix`. `ViewSpec` itself is unchanged; `spec` holds the validated model dump.
+  - `CardListItem` (`id`, `title`, `subtitle`, `status_label` ≤ 40, `status_tone`, `primary_fields: {str: str}` with **at most 3** entries, `detail_fields`, `source_ids`) and `CardListSpec` (1–200 items with **unique** `id`s, `allow_table_toggle`).
+  - `EgoNeighbor` (`entity_id`, `name`, `entity_type`, `relation` ≤ 80, `direction`: `outbound` | `inbound`, `evidence_doc_ids`, `confidence` 0–1) and `EgoExplorerSpec` (`focal_entity_id`, `focal_name`, `focal_type`, `focal_summary` ≤ 600, ≤ 100 `neighbors`). The visualizer drops self-links and duplicate (entity, relation, direction) neighbours and sorts by relation, then confidence (descending), then name.
+  - `AnomalyCardSpec` (`headline` ≤ 160, `explanation` ≤ 1000, `severity`: `info` | `warning` | `critical`, `metric_label`, `observed_value`, `expected_range`, `sparkline` ≤ 200 points, `suggested_prompt` ≤ 300).
+  - `ComparisonMatrixSpec` (2–6 `entities`, 1–20 `groups` of 1–50 `ComparisonRow`s: `label`, `values` (string, number, boolean or null), `winner_idx`). Every row must have exactly one value per entity and `winner_idx < len(entities)`.
+- **Plugins:** visualizers `kpi_strip_spec`, `card_list_spec`, `ego_explorer_spec`, `anomaly_card_spec`, `comparison_matrix_spec` use the spec model as `InputSchema`, so `create_view` validates every kind through its visualizer and returns the Pydantic error to the model on bad input.
+- **Client responsive contract** (no backend involvement):
+
+| Viewport | Behaviour |
+| :--- | :--- |
+| `< 768px` | One pane at a time behind a 4-tab bottom nav (`Sources`, `Research`, `Canvas`, `Decisions`); panes stay mounted. Research badge = runs with a pending approval; Canvas badge = views of the selected run not yet seen on Canvas. `graph` opens as an ego explorer on the highest-degree node ("Open full canvas" escape hatch). Citation passages open in bottom sheets. |
+| `< 640px` | `table`: row cards (first column + next two), tap → all columns in a sheet, toggle to a pinned-first-column table showing ≤ 4 columns with a picker. `chart`: 180 px tall, tooltip content hidden, a fixed readout bar above the chart follows the axis pointer (tap or drag). `comparison_matrix`: two entity selects + one accordion per group. |
+| any | `chart`: 300 px tall on wider screens, `tooltip.confine`, legend replaced by scrollable chips above 6 series. `anomaly_card` "Ask:" chip prefills (does not submit) the prompt and switches to Research. KPI strip and card list adapt to their `@container` width. |

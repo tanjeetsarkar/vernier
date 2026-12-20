@@ -16,3 +16,6 @@ export function useMediaQuery(query: string): boolean {
 
 /** Below 768px the app uses bottom sheets instead of popovers and inline drawers. */
 export const useIsMobile = (): boolean => useMediaQuery('(max-width: 767px)')
+
+/** Below 640px views switch to their compact layouts (cards, readout bar, accordions). */
+export const useIsCompact = (): boolean => useMediaQuery('(max-width: 639px)')

@@ -63,6 +63,7 @@ For hosted models, follow the [OpenRouter setup](user_guide.md#use-openrouter) i
 | `lint` | `oxlint src e2e`. |
 | `test` | Vitest unit and component tests (`src/**/*.test.{ts,tsx}`; `.tsx` files opt into jsdom). |
 | `e2e` | Playwright behavioural test against a real backend with a mock model. |
+| `e2e:mobile` | The v0.2 scenario (`tests/fixtures/mock_script_v02_mobile.json`) at 390×844, then 1280×800: no horizontal overflow, card/table toggle, ego recenter, chart readout, sheet close via ✕ and Back. |
 | `screenshots` | Regenerates every guide screenshot into `docs/images/` (§14). |
 | `preview` | Serves the built bundle with Vite. |
 
@@ -78,6 +79,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/cli.py` | Typer CLI: `serve`, `ingest`, `plugins`, `semantic import/export`, `schema`, `version`. |
 | `omni_bi/config.py` | `Settings` (pydantic-settings), `McpServerConfig`, data-dir paths. |
 | `omni_bi/models.py` | Canonical Pydantic models, event types and payload models. This is the single source of truth. |
+| `omni_bi/view_models.py` | Strict spec models for the mobile-first view kinds: `KpiStripSpec`, `CardListSpec`, `EgoExplorerSpec`, `AnomalyCardSpec`, `ComparisonMatrixSpec`. |
 | `omni_bi/services.py` | Composition root: builds stores, LLM, fetcher, search and the plugin registry; `context()` builds a `PluginContext`; `ingest()`. |
 | `omni_bi/knowledge.py` | Document normalization, chunking, embedding and persistence. |
 | `omni_bi/semantic.py` | Semantic-layer service: create/patch, keyword search, YAML import/export, and `endorse_run` (a run's successful SQL → `endorsed_query`). |
@@ -132,6 +134,11 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/plugins/visualizers/table_spec.py` | Columns and rows → grid spec. |
 | `omni_bi/plugins/visualizers/graph_spec.py` | Nodes and edges → React Flow layout. |
 | `omni_bi/plugins/visualizers/brief_spec.py` | Cited Markdown. |
+| `omni_bi/plugins/visualizers/kpi_strip_spec.py` | 1–6 headline numbers with delta, tone and sparkline. |
+| `omni_bi/plugins/visualizers/card_list_spec.py` | Entity cards (≤3 primary fields, unique IDs) with optional table toggle. |
+| `omni_bi/plugins/visualizers/ego_explorer_spec.py` | One focal entity and its one-hop neighbours; drops duplicates and self-links, sorts by relation. |
+| `omni_bi/plugins/visualizers/anomaly_card_spec.py` | One flagged deviation: severity, observed vs expected, sparkline, follow-up prompt. |
+| `omni_bi/plugins/visualizers/comparison_matrix_spec.py` | 2–6 entities × grouped rows; every row must have one value per entity. |
 | `omni_bi/plugins/actions/__init__.py` | Built-in actions package. |
 | `omni_bi/plugins/actions/export_report.py` | Decision brief → `data/exports/` (approval required). |
 | `omni_bi/plugins/actions/webhook.py` | Decision summary → `WEBHOOK_URL` (approval required). |
@@ -155,7 +162,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | File | Responsibility |
 | :--- | :--- |
 | `web/src/main.tsx` | React entry; wraps the app in `SheetProvider`. |
-| `web/src/App.tsx` | Three-pane layout; owns runs, the selected run and the right-hand tabs. |
+| `web/src/App.tsx` | Three-pane layout (one pane at a time below 768px, all kept mounted); owns runs, the selected run, the right-hand tabs, the mobile nav badges and the anomaly-prompt draft. |
 | `web/src/api/types.ts` | TypeScript mirrors of the backend models and event payloads. |
 | `web/src/api/client.ts` | `api.*` REST calls, `apiKey`, `parseSseChunk` and `followRun` (fetch-based SSE with resume and back-off). |
 | `web/src/lib/timeline.ts` | Pure reducer: events → `RunView` (steps, plan, approvals, views, answer). |
@@ -163,11 +170,14 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `web/src/lib/citations.ts` | `linkCitations`: evidence IDs → `#cite-<id>` links. |
 | `web/src/lib/provenance.ts` | `FLAG_META` (uncertainty flag labels/help), `passageFor` (pill [N] → passage, matched on index *and* source ID), `timeAgo`. |
 | `web/src/lib/sheet.ts` | `SheetContext` / `useSheet`: open or close the single app-wide sheet. |
-| `web/src/lib/useMediaQuery.ts` | `useMediaQuery` and `useIsMobile` (below 768px); safe when `matchMedia` is missing. |
+| `web/src/lib/useMediaQuery.ts` | `useMediaQuery`, `useIsMobile` (below 768px) and `useIsCompact` (below 640px); safe when `matchMedia` is missing. |
+| `web/src/lib/egoGraph.ts` | Ego-graph helpers: `graphFromEgoSpec`, `graphFromFlow`, `hubNode` (highest degree) and `neighborGroups` (by relation and direction). |
+| `web/src/lib/format.ts` | `showValue`: display text for any cell value. |
+| `web/src/components/MobileNav.tsx` | Phone-only bottom tabs (Sources, Research, Canvas, Decisions) with pending-approval and unseen-view badges. |
 | `web/src/components/WorkspaceBar.tsx` | Header: model, web-search opt-in and API key. |
 | `web/src/components/SourcesPanel.tsx` | Sources / Glossary & Metrics tabs; upload, URL/RSS ingest, dataset profiles and documents. |
 | `web/src/components/SemanticPanel.tsx` | Glossary & Metrics CRUD and endorse toggle; refreshes on the `SEMANTIC_CHANGED` window event. |
-| `web/src/components/ThreadChat.tsx` | Prompt box and the run list; shows `EmptyThreadHome` while the thread is empty. |
+| `web/src/components/ThreadChat.tsx` | Prompt box and the run list; shows `EmptyThreadHome` while the thread is empty; a new `draft` nonce prefills and focuses the prompt. |
 | `web/src/components/EmptyThreadHome.tsx` | Auto-digest card, KPI strip and starter chips from `GET /v1/workspace/starter-state`; refetches when source counts change. |
 | `web/src/components/RunCard.tsx` | One run: status, the "Now:" banner, timeline, answer and the **Endorse Query** button. |
 | `web/src/components/ActivityTimeline.tsx` | Step rows, source plan and expandable request/result/evidence. |
@@ -176,11 +186,17 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `web/src/components/BottomSheet.tsx` | `SheetProvider`: one sheet at a time (bottom sheet on phones, right drawer on desktop); closes on ✕, Escape, backdrop or browser Back. |
 | `web/src/components/FreshnessStrip.tsx` | One-line sources, row coverage, "Updated …" and uncertainty pills under an answer or view. |
 | `web/src/components/TrustDrawer.tsx` | "How was this calculated?": exact SQL with Copy, coverage, filters, cited passages and caveats; `PassageCard`. |
-| `web/src/components/ViewCanvas.tsx` | `ViewCard` dispatcher by `ViewSpec.kind` (with freshness strip and trust drawer when the view has provenance), and the views list. |
-| `web/src/components/views/ChartView.tsx` | ECharts renderer. |
-| `web/src/components/views/TableView.tsx` | TanStack Table renderer. |
-| `web/src/components/views/GraphView.tsx` | React Flow renderer. |
-| `web/src/components/views/KpiStripView.tsx` | KPI strip: value, delta pill and tone. |
+| `web/src/components/ViewCanvas.tsx` | `ViewCard` dispatcher for all 9 `ViewSpec.kind`s (with freshness strip and trust drawer when the view has provenance; threads `onAsk` to anomaly cards), and the views list. |
+| `web/src/components/views/ChartView.tsx` | ECharts renderer: 180/300 px height, confined tooltip, a fixed readout bar instead of the tooltip below 640px, legend chips above 6 series. |
+| `web/src/components/views/TableView.tsx` | TanStack Table renderer: cards + row sheet below 640px, toggle to a sticky-first-column table (≤4 columns plus picker on phones). |
+| `web/src/components/views/GraphView.tsx` | React Flow renderer; opens as `EgoExplorerView` on the hub node below 768px ("Open full canvas" / "Ego view" toggle). |
+| `web/src/components/views/KpiStripView.tsx` | KPI strip: value, delta pill, tone and sparkline. |
+| `web/src/components/views/Sparkline.tsx` | Monochrome SVG trend line. |
+| `web/src/components/views/FieldList.tsx` | Label/value list used by detail sheets. |
+| `web/src/components/views/CardListView.tsx` | Entity cards with status pill; tap opens fields and sources in a sheet; optional table toggle. |
+| `web/src/components/views/EgoExplorerView.tsx` | Focal card, neighbours grouped by relation, tap to recenter, breadcrumb back. |
+| `web/src/components/views/AnomalyCardView.tsx` | Severity border, observed vs expected, sparkline and the "Ask:" follow-up chip. |
+| `web/src/components/views/ComparisonMatrixView.tsx` | Sticky-label table with winner highlight; two entity pickers plus accordions below 640px. |
 | `web/src/lib/tone.ts` | `TONE_CLASSES`: the only place status colours are defined. |
 | `web/src/components/DecisionsLog.tsx` | Filterable decisions with evidence and linked views. |
 
@@ -382,8 +398,8 @@ If the ingestor should be reachable from the UI, wire it into `SourcesPanel.tsx`
 
 ### 7.4 Visualizers
 Implement `name`, `kind`, `description` and `InputSchema`, plus `build_spec(run_id, params) -> ViewSpec`; `visualizers/brief_spec.py` is the smallest example. `create_view` lists every visualizer's `description` to the model, so keep it a compact schema summary. A **new `kind`** also needs:
-- `ViewKind` in `models.py` and in `web/src/api/types.ts`;
-- a renderer under `web/src/components/views/`;
+- `ViewKind` in `models.py` and in `web/src/api/types.ts` (put a strict spec model in `view_models.py` and use it as `InputSchema`);
+- a renderer under `web/src/components/views/` that fits a 360px phone (no horizontal page overflow; use `useIsCompact` for a compact layout and `useSheet` for details);
 - a `case` in `ViewCanvas.tsx` (unknown kinds fall back to JSON);
 - the views table in [user_guide.md §7](user_guide.md#7-views-charts-tables-graphs-briefs).
 
@@ -430,6 +446,7 @@ The UI is a thin client. It never decides anything; it renders events and `ViewS
 - **Data flow:** `followRun()` (fetch + `ReadableStream`) → `parseSseChunk()` → `reduceEvent()` → `RunView` → components. `useRun` re-follows the stream after `approval_required` closes it, and again after a decision. Replays are idempotent because the reducer ignores `seq <= lastSeq`.
 - **Why fetch, not `EventSource`:** fetch can send `X-API-Key`, and it handles named events and resume via `?after=`.
 - **Styling:** Tailwind v4 utility classes; there are no component libraries.
+- **Responsive rules:** below 768px (`useIsMobile`) `App` shows one pane at a time with the `MobileNav` bottom tabs; the other panes stay mounted (hidden with `max-md:hidden`) so live run streams never restart. Graphs open as an ego explorer and citations open in bottom sheets. Below 640px (`useIsCompact`) tables become cards, charts swap the floating tooltip for a readout bar, and comparison matrices become two-entity accordions. Views sit in a `@container` figure, so the KPI strip and card list also adapt to the pane width.
 - **Test IDs:** e2e tests and screenshots rely on `data-testid` attributes (`timeline-step` with `data-kind`/`data-status`, `source-plan`, `approval-card`, `run-status`, `now-doing`, `final-answer`, `citation`, `view-card`, `upload-input`, `prompt-input`, `web-toggle`, `decisions-log`, `decision-evidence`, …). Keep them when refactoring.
 
 ![A live run in the workbench](images/run-in-progress.png)
@@ -467,8 +484,9 @@ If `OMNI_API_KEY` is set, add `-H "X-API-Key: $KEY"` to every call.
 | Contract | `tests/integration/test_web_contract.py` | (part of pytest) | Backend event shapes still match the UI fixture. |
 | Live | `tests/integration/test_live_llm.py` | `uv run pytest -m live` | The scenario works against a configured real model (e.g. Ollama or OpenRouter). |
 | UI unit | `web/src/**/*.test.ts` | `cd web && npm test` | The timeline reducer against the real event log. |
-| UI component | `web/src/**/*.test.tsx` (`// @vitest-environment jsdom`) | `cd web && npm test` | Testing Library: sheets never stack and close on Back; citation pills open the exact passage. Stub `window.matchMedia` to test the phone layout. |
+| UI component | `web/src/**/*.test.tsx` (`// @vitest-environment jsdom`) | `cd web && npm test` | Testing Library: sheets never stack and close on Back; citation pills open the exact passage; table cards and toggle, ego recentering and breadcrumb, compact comparison matrix. Stub `window.matchMedia` to test the phone layout. |
 | End-to-end | `web/e2e/workbench.spec.ts` | `cd web && npm run build && npm run e2e` | Upload → ask → live steps → chart → approve → cited answer → decision log. |
+| Mobile end-to-end | `web/e2e/mobile.spec.ts` | `cd web && npm run build && npm run e2e:mobile` | The v0.2 scenario on a 390×844 phone, then at 1280×800: bottom tabs and badges, no horizontal overflow, every view kind's phone layout, sheet close via ✕ and Back. |
 | Guide screenshots | `web/e2e/guide.shots.ts` | `cd web && npm run build && npm run screenshots` | The guides' images match the current UI. |
 | Static | — | `uv run ruff check . && uv run ruff format --check . && uv run pyright`; `cd web && npm run lint` | Lint, format and types. |
 
@@ -528,7 +546,7 @@ The doc checks fail if either half is missing.
 - [ ] Code is typed, small (under 400 lines per file) and has a module docstring.
 - [ ] Tests are added or updated for the new behaviour.
 - [ ] `uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest` is green.
-- [ ] If `web/` changed: `cd web && npm run lint && npm test && npm run build && npm run e2e` is green.
+- [ ] If `web/` changed: `cd web && npm run lint && npm test && npm run build && npm run e2e && npm run e2e:mobile` is green.
 - [ ] **Guides updated:** [user_guide.md](user_guide.md) for user-visible behaviour and this guide for developer-facing changes. Screenshots regenerated if the UI changed.
 - [ ] The spec (§6) or glossary is updated if a contract or a decision changed.
 

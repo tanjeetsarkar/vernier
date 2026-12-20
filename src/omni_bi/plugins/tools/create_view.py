@@ -1,4 +1,4 @@
-"""`create_view`: build a chart/table/graph/brief ViewSpec through a registered Visualizer."""
+"""`create_view`: build any `ViewKind` ViewSpec through its registered Visualizer."""
 
 from __future__ import annotations
 
@@ -13,7 +13,12 @@ from omni_bi.plugins.protocols import PluginContext, ToolBase, ToolResult, Visua
 class CreateViewInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    kind: str = Field(description="chart | table | graph | brief")
+    kind: str = Field(
+        description=(
+            "chart | table | graph | brief | kpi_strip | card_list | ego_explorer | "
+            "anomaly_card | comparison_matrix"
+        )
+    )
     title: str = Field(max_length=200)
     params: dict[str, Any] = Field(description="Visualizer input (see the kind's schema)")
     source_ids: list[str] = Field(
@@ -35,8 +40,10 @@ class CreateViewTool(ToolBase):
         self.visualizers = {v.kind: v for v in visualizers.values()}
         kinds = "; ".join(f"{v.kind}: {v.description}" for v in self.visualizers.values())
         type(self).description = (
-            "Create a visual (chart/table/graph/brief) for the user from evidence already "
-            f"gathered. Kinds — {kinds}. Pass the kind's fields in `params` and cite source_ids."
+            "Create a visual for the user from evidence already gathered. Prefer kpi_strip for "
+            "headline numbers, card_list for records, anomaly_card for an outlier, "
+            "comparison_matrix to compare 2-6 options and ego_explorer for one entity's links. "
+            f"Kinds — {kinds}. Pass the kind's fields in `params` and cite source_ids."
         )
 
     def describe_call(self, params: CreateViewInput) -> list[ActivityDetail]:

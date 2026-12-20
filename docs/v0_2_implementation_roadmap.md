@@ -9,7 +9,7 @@ This roadmap picks up directly after Vernier's completed **M0–M5** (`v0.1.0`).
 | M6 Semantic layer & stability-ordered prompts | Done | `tests/unit/test_semantic_store.py`, `tests/unit/test_prompts.py`, `tests/integration/test_semantic_api.py`, `web/e2e/workbench.spec.ts` |
 | M7 Instant auto-digest & starter chips | Done | `tests/unit/test_auto_digest.py`, `tests/integration/test_ingest_digest.py`, `web/e2e/workbench.spec.ts` |
 | M8 Trust drawer, provenance & citation popovers | Done | `tests/unit/test_provenance.py`, `tests/unit/test_sqlite_migration.py`, `tests/integration/test_runs_api.py`, `web/src/components/CitedMarkdown.test.tsx`, `web/src/components/BottomSheet.test.tsx`, `web/e2e/workbench.spec.ts` |
-| M9 Mobile-first ViewSpecs & responsive views | Planned | |
+| M9 Mobile-first ViewSpecs & responsive views | Done | `tests/unit/test_visualizers_v02.py`, `web/src/components/views/views.test.tsx`, `web/e2e/mobile.spec.ts` (`npm run e2e:mobile`), `web/e2e/workbench.spec.ts` |
 | M10 End-to-end v0.2 verification & docs sync | Planned | |
 
 As-built contract changes are recorded in [core_schemas_and_plugins_spec.md §7](core_schemas_and_plugins_spec.md#7-v02-additions-m6m10).

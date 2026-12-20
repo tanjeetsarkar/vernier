@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { api } from '../api/client'
 import type { Thread } from '../api/types'
@@ -18,12 +18,23 @@ interface Props {
   onSelect: (runId: string) => void
   onStarted: (run: RunEntry) => void
   onUpdate: (runId: string, summary: RunSummary) => void
+  /** Prefills the prompt box (e.g. an anomaly card's follow-up); a new nonce re-applies it. */
+  draft?: { text: string; nonce: number }
 }
 
 /** Ask questions; each question becomes a run with its own live activity timeline. */
-export function ThreadChat({ runs, sourcesKey, selectedRun, onSelect, onStarted, onUpdate }: Props) {
+export function ThreadChat({ runs, sourcesKey, selectedRun, onSelect, onStarted, onUpdate, draft }: Props) {
   const [thread, setThread] = useState<Thread | null>(null)
-  const [prompt, setPrompt] = useState('')
+  const [prompt, setPrompt] = useState(draft?.text ?? '')
+  const [draftNonce, setDraftNonce] = useState(draft?.nonce)
+  const input = useRef<HTMLTextAreaElement>(null)
+  if (draft && draft.nonce !== draftNonce) {
+    setDraftNonce(draft.nonce)
+    setPrompt(draft.text)
+  }
+  useEffect(() => {
+    if (draftNonce !== undefined) input.current?.focus()
+  }, [draftNonce])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -68,6 +79,7 @@ export function ThreadChat({ runs, sourcesKey, selectedRun, onSelect, onStarted,
         }}
       >
         <textarea
+          ref={input}
           className="min-h-[3rem] flex-1 resize-y rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-400 focus:outline-none"
           placeholder="Ask about your data, documents, or the market…"
           value={prompt}

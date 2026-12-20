@@ -23,6 +23,7 @@ export interface RunSummary {
   views: ViewSpec[]
   citations: Citation[]
   decisions: number
+  pendingApproval: boolean
 }
 
 interface CardProps {
@@ -54,8 +55,13 @@ export function RunCard({ runId, prompt, selected, onSelect, onUpdate }: CardPro
   }
 
   useEffect(() => {
-    onUpdate(runId, { views: state.views, citations: state.citations, decisions: state.decisions.length })
-  }, [runId, state.views, state.citations, state.decisions.length, onUpdate])
+    onUpdate(runId, {
+      views: state.views,
+      citations: state.citations,
+      decisions: state.decisions.length,
+      pendingApproval: state.pendingApprovalId !== null,
+    })
+  }, [runId, state.views, state.citations, state.decisions.length, state.pendingApprovalId, onUpdate])
 
   const live = state.status === 'running' || state.status === 'queued'
   return (

@@ -15,8 +15,6 @@ from typing import Any
 from omni_bi.models import (
     Dataset,
     Document,
-    KpiItem,
-    KpiStripSpec,
     SourceDigest,
     StarterQuestion,
     ViewSpec,
@@ -24,6 +22,7 @@ from omni_bi.models import (
     utcnow,
 )
 from omni_bi.store.base import AnalyticsStore
+from omni_bi.view_models import KpiItem, KpiStripSpec
 
 log = logging.getLogger(__name__)
 

@@ -98,6 +98,9 @@ The screen has a header and three panes:
 
 The text next to the web-search switch always explains the current policy, for example "No search provider configured…" or "Off: the app only looks at your workspace data and documents."
 
+### On a phone or narrow window
+Below 768px wide the three panes become tabs in a bar at the bottom of the screen: **Sources**, **Research** (the investigation), **Canvas** (views) and **Decisions**. A red badge on **Research** counts runs waiting for your approval, and one on **Canvas** counts views you have not looked at yet. Switching tabs never interrupts a run: the timeline keeps streaming in the background.
+
 ## 4. Adding data
 
 ![Sources panel with an expanded dataset profile](images/sources-panel.png)
@@ -222,16 +225,23 @@ Secrets and long values are redacted before they reach the timeline.
 
 ![A chart produced by a run](images/chart-view.png)
 
-Visuals appear in the **Views** tab as soon as they are created:
+Visuals appear in the **Views** tab (**Canvas** on a phone) as soon as they are created:
 
-| Kind | Rendered with | Typical use |
-| :--- | :--- | :--- |
-| `chart` | ECharts (bar, line, area, pie, scatter) | Trends and comparisons. |
-| `table` | Sortable data grid | Exact figures and rankings. |
-| `graph` | Interactive node-link diagram | Relationships, e.g. supplier → region → incident. |
-| `brief` | Markdown with citation badges | A short written summary with sources. |
+| Kind | Rendered with | Typical use | On a phone |
+| :--- | :--- | :--- | :--- |
+| `kpi_strip` | Up to 6 headline numbers with a change pill and a small trend line | "At a glance" figures. | Two per row. |
+| `chart` | ECharts (bar, line, area, pie, scatter) | Trends and comparisons. | Shorter chart; tap or drag across it and the bar above the chart shows that point's values. |
+| `anomaly_card` | Coloured edge by severity, observed vs expected, trend line | One flagged deviation and why it matters. | Same; tap **Ask: …** to put its follow-up question in the prompt box. |
+| `table` | Data grid with the first column pinned | Exact figures and rankings. | One card per row; tap a card to see every column. **Table view** switches to the grid (4 columns, pick others under **Columns**). |
+| `card_list` | One card per entity with a status pill and up to 3 key fields | Suppliers, customers, accounts. | Same; tap a card for all its fields and sources. |
+| `comparison_matrix` | Side-by-side table, best value per row highlighted green | Comparing 2–6 options. | Pick two options to compare; each group of rows folds open. |
+| `graph` | Interactive node-link diagram | Relationships, e.g. supplier → region → incident. | Opens as an ego explorer (below); **Open full canvas** shows the diagram. |
+| `ego_explorer` | One entity, its connections grouped by relation | "What is connected to X?" | Tap a connection to move to it; the trail at the top takes you back. |
+| `brief` | Markdown with citation badges | A short written summary with sources. | Same. |
 
 The "from N source(s)" note tells you how many pieces of evidence the view is built on. Views persist, and each one is linked from the decision it supports.
+
+**Ego explorer.** Instead of a tangle of nodes, you see one entity in a dark-bordered card with its connections listed underneath, grouped by relation: "ships to →" for links going out and "← disrupts" for links coming in. A connection backed by documents shows how many. On a desktop, the **Ego view** button above a graph switches to this layout too.
 
 ## 8. Approving actions
 
@@ -335,9 +345,10 @@ When web search is off or not configured, the source plan says so with a "Skippe
 | `web_fetch` | tool | Fetches a public page, stores it with provenance and returns a citeable excerpt. | no |
 | `web_search` | tool | Searches the public web (only when configured and enabled). | no |
 | `lookup_semantic` | tool | Searches your endorsed metrics, glossary terms and queries by name, synonym or description. | no |
-| `create_view` | tool | Builds a chart, table, graph or brief. | no |
+| `create_view` | tool | Builds any of the nine view kinds in [§7](#7-views-charts-tables-graphs-briefs). | no |
 | `record_decision` | tool | Records a recommendation with options, confidence and evidence. | no |
-| `chart_spec`, `table_spec`, `graph_spec`, `brief_spec` | visualizer | Turn data into the four view kinds used by `create_view`. | — |
+| `chart_spec`, `table_spec`, `graph_spec`, `brief_spec` | visualizer | Turn data into charts, tables, graphs and briefs for `create_view`. | — |
+| `kpi_strip_spec`, `card_list_spec`, `ego_explorer_spec`, `anomaly_card_spec`, `comparison_matrix_spec` | visualizer | Phone-friendly view kinds: headline numbers, entity cards, one entity's connections, a flagged anomaly, and a side-by-side comparison. | — |
 | `export_report` | action | Writes a Markdown or HTML decision brief to `data/exports/`. | **yes** |
 | `webhook` | action | Sends a decision summary to `WEBHOOK_URL`. | **yes** |
 | `mcp_<server>_<tool>` | tool | Read-only tools from MCP servers your administrator allowlisted (off by default). | no |

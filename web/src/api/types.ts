@@ -129,7 +129,16 @@ export interface Citation {
   source_uri: string | null
 }
 
-export type ViewKind = 'chart' | 'table' | 'graph' | 'brief' | 'kpi_strip'
+export type ViewKind =
+  | 'chart'
+  | 'table'
+  | 'graph'
+  | 'brief'
+  | 'kpi_strip'
+  | 'card_list'
+  | 'ego_explorer'
+  | 'anomaly_card'
+  | 'comparison_matrix'
 
 export type Tone = 'positive' | 'negative' | 'warning' | 'neutral'
 
@@ -242,6 +251,64 @@ export interface KpiItem {
 
 export interface KpiStripSpec {
   items: KpiItem[]
+}
+
+export interface CardListItem {
+  id: string
+  title: string
+  subtitle: string | null
+  status_label: string | null
+  status_tone: Tone
+  primary_fields: Record<string, string>
+  detail_fields: Record<string, unknown>
+  source_ids: string[]
+}
+
+export interface CardListSpec {
+  items: CardListItem[]
+  allow_table_toggle: boolean
+}
+
+export interface EgoNeighbor {
+  entity_id: string
+  name: string
+  entity_type: string
+  relation: string
+  direction: 'outbound' | 'inbound'
+  evidence_doc_ids: string[]
+  confidence: number
+}
+
+export interface EgoExplorerSpec {
+  focal_entity_id: string
+  focal_name: string
+  focal_type: string
+  focal_summary: string | null
+  neighbors: EgoNeighbor[]
+}
+
+export interface AnomalyCardSpec {
+  headline: string
+  explanation: string
+  severity: 'info' | 'warning' | 'critical'
+  metric_label: string | null
+  observed_value: string | null
+  expected_range: string | null
+  sparkline: number[]
+  suggested_prompt: string | null
+}
+
+export type MatrixValue = string | number | boolean | null
+
+export interface ComparisonRow {
+  label: string
+  values: MatrixValue[]
+  winner_idx: number | null
+}
+
+export interface ComparisonMatrixSpec {
+  entities: string[]
+  groups: { group: string; rows: ComparisonRow[] }[]
 }
 
 export interface StarterQuestion {

@@ -267,9 +267,17 @@ class Citation(BaseModel):
 # --- Stage 4: Declarative Visualizations ---
 
 
-ViewKind = Literal["chart", "table", "graph", "brief", "kpi_strip"]
-
-Tone = Literal["positive", "negative", "warning", "neutral"]
+ViewKind = Literal[
+    "chart",
+    "table",
+    "graph",
+    "brief",
+    "kpi_strip",
+    "card_list",
+    "ego_explorer",
+    "anomaly_card",
+    "comparison_matrix",
+]
 
 
 class ViewSpec(BaseModel):
@@ -281,24 +289,6 @@ class ViewSpec(BaseModel):
     source_ids: list[str] = Field(default_factory=list)
     provenance: ExecutionProvenance | None = None
     created_at: datetime
-
-
-class KpiItem(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    label: str = Field(max_length=80)
-    value: str = Field(max_length=40, description='Pre-formatted display string, e.g. "$1.42M"')
-    raw_value: float | None = None
-    delta_label: str | None = Field(default=None, max_length=60)
-    status: Tone = "neutral"
-    sparkline: list[float] = Field(default_factory=list, max_length=200)
-    meaning: str | None = Field(default=None, max_length=200)
-
-
-class KpiStripSpec(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    items: list[KpiItem] = Field(min_length=1, max_length=6)
 
 
 # --- v0.2: Auto-digest & starter questions ---

@@ -5,9 +5,9 @@ from __future__ import annotations
 import time
 
 from omni_bi.harness.llm import ChatResponse, MockLLMClient, MockTurn
-from omni_bi.models import KpiStripSpec
 from omni_bi.services import Services
 from omni_bi.starters import enrich_digests
+from omni_bi.view_models import KpiStripSpec
 from tests.conftest import FIXTURES, TEST_DIM
 
 

@@ -10,6 +10,7 @@
     "lint": "oxlint src e2e",
     "test": "vitest run",
     "e2e": "playwright test --project=e2e",
+    "e2e:mobile": "E2E_MOCK_SCRIPT=tests/fixtures/mock_script_v02_mobile.json playwright test --project=mobile",
     "screenshots": "E2E_MOCK_DELAY_MS=900 playwright test --project=guide",
     "preview": "vite preview"
   },
