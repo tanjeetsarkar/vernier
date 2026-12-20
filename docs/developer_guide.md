@@ -64,7 +64,7 @@ For hosted models, follow the [OpenRouter setup](user_guide.md#use-openrouter) i
 | `test` | Vitest unit and component tests (`src/**/*.test.{ts,tsx}`; `.tsx` files opt into jsdom). |
 | `e2e` | Playwright behavioural test against a real backend with a mock model. |
 | `e2e:mobile` | The v0.2 scenario (`tests/fixtures/mock_script_v02_mobile.json`) at 390×844, then 1280×800: no horizontal overflow, card/table toggle, ego recenter, chart readout, sheet close via ✕ and Back. |
-| `screenshots` | Regenerates every guide screenshot into `docs/images/` (§14). |
+| `screenshots` | Regenerates every guide screenshot into `docs/images/` (§14): the `guide` project (1440×900 desktop, v1 scenario), then the `guide-v02` project (390×844 phone and 1440×900 desktop, `tests/fixtures/mock_script_v02_mobile.json`). |
 | `preview` | Serves the built bundle with Vite. |
 
 ## 2. Codebase map
@@ -480,14 +480,14 @@ If `OMNI_API_KEY` is set, add `-H "X-API-Key: $KEY"` to every call.
 | Layer | Location | Command | What it proves |
 | :--- | :--- | :--- | :--- |
 | Unit | `tests/unit/` | `uv run pytest tests/unit` | Models, stores, SQL guard, egress/SSRF, registry, routing, MCP adapter, CLI, docs sync. |
-| Integration | `tests/integration/` | `uv run pytest tests/integration` | Full API runs with the mock model: SSE replay, HITL approve/reject, budgets, cancel, recovery, and the hybrid BI scenario. |
+| Integration | `tests/integration/` | `uv run pytest tests/integration` | Full API runs with the mock model: SSE replay, HITL approve/reject, budgets, cancel, recovery, the hybrid BI scenario, and the v0.2 scenario (`test_v02_scenario.py`: digest → hybrid answer with metric, provenance and every v0.2 view kind). |
 | Contract | `tests/integration/test_web_contract.py` | (part of pytest) | Backend event shapes still match the UI fixture. |
 | Live | `tests/integration/test_live_llm.py` | `uv run pytest -m live` | The scenario works against a configured real model (e.g. Ollama or OpenRouter). |
 | UI unit | `web/src/**/*.test.ts` | `cd web && npm test` | The timeline reducer against the real event log. |
 | UI component | `web/src/**/*.test.tsx` (`// @vitest-environment jsdom`) | `cd web && npm test` | Testing Library: sheets never stack and close on Back; citation pills open the exact passage; table cards and toggle, ego recentering and breadcrumb, compact comparison matrix. Stub `window.matchMedia` to test the phone layout. |
 | End-to-end | `web/e2e/workbench.spec.ts` | `cd web && npm run build && npm run e2e` | Upload → ask → live steps → chart → approve → cited answer → decision log. |
 | Mobile end-to-end | `web/e2e/mobile.spec.ts` | `cd web && npm run build && npm run e2e:mobile` | The v0.2 scenario on a 390×844 phone, then at 1280×800: bottom tabs and badges, no horizontal overflow, every view kind's phone layout, sheet close via ✕ and Back. |
-| Guide screenshots | `web/e2e/guide.shots.ts` | `cd web && npm run build && npm run screenshots` | The guides' images match the current UI. |
+| Guide screenshots | `web/e2e/guide.shots.ts` | `cd web && npm run build && npm run screenshots` | The guides' images match the current UI. Two projects: `guide` (desktop) and `guide-v02` (phone shots plus the v0.2 desktop canvas). |
 | Static | — | `uv run ruff check . && uv run ruff format --check . && uv run pyright`; `cd web && npm run lint` | Lint, format and types. |
 
 **Mock model scripts** are JSON lists of turns: `{"content"?: str, "tool_calls": [{"name", "arguments"}], "delay_ms"?: int, "raise_error"?: str}`. Arguments may use placeholders that resolve against the store at run time:
@@ -536,8 +536,8 @@ Guides-not-needed: internal refactor, no behaviour change
 ```
 
 **3. Screenshot refresh.** After any UI change, run `cd web && npm run build && npm run screenshots` and review the changed PNGs in `docs/images/` before committing. To add a new screenshot:
-1. Add a `shot(...)` call to `web/e2e/guide.shots.ts`.
-2. Reference the image from a guide.
+1. Add a `shot(...)` call to `web/e2e/guide.shots.ts`. Phone and v0.2 shots belong in the `v0.2 phone and desktop screenshots` test, which runs only in the `guide-v02` Playwright project against the v0.2 mock script; everything else belongs in the original test (`guide` project).
+2. Reference the image from a guide with Markdown image syntax (an exclamation mark, alt text in brackets, then the `images/` path in parentheses); the doc checks do not see HTML `<img>` tags.
 
 The doc checks fail if either half is missing.
 

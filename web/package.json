@@ -11,7 +11,7 @@
     "test": "vitest run",
     "e2e": "playwright test --project=e2e",
     "e2e:mobile": "E2E_MOCK_SCRIPT=tests/fixtures/mock_script_v02_mobile.json playwright test --project=mobile",
-    "screenshots": "E2E_MOCK_DELAY_MS=900 playwright test --project=guide",
+    "screenshots": "E2E_MOCK_DELAY_MS=900 playwright test --project=guide && E2E_MOCK_SCRIPT=tests/fixtures/mock_script_v02_mobile.json playwright test --project=guide-v02",
     "preview": "vite preview"
   },
   "dependencies": {

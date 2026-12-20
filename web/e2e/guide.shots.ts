@@ -1,6 +1,8 @@
 // Regenerates every screenshot used by docs/user_guide.md and docs/developer_guide.md.
 // Run: `npm run build && npm run screenshots`. tests/unit/test_docs.py fails if a guide
 // references an image that this file does not produce, or if an image here is unused.
+// Project "guide" (1440×900, Northeast script) runs the first test; project "guide-v02"
+// (390×844 phone, then 1440×900, the v0.2 script) runs the second. Each needs its own server.
 import { fileURLToPath } from 'node:url'
 
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -13,7 +15,8 @@ const QUESTION =
 const shot = (target: Page | Locator, name: string) =>
   'goto' in target ? target.screenshot({ path: out(name) }) : target.screenshot({ path: out(name) })
 
-test('guide screenshots', async ({ page }) => {
+test('guide screenshots', async ({ page }, info) => {
+  test.skip(info.project.name !== 'guide', 'runs in the "guide" project')
   test.setTimeout(120_000)
   await page.goto('/')
   await expect(page.getByTestId('web-toggle')).toBeEnabled()
@@ -93,4 +96,52 @@ test('guide screenshots', async ({ page }) => {
   await expect(page.getByText('Omni-BI').first()).toBeVisible()
   await page.waitForTimeout(500)
   await shot(page, 'api-docs.png')
+})
+
+test('v0.2 phone and desktop screenshots', async ({ page }, info) => {
+  test.skip(info.project.name !== 'guide-v02', 'runs in the "guide-v02" project')
+  test.setTimeout(120_000)
+  const view = (kind: string) => page.locator(`[data-testid="view-card"][data-kind="${kind}"]`)
+  await page.goto('/')
+  await page.getByTestId('nav-sources').click()
+  await page.getByTestId('upload-input').setInputFiles(fixture('sample_sales.csv'))
+  await expect(page.getByTestId('ingest-message')).toContainText('dataset')
+  await page.getByTestId('upload-input').setInputFiles(fixture('sample_news.xml'))
+  await expect(page.getByTestId('ingest-message')).toContainText('document')
+  const metric = await page.request.post('/v1/semantic', {
+    data: { kind: 'metric', name: 'net_revenue', description: 'Revenue after refunds.', dataset_name: 'sample_sales', sql_expression: 'SUM(revenue)' },
+  })
+  expect(metric.status()).toBe(201)
+
+  await page.getByTestId('nav-research').click()
+  await expect(page.getByTestId('starter-chip').first()).toBeVisible()
+  await shot(page, 'mobile-digest-home.png')
+
+  await page.locator('[data-testid="starter-chip"][data-intent="hybrid"]').first().click()
+  const run = page.getByTestId('run-card').first()
+  const approval = run.getByTestId('approval-card')
+  await expect(approval).toBeVisible({ timeout: 30_000 })
+  await approval.getByRole('button', { name: 'Approve' }).click()
+  await expect(run.getByTestId('run-status')).toHaveText('completed', { timeout: 30_000 })
+  const answer = run.getByTestId('final-answer')
+  await answer.getByTestId('trust-toggle').click() // phones: opens as a bottom sheet
+  await expect(page.getByTestId('bottom-sheet').getByTestId('trust-details')).toBeVisible()
+  await shot(page, 'mobile-trust-drawer.png')
+  await page.getByTestId('sheet-close').click()
+
+  await page.getByTestId('nav-canvas').click()
+  await expect(view('chart').locator('canvas')).toBeVisible()
+  await page.waitForTimeout(600) // let the chart's entry animation finish
+  await view('chart').locator('canvas').first().click({ position: { x: 150, y: 90 } })
+  await shot(page, 'mobile-canvas.png')
+  await view('table').scrollIntoViewIfNeeded()
+  await shot(view('table'), 'mobile-table-cards.png')
+  await shot(view('graph'), 'mobile-ego-explorer.png')
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.getByTestId('pane-results').evaluate((el) => el.scrollTo(0, 0))
+  await page.waitForTimeout(600)
+  await shot(page, 'v02-desktop-canvas.png')
+  await view('comparison_matrix').scrollIntoViewIfNeeded()
+  await shot(view('comparison_matrix'), 'comparison-matrix.png')
 })

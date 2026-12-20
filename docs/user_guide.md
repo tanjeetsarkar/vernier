@@ -101,6 +101,11 @@ The text next to the web-search switch always explains the current policy, for e
 ### On a phone or narrow window
 Below 768px wide the three panes become tabs in a bar at the bottom of the screen: **Sources**, **Research** (the investigation), **Canvas** (views) and **Decisions**. A red badge on **Research** counts runs waiting for your approval, and one on **Canvas** counts views you have not looked at yet. Switching tabs never interrupts a run: the timeline keeps streaming in the background.
 
+![The Research tab on a phone, showing the auto-digest and starter questions](images/mobile-digest-home.png)
+![The Canvas tab on a phone, with a KPI strip and a chart readout](images/mobile-canvas.png)
+
+On the left, the **Research** tab before your first question shows the auto-digest and its starter questions. On the right, the **Canvas** tab after a run shows a KPI strip two-per-row and a chart. Tapping the chart puts the values for that month in the bar above it.
+
 ## 4. Adding data
 
 ![Sources panel with an expanded dataset profile](images/sources-panel.png)
@@ -241,7 +246,20 @@ Visuals appear in the **Views** tab (**Canvas** on a phone) as soon as they are 
 
 The "from N source(s)" note tells you how many pieces of evidence the view is built on. Views persist, and each one is linked from the decision it supports.
 
+![A table rendered as one card per row on a phone](images/mobile-table-cards.png)
+![An ego explorer centred on one entity on a phone](images/mobile-ego-explorer.png)
+
+On a phone a table becomes a list of cards (left), and a graph opens as an ego explorer centred on one entity (right).
+
 **Ego explorer.** Instead of a tangle of nodes, you see one entity in a dark-bordered card with its connections listed underneath, grouped by relation: "ships to →" for links going out and "← disrupts" for links coming in. A connection backed by documents shows how many. On a desktop, the **Ego view** button above a graph switches to this layout too.
+
+On a desktop the same run fills the canvas pane with every view kind side by side:
+
+![The desktop canvas with a KPI strip, a chart with legend chips and an anomaly card](images/v02-desktop-canvas.png)
+
+A comparison matrix puts the options in columns and highlights the best value in each row:
+
+![A comparison matrix of two carriers](images/comparison-matrix.png)
 
 ## 8. Approving actions
 
@@ -278,6 +296,10 @@ The answer cites its evidence with numbered pills such as **[1]** and **[2]**. T
 - any caveats
 
 ![The trust drawer](images/trust-drawer.png)
+
+On a phone the trust drawer opens as a sheet from the bottom of the screen:
+
+![The trust drawer as a bottom sheet on a phone](images/mobile-trust-drawer.png)
 
 Caveats also appear as coloured pills on the freshness strip:
 

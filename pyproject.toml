@@ -1,6 +1,6 @@
 [project]
 name = "omni-bi"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local-first hybrid BI: ingest data and news, investigate with a bounded LLM harness, visualize, and decide with audit trails."
 readme = "readme.md"
 requires-python = ">=3.12"

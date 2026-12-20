@@ -8,7 +8,7 @@ export function KpiStripView({ items }: { items: KpiItem[] }) {
     <div className="grid grid-cols-2 gap-2 @lg:grid-cols-4" data-testid="kpi-strip">
       {items.map((item) => (
         <div key={item.label} className="min-w-0 rounded-md border border-slate-200 px-2.5 py-2" data-testid="kpi-item">
-          <div className="truncate text-[11px] uppercase tracking-wide text-slate-500" title={item.label}>
+          <div className="line-clamp-2 text-[11px] uppercase tracking-wide break-words text-slate-500" title={item.label}>
             {item.label}
           </div>
           <div className="text-base font-semibold leading-tight break-words text-slate-900" title={item.value}>
@@ -24,7 +24,7 @@ export function KpiStripView({ items }: { items: KpiItem[] }) {
               <Sparkline values={item.sparkline} />
             </div>
           )}
-          {item.meaning && <div className="mt-0.5 truncate text-[11px] text-slate-400">{item.meaning}</div>}
+          {item.meaning && <div className="mt-0.5 line-clamp-2 text-[11px] text-slate-400">{item.meaning}</div>}
         </div>
       ))}
     </div>

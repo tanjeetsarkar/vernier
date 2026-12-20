@@ -7,7 +7,7 @@ import { defineConfig, devices } from '@playwright/test'
 // The real backend (`omni-bi serve`) serving the built UI, with a scripted mock LLM and a
 // throwaway data directory. Run `npm run build` first, then:
 //   npm run e2e          -> project "e2e": behavioural end-to-end test
-//   npm run screenshots  -> project "guide": regenerates docs/images/*.png for the guides
+//   npm run screenshots  -> projects "guide" and "guide-v02": regenerate docs/images/*.png
 //   npm run e2e:mobile   -> project "mobile": the v0.2 scenario on a 390px phone, then desktop
 // The mock script is consumed by one run, so each command starts its own fresh server.
 const port = Number(process.env.E2E_PORT ?? 8766)
@@ -28,6 +28,11 @@ export default defineConfig({
       name: 'guide',
       testMatch: 'guide.shots.ts',
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
+    },
+    {
+      name: 'guide-v02',
+      testMatch: 'guide.shots.ts',
+      use: { ...devices['Desktop Chrome'], viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 },
     },
   ],
   webServer: {

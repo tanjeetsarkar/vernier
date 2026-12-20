@@ -8,8 +8,6 @@ import { useIsCompact } from '../../lib/useMediaQuery'
 
 echarts.use([BarChart, LineChart, PieChart, ScatterChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
-// ECharts' default palette, so legend chips match the series colours.
-const PALETTE = ['#5470c6', '#91cc75', '#fac858', '#ee6666', '#73c0de', '#3ba272', '#fc8452', '#9a60b4', '#ea7ccc']
 const MAX_LEGEND = 6
 
 interface Series {
@@ -37,6 +35,8 @@ export function ChartView({ option }: { option: Record<string, unknown> }) {
   const chips = series.length > MAX_LEGEND
   const [index, setIndex] = useState<number | null>(null)
   const [hidden, setHidden] = useState<Set<string>>(new Set())
+  // The palette ECharts actually resolved, so legend chips match the drawn series.
+  const [palette, setPalette] = useState<string[]>([])
 
   useEffect(() => {
     if (!ref.current) return
@@ -44,12 +44,14 @@ export function ChartView({ option }: { option: Record<string, unknown> }) {
     chartRef.current = chart
     const tooltip = { ...(option.tooltip as object), confine: true, triggerOn: 'mousemove|click' }
     chart.setOption({
-      grid: compact ? { left: 52, right: 12, top: 16, bottom: 28 } : { left: 60, right: 50, top: 40, bottom: 70 },
+      grid: compact ? { left: 52, right: 12, top: 16, bottom: 28 } : { left: 60, right: 50, top: 40, bottom: chips ? 40 : 70 },
       ...option,
       tooltip: scrub ? { ...tooltip, showContent: false, axisPointer: { type: 'line' } } : tooltip,
       ...(chips || compact ? { legend: { show: false } } : {}),
       ...(compact && categories.length ? { xAxis: { ...(option.xAxis as object), name: '' } } : {}),
     })
+    const resolved = (chart.getOption() as { color?: unknown }).color
+    setPalette(Array.isArray(resolved) ? resolved.map(String) : [])
     if (scrub) {
       chart.on('updateAxisPointer', (event) => {
         const info = (event as { axesInfo?: { value: number }[] }).axesInfo?.[0]
@@ -111,7 +113,7 @@ export function ChartView({ option }: { option: Record<string, unknown> }) {
                 onClick={() => toggle(name)}
                 className={`flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${off ? 'border-slate-200 text-slate-400 line-through' : 'border-slate-300 text-slate-700'}`}
               >
-                <span className="h-2 w-2 rounded-full" style={{ background: off ? '#cbd5e1' : PALETTE[i % PALETTE.length] }} />
+                <span className="h-2 w-2 rounded-full" style={{ background: off || !palette.length ? '#cbd5e1' : palette[i % palette.length] }} />
                 {name}
               </button>
             )

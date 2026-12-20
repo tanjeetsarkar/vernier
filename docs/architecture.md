@@ -63,7 +63,8 @@ flowchart TB
 
 ### 3.2 Embedded Storage Layer (`src/omni_bi/store/`)
 - **`sqlite_store.py` (`data/omni.db`)**:
-  - Transactional state: `threads`, `runs`, `run_events`, `approvals`, `decisions`, `view_specs`.
+  - Transactional state: `threads`, `runs`, `run_events`, `approvals`, `decisions`, `view_specs` (`runs` and `view_specs` carry `provenance_json` since v0.2).
+  - Workspace knowledge (v0.2): `semantic_entries` (glossary terms, metrics, endorsed queries) and `source_digests` (one auto-digest per dataset or document).
   - Knowledge store: `documents` (with `content_hash` unique constraint), `documents_fts` (FTS5 virtual table), `document_chunks_vec` (`sqlite-vec` embeddings), `entities`, and `edges` (lightweight knowledge graph).
   - Configured with `WAL` journal mode, foreign keys enabled, and busy timeout.
 - **`duckdb_store.py` (`data/analytics.duckdb`)**:
@@ -94,10 +95,12 @@ Four Python `Protocol` interfaces auto-discovered by `PluginRegistry`:
 ### 3.5 API & Thin Frontend (`api/` + `web/`)
 - **FastAPI (`api/`)**: Exposes versioned REST endpoints (`/v1/*`) and Server-Sent Events (`/v1/runs/{run_id}/stream`). In production/local single-binary mode, FastAPI serves the built `web/dist` static bundle directly on one port (`http://localhost:8000`).
 - **Web Workbench (`web/`)**: Vite + React + TypeScript app organized into four panels:
-  1. **Sources & Datasets:** Upload CSV/Parquet, add URLs/RSS feeds, inspect schema profiles.
-  2. **Research Thread:** Chat interface with live collapsible tool-call trace (from SSE) and inline HITL Approve/Reject cards.
-  3. **Visual Canvas:** Dynamic renderer for `ViewSpec` artifacts (ECharts, TanStack Table, React Flow, Markdown Briefs) with pin-to-board support.
+  1. **Sources & Datasets:** Upload CSV/Parquet, add URLs/RSS feeds, inspect schema profiles, and maintain the Glossary & Metrics (semantic layer).
+  2. **Research Thread:** The auto-digest home with starter chips, then a chat interface with live collapsible tool-call trace (from SSE), inline HITL Approve/Reject cards, and cited answers with the trust drawer.
+  3. **Visual Canvas:** Dynamic renderer for the nine `ViewSpec` kinds (ECharts, TanStack Table, React Flow, card lists, ego explorer, anomaly cards, comparison matrices, KPI strips, Markdown Briefs).
   4. **Decisions Log:** Auditable history of decisions, linked evidence, and executed actions.
+
+  Below 768px the panels become tabs in a bottom navigation bar, and each view kind switches to a phone layout (§3.8).
 
 ### 3.6 Source Routing — Knowing Where to Look (as built)
 Before the model's first call, each run plans its sources (`harness/routing.py`):
@@ -118,6 +121,13 @@ All work runs as **steps** (`step_started` → `tool_call`/`tool_result` → `st
 
 A contract test (`tests/integration/test_web_contract.py`) keeps the backend's event shapes in sync with the fixture that the UI's reducer tests use.
 
+### 3.8 v0.2 Additions (as built)
+v0.2 keeps the same storage, harness and plugin boundaries; it adds no new services, and its only new runtime dependency is `pyyaml`. Full details are in `core_schemas_and_plugins_spec.md` §7.
+- **Semantic layer** (`semantic.py`, `semantic_entries`): business terms, metrics with their SQL, and endorsed queries. Matching entries are injected into the system prompt in a stability order (stable workspace context first, per-run material last), and the `lookup_semantic` tool lets the model fetch a definition. A completed run's SQL can be endorsed from the answer.
+- **Auto-digest & starter chips** (`digest.py`, `source_digests`): every ingested dataset or document gets a deterministic summary, a KPI headline view and suggested starter questions (`starters.py`, optionally polished by the model), so an empty thread opens with something useful before the first question.
+- **Provenance & trust** (`harness/provenance.py`): tool results, never model text, are collected into an `ExecutionProvenance` on the run and on each view: the SQL that ran, coverage, filters, numbered passages and uncertainty flags. The client renders it as citation popovers, a freshness strip and the "How was this calculated?" trust drawer.
+- **Mobile-first view kinds** (`view_models.py`): `card_list`, `ego_explorer`, `anomaly_card` and `comparison_matrix` join `chart`, `table`, `graph`, `brief` and `kpi_strip`. Each has a responsive client layout; graphs open as an ego explorer on phones.
+
 ## 4. API Surface Summary
 
 | Method & Path | Purpose |
@@ -133,6 +143,9 @@ A contract test (`tests/integration/test_web_contract.py`) keeps the backend's e
 | `GET /v1/decisions` | List saved `Decision` records with linked `ViewSpec`s and sources |
 | `GET /v1/plugins` | List discovered plugins, schemas, and enabled/disabled status |
 | `GET /v1/workspace`, `PUT /v1/workspace/settings` | Model and web-search status; opt in to public web search |
+| `GET /v1/semantic`, `POST /v1/semantic`, `PATCH`/`DELETE /v1/semantic/{id}` | Manage glossary terms, metrics and endorsed queries (v0.2) |
+| `POST /v1/runs/{id}/endorse` | Save a completed run's SQL as an endorsed query (v0.2) |
+| `GET /v1/workspace/starter-state`, `GET /v1/sources/{source_id}/digest` | Auto-digests and starter chips (v0.2) |
 
 The full as-built endpoint list is in `core_schemas_and_plugins_spec.md` §6.5. The interactive OpenAPI docs are at `/docs` on a running server.
 
