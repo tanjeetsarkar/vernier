@@ -11,5 +11,6 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: { proxy: { '/v1': api, '/healthz': api } },
   build: { chunkSizeWarningLimit: 1600 },
-  test: { include: ['src/**/*.test.ts'], environment: 'node' },
+  // Component tests (*.test.tsx) opt into jsdom with a `@vitest-environment jsdom` docblock.
+  test: { include: ['src/**/*.test.{ts,tsx}'], environment: 'node' },
 })

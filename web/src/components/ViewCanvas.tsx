@@ -2,6 +2,8 @@ import type { Edge, Node } from '@xyflow/react'
 
 import type { Citation, KpiItem, ViewSpec } from '../api/types'
 import { CitedMarkdown } from './CitedMarkdown'
+import { FreshnessStrip } from './FreshnessStrip'
+import { TrustDrawer } from './TrustDrawer'
 import { ChartView } from './views/ChartView'
 import { GraphView } from './views/GraphView'
 import { KpiStripView } from './views/KpiStripView'
@@ -41,7 +43,17 @@ export function ViewCard({ view, citations }: { view: ViewSpec; citations?: Cita
           </span>
         )}
       </figcaption>
+      {view.provenance && (
+        <div className="mb-2">
+          <FreshnessStrip provenance={view.provenance} />
+        </div>
+      )}
       {body}
+      {view.provenance && (
+        <div className="mt-2">
+          <TrustDrawer provenance={view.provenance} title={`How "${view.title || view.kind}" was calculated`} />
+        </div>
+      )}
     </figure>
   )
 }

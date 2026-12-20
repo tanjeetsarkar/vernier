@@ -111,6 +111,37 @@ class Thread(BaseModel):
     updated_at: datetime
 
 
+UncertaintyFlag = Literal[
+    "partial_coverage",
+    "source_blocked",
+    "stale_source",
+    "low_confidence",
+    "unverified_claim",
+]
+
+
+class CitedPassage(BaseModel):
+    """Verbatim evidence behind one [N] citation, captured from tool results (never the LLM)."""
+
+    citation_index: int = Field(ge=1, description="1-based [N], by first mention in the answer")
+    source_id: str
+    source_title: str
+    source_uri: str
+    ingested_at: datetime
+    excerpt: str = Field(description="Exact retrieved passage or SQL result snippet (redacted)")
+
+
+class ExecutionProvenance(BaseModel):
+    sql_queries: list[str] = Field(default_factory=list)
+    rows_analyzed: int | None = None
+    total_rows: int | None = None
+    sampled: bool = False
+    filters_applied: list[str] = Field(default_factory=list)
+    passages: list[CitedPassage] = Field(default_factory=list)
+    uncertainty_flags: list[UncertaintyFlag] = Field(default_factory=list)
+    data_freshness: dict[str, datetime] = Field(default_factory=dict)
+
+
 class Run(BaseModel):
     id: str
     thread_id: str
@@ -123,6 +154,7 @@ class Run(BaseModel):
     active_ms: int = 0
     final_answer: str | None = None
     error: str | None = None
+    provenance: ExecutionProvenance | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -247,6 +279,7 @@ class ViewSpec(BaseModel):
     title: str
     spec: dict[str, Any]
     source_ids: list[str] = Field(default_factory=list)
+    provenance: ExecutionProvenance | None = None
     created_at: datetime
 
 

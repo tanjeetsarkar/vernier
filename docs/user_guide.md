@@ -250,13 +250,36 @@ Exported briefs (`export_report`) are written to `data/exports/`.
 
 ## 9. Answers and citations
 
-![Final answer with citation badges](images/final-answer.png)
+![Final answer with numbered citations](images/final-answer.png)
 
-The answer cites its evidence inline:
-- 🗂️ badges link to datasets.
-- 📄 badges link to documents (articles and pages).
+The answer cites its evidence with numbered pills such as **[1]** and **[2]**. The row of badges above the answer lists the same sources in the same order: 🗂️ for datasets and 📄 for documents (articles and pages).
 
-If the answer mentions an ID that no tool returned during this run, an **unverified** warning lists it. Treat that claim with caution.
+**See the exact evidence.** Click a pill or a badge to see the passage the app actually retrieved for that source: the first result rows of a dataset query, or the matching text of a document. On a desktop it opens as a small popover (close it with ✕ or Escape). On a phone it opens as a sheet from the bottom of the screen (close it with ✕ or your browser's Back button). If the app cited a source without retrieving a passage from it, the popover says so instead of guessing.
+
+![A citation popover with the retrieved passage](images/citation-popover.png)
+
+**Freshness strip.** The line under **Answer** names the cited sources, the number of source rows behind the figures, and when the newest source was ingested ("Updated 5m ago"). Charts and other views show the same strip for their own sources.
+
+**How was this calculated?** Click this link under an answer or a view to open the trust drawer. It shows:
+- the exact read-only SQL that ran, with a **Copy** button
+- coverage: result rows and source rows, and whether the result was cut off by the row limit
+- the filters that were applied (`WHERE` conditions)
+- each cited source with its passage and ingestion time
+- any caveats
+
+![The trust drawer](images/trust-drawer.png)
+
+Caveats also appear as coloured pills on the freshness strip:
+
+| Pill | Meaning |
+| :--- | :--- |
+| **Partial coverage** (amber) | A query hit the row limit, so the figures only cover part of the data. |
+| **Stale source** (amber) | A source was ingested more than 30 days ago. Re-ingest it if it changes often. |
+| **Low confidence** (amber) | A document search found nothing, so the answer leans on less evidence. |
+| **Source blocked** (rose) | A web page could not be fetched or had no readable text. |
+| **Unverified claim** (rose) | The answer mentions an ID that no tool returned during this run. |
+
+If the answer mentions an ID that no tool returned during this run, an **unverified** warning also lists it under the answer. Treat that claim with caution.
 
 **Endorse Query.** When a completed run used SQL successfully, an **✓ Endorse Query** button appears under the answer. Click it to save that run's SQL to **Glossary & Metrics** as an endorsed query, named after your question. Later questions will reuse it instead of writing the SQL from scratch. You can rename or edit it in the Glossary & Metrics tab.
 

@@ -6,7 +6,9 @@ import { activeStep } from '../lib/timeline'
 import { useRun } from '../lib/useRun'
 import { ActivityTimeline } from './ActivityTimeline'
 import { CitedMarkdown } from './CitedMarkdown'
+import { FreshnessStrip } from './FreshnessStrip'
 import { SEMANTIC_CHANGED } from './SemanticPanel'
+import { TrustDrawer } from './TrustDrawer'
 
 const STATUS_STYLE: Record<string, string> = {
   queued: 'bg-slate-100 text-slate-600',
@@ -101,7 +103,22 @@ export function RunCard({ runId, prompt, selected, onSelect, onUpdate }: CardPro
       {state.answer !== null && (
         <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50/50 p-3" data-testid="final-answer">
           <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-emerald-700">Answer</div>
-          <CitedMarkdown text={state.answer} citations={state.citations} unverified={state.unverifiedIds} />
+          {state.provenance && (
+            <div className="mb-1.5">
+              <FreshnessStrip provenance={state.provenance} />
+            </div>
+          )}
+          <CitedMarkdown
+            text={state.answer}
+            citations={state.citations}
+            unverified={state.unverifiedIds}
+            provenance={state.provenance}
+          />
+          {state.provenance && (
+            <div className="mt-2">
+              <TrustDrawer provenance={state.provenance} title="How this answer was calculated" />
+            </div>
+          )}
           {canEndorse && (
             <div className="mt-2 flex items-center gap-2 border-t border-emerald-100 pt-2">
               <button

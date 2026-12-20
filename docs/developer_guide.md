@@ -61,7 +61,7 @@ For hosted models, follow the [OpenRouter setup](user_guide.md#use-openrouter) i
 | `build` | Type-checks (`tsc -b`) and builds to `web/dist`, which FastAPI serves. |
 | `typecheck` | `tsc -b` only. |
 | `lint` | `oxlint src e2e`. |
-| `test` | Vitest unit tests (`src/**/*.test.ts`). |
+| `test` | Vitest unit and component tests (`src/**/*.test.{ts,tsx}`; `.tsx` files opt into jsdom). |
 | `e2e` | Playwright behavioural test against a real backend with a mock model. |
 | `screenshots` | Regenerates every guide screenshot into `docs/images/` (§14). |
 | `preview` | Serves the built bundle with Vite. |
@@ -92,7 +92,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/store/sqlite_store.py` | `SQLiteStore`, composed from the mixins below. |
 | `omni_bi/store/sqlite_base.py` | Connection, DDL and migrations (`meta` version), plus the `asyncio.to_thread` helper. |
 | `omni_bi/store/sqlite_knowledge.py` | Documents, hybrid FTS5 + sqlite-vec search (RRF), datasets, entities/edges. |
-| `omni_bi/store/sqlite_runs.py` | Threads, runs, ordered events, views and decisions. |
+| `omni_bi/store/sqlite_runs.py` | Threads, runs, ordered events, views and decisions, including each run's and view's `provenance_json`. |
 | `omni_bi/store/sqlite_semantic.py` | `semantic_entries` CRUD (unique `name`, name-sorted lists). |
 | `omni_bi/store/sqlite_digests.py` | `source_digests` upsert (one digest per source) and recent-digest listing. |
 | `omni_bi/store/sqlite_approvals.py` | Approvals (digest-bound, exactly-once) and workspace settings. |
@@ -107,7 +107,8 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/harness/routing.py` | `plan_sources`: builds and emits the source plan. |
 | `omni_bi/harness/prompts.py` | Stability-ordered prompt assembly: static rules → endorsed semantic block → dataset profiles → thread history → source plan → question (§5.1). |
 | `omni_bi/harness/engine.py` | `HarnessEngine`: the bounded loop, budgets and final synthesis. |
-| `omni_bi/harness/dispatch.py` | Runs one tool or action call as a visible, timed step; creates approval requests. |
+| `omni_bi/harness/dispatch.py` | Runs one tool or action call as a visible, timed step; creates approval requests; feeds each result to the provenance collector. |
+| `omni_bi/harness/provenance.py` | `ProvenanceCollector`: harvests SQL, row coverage, verbatim passages, freshness and uncertainty flags from real tool results (§5). |
 | `omni_bi/harness/runner.py` | `RunManager`: start, cancel, decide (exactly-once), and crash recovery. |
 | `omni_bi/plugins/__init__.py` | Plugin package. |
 | `omni_bi/plugins/protocols.py` | `Ingestor`, `Tool`, `Visualizer`, `Action`, `PluginContext`, `ToolResult` and `ToolBase`. |
@@ -153,13 +154,16 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 
 | File | Responsibility |
 | :--- | :--- |
-| `web/src/main.tsx` | React entry. |
+| `web/src/main.tsx` | React entry; wraps the app in `SheetProvider`. |
 | `web/src/App.tsx` | Three-pane layout; owns runs, the selected run and the right-hand tabs. |
 | `web/src/api/types.ts` | TypeScript mirrors of the backend models and event payloads. |
 | `web/src/api/client.ts` | `api.*` REST calls, `apiKey`, `parseSseChunk` and `followRun` (fetch-based SSE with resume and back-off). |
 | `web/src/lib/timeline.ts` | Pure reducer: events → `RunView` (steps, plan, approvals, views, answer). |
 | `web/src/lib/useRun.ts` | Hook: follows a run's stream and exposes `decide` and `cancel`. |
 | `web/src/lib/citations.ts` | `linkCitations`: evidence IDs → `#cite-<id>` links. |
+| `web/src/lib/provenance.ts` | `FLAG_META` (uncertainty flag labels/help), `passageFor` (pill [N] → passage, matched on index *and* source ID), `timeAgo`. |
+| `web/src/lib/sheet.ts` | `SheetContext` / `useSheet`: open or close the single app-wide sheet. |
+| `web/src/lib/useMediaQuery.ts` | `useMediaQuery` and `useIsMobile` (below 768px); safe when `matchMedia` is missing. |
 | `web/src/components/WorkspaceBar.tsx` | Header: model, web-search opt-in and API key. |
 | `web/src/components/SourcesPanel.tsx` | Sources / Glossary & Metrics tabs; upload, URL/RSS ingest, dataset profiles and documents. |
 | `web/src/components/SemanticPanel.tsx` | Glossary & Metrics CRUD and endorse toggle; refreshes on the `SEMANTIC_CHANGED` window event. |
@@ -168,8 +172,11 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `web/src/components/RunCard.tsx` | One run: status, the "Now:" banner, timeline, answer and the **Endorse Query** button. |
 | `web/src/components/ActivityTimeline.tsx` | Step rows, source plan and expandable request/result/evidence. |
 | `web/src/components/ApprovalCard.tsx` | Approve or reject, with an optional note. |
-| `web/src/components/CitedMarkdown.tsx` | Markdown with citation badges and the unverified-ID warning. |
-| `web/src/components/ViewCanvas.tsx` | `ViewCard` dispatcher by `ViewSpec.kind`, and the views list. |
+| `web/src/components/CitedMarkdown.tsx` | Markdown with numbered `[N]` citation pills, the source badge strip, passage popovers (desktop) or sheets (mobile), and the unverified-ID warning. |
+| `web/src/components/BottomSheet.tsx` | `SheetProvider`: one sheet at a time (bottom sheet on phones, right drawer on desktop); closes on ✕, Escape, backdrop or browser Back. |
+| `web/src/components/FreshnessStrip.tsx` | One-line sources, row coverage, "Updated …" and uncertainty pills under an answer or view. |
+| `web/src/components/TrustDrawer.tsx` | "How was this calculated?": exact SQL with Copy, coverage, filters, cited passages and caveats; `PassageCard`. |
+| `web/src/components/ViewCanvas.tsx` | `ViewCard` dispatcher by `ViewSpec.kind` (with freshness strip and trust drawer when the view has provenance), and the views list. |
 | `web/src/components/views/ChartView.tsx` | ECharts renderer. |
 | `web/src/components/views/TableView.tsx` | TanStack Table renderer. |
 | `web/src/components/views/GraphView.tsx` | React Flow renderer. |
@@ -205,7 +212,7 @@ sequenceDiagram
     E-->>UI: approval_required (stream closes, run awaiting_approval)
     UI->>API: POST /v1/approvals/{id}/decide {approved}
     API->>RM: decide() → execute action exactly once → resume
-    E-->>UI: run_resumed … run_completed {final_answer, citations, unverified_ids}
+    E-->>UI: run_resumed … run_completed {final_answer, citations, unverified_ids, provenance}
 ```
 
 The reference scenario (`tests/fixtures/mock_script_northeast.json`) produces this sequence. Every event is persisted with a gapless `seq` before it is broadcast:
@@ -245,6 +252,7 @@ Every `reason` string is user-facing, so write it in plain English. Skipped reas
 
 - **Budgets** (`RunBudget`): `max_steps`, `max_total_tokens`, `max_tool_calls` and `timeout_seconds`. They are checked before every model call and tool dispatch. Time counts only while the run is active (`Run.active_ms`); waiting for approval doesn't count. When a budget is nearly exhausted, the engine performs one tool-less `synthesis` step.
 - **Evidence tracking:** `PluginContext.observed_ids` collects every ID a tool returned. `record_decision` refuses evidence that was not observed. `run_completed.unverified_ids` lists IDs cited in the answer that were never observed.
+- **Provenance:** `ToolDispatcher` hands every `duckdb_sql`, `doc_search` and `web_fetch` result to `ProvenanceCollector.observe()`. It keeps the exact (redacted) SQL, `WHERE` filters, rows analysed, truncation (`sampled` + `partial_coverage`), one verbatim passage per source (first result rows for datasets, the FTS snippet for documents, the fetched excerpt for pages) and each source's `ingested_at`. Views get `for_view(source_ids)`; the answer gets `finalize(cited_ids, unverified)`, which numbers passages so pill `[N]` is `citations[N-1]` and adds `unverified_claim` / `stale_source` (older than 30 days). The raw state is stored on the run across an approval pause. Provenance only comes from tool results, never from model text.
 - **HITL:** any plugin with `requires_approval=True` is never executed inline. `dispatch.py` persists an `ApprovalRequest` with `args_digest = sha256(canonical_json(args))`, emits `approval_required` and ends the segment. `RunManager.decide()` verifies the digest and claims execution atomically (`execution_status`: `not_started` → `running` → `succeeded`/`failed`), then resumes. A crash mid-action leaves the status `uncertain`, which is never retried automatically.
 - **Recovery:** on startup, `RunManager.recover()` marks runs that were `running` as `failed`. Runs that are `awaiting_approval` stay resumable.
 - **Cancellation:** `POST /v1/runs/{id}/cancel` cancels the task. The open step is closed with status `cancelled` and the run emits `run_cancelled`.
@@ -459,6 +467,7 @@ If `OMNI_API_KEY` is set, add `-H "X-API-Key: $KEY"` to every call.
 | Contract | `tests/integration/test_web_contract.py` | (part of pytest) | Backend event shapes still match the UI fixture. |
 | Live | `tests/integration/test_live_llm.py` | `uv run pytest -m live` | The scenario works against a configured real model (e.g. Ollama or OpenRouter). |
 | UI unit | `web/src/**/*.test.ts` | `cd web && npm test` | The timeline reducer against the real event log. |
+| UI component | `web/src/**/*.test.tsx` (`// @vitest-environment jsdom`) | `cd web && npm test` | Testing Library: sheets never stack and close on Back; citation pills open the exact passage. Stub `window.matchMedia` to test the phone layout. |
 | End-to-end | `web/e2e/workbench.spec.ts` | `cd web && npm run build && npm run e2e` | Upload → ask → live steps → chart → approve → cited answer → decision log. |
 | Guide screenshots | `web/e2e/guide.shots.ts` | `cd web && npm run build && npm run screenshots` | The guides' images match the current UI. |
 | Static | — | `uv run ruff check . && uv run ruff format --check . && uv run pyright`; `cd web && npm run lint` | Lint, format and types. |

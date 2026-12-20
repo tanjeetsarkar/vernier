@@ -140,6 +140,7 @@ export interface ViewSpec {
   title: string
   spec: Record<string, unknown>
   source_ids: string[]
+  provenance?: ExecutionProvenance | null
   created_at: string
 }
 
@@ -264,4 +265,31 @@ export interface SourceDigest {
 export interface StarterState {
   digests: SourceDigest[]
   starter_questions: StarterQuestion[]
+}
+
+export type UncertaintyFlag =
+  | 'partial_coverage'
+  | 'source_blocked'
+  | 'stale_source'
+  | 'low_confidence'
+  | 'unverified_claim'
+
+export interface CitedPassage {
+  citation_index: number
+  source_id: string
+  source_title: string
+  source_uri: string
+  ingested_at: string
+  excerpt: string
+}
+
+export interface ExecutionProvenance {
+  sql_queries: string[]
+  rows_analyzed: number | null
+  total_rows: number | null
+  sampled: boolean
+  filters_applied: string[]
+  passages: CitedPassage[]
+  uncertainty_flags: UncertaintyFlag[]
+  data_freshness: Record<string, string>
 }

@@ -407,7 +407,7 @@ Every unit of work runs as a **step**. The UI renders steps as a timeline in rea
 | `approval_required` / `approval_resolved` | `{approval_id, action, reason, label, details}` / `{approval_id, action, decision, note}` | HITL gate. |
 | `run_resumed` | `{approval_id, message}` | Emitted when a paused run continues after a decision. |
 | `token_delta` | `{text}` | Reserved for token streaming. |
-| `run_completed` / `run_failed` / `run_cancelled` | `{final_answer, citations, unverified_ids}` / `{error}` / `{reason}` | Terminal events. `unverified_ids` lists any IDs cited in the answer that were never returned by a tool in this run. |
+| `run_completed` / `run_failed` / `run_cancelled` | `{final_answer, citations, unverified_ids, provenance}` / `{error}` / `{reason}` | Terminal events. `unverified_ids` lists any IDs cited in the answer that were never returned by a tool in this run. `provenance` is the answer's `ExecutionProvenance` (§7.3). |
 
 Every event also carries `seq` (gapless and monotonic per run), and the SSE `id:` equals `seq`.
 
@@ -530,3 +530,20 @@ CREATE TABLE IF NOT EXISTS source_digests (
 | :--- | :--- |
 | `GET /v1/workspace/starter-state` | Recent digests and the starter chips for an empty thread. |
 | `GET /v1/sources/{source_id}/digest` | The digest of one dataset or document (404 if none). |
+
+### 7.3 Provenance, trust drawer & citation popovers (M8)
+- **Models:**
+  - `UncertaintyFlag`: `partial_coverage` | `source_blocked` | `stale_source` | `low_confidence` | `unverified_claim`.
+  - `CitedPassage` (`citation_index` ≥ 1, `source_id`, `source_title`, `source_uri`, `ingested_at`, `excerpt`).
+  - `ExecutionProvenance` (`sql_queries`, `rows_analyzed`, `total_rows`, `sampled`, `filters_applied`, `passages`, `uncertainty_flags`, `data_freshness: {source_id: ingested_at}`).
+  - `Run.provenance` and `ViewSpec.provenance` (optional, `null` until captured).
+- **SQLite migration:** `SCHEMA_VERSION = 2`. `runs` and `view_specs` gain `provenance_json TEXT NOT NULL DEFAULT '{}'`. On open, `sqlite_base._migrate()` adds any missing column from `COLUMN_MIGRATIONS` (`ALTER TABLE … ADD COLUMN`) and records the version in `meta`, so a v0.1 database upgrades in place and reopening is a no-op.
+- **Capture** (`harness/provenance.py::ProvenanceCollector`, fed by `ToolDispatcher` after every tool result; never from model text):
+  - `duckdb_sql`: the redacted SQL (de-duplicated, at most 20), `WHERE` clauses as `filters_applied`, summed `row_count` as `rows_analyzed`; a truncated result sets `sampled` and `partial_coverage`. Each dataset touched gets a passage of the column header and the first 3 result rows, one per line.
+  - `doc_search`: one passage per hit document from its FTS snippet (highlight markers removed); zero hits add `low_confidence`.
+  - `web_fetch`: a failed fetch or an empty excerpt adds `source_blocked`; a successful fetch adds a passage. Policy-skipped fetches are ignored.
+  - The first passage per source wins. Excerpts are redacted and capped at 400 characters; markdown heading markers are removed.
+- **Numbering:** `finalize(cited_ids, unverified)` orders passages by `run_completed.citations`, so pill `[N]` is `citations[N-1]` and its passage has `citation_index == N` and the same `source_id`. Cited sources without a passage get none; the client then says so instead of showing another source's text. `data_freshness` and `total_rows` (sum of dataset `row_count`) cover the cited sources. `unverified_claim` is added when `unverified_ids` is non-empty and `stale_source` when a source is older than 30 days.
+- **Views:** `create_view` results get `for_view(view.source_ids)`, with passages renumbered from 1 within the view.
+- **Approval pause:** the raw collector state is saved on the run (`update_run(provenance=…)`) and seeds the collector when the run resumes.
+- **Client:** `[N]` pills and a source badge strip (`CitedMarkdown`), a passage popover on desktop or a bottom sheet on phones (`BottomSheet`, one sheet at a time, closes on browser Back), `FreshnessStrip` and the "How was this calculated?" `TrustDrawer` under answers and views.

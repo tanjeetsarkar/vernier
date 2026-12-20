@@ -49,6 +49,16 @@ test('upload data, watch a live investigation, approve the export', async ({ pag
   const answer = run.getByTestId('final-answer')
   await expect(answer.getByTestId('citation')).toHaveCount(2)
   await expect(answer).toContainText('sample_sales')
+
+  // Trust: freshness strip, the calculation drawer with the exact SQL, and a passage per pill.
+  await expect(answer.getByTestId('freshness-strip')).toContainText('sample_sales')
+  await answer.getByTestId('trust-toggle').click()
+  await expect(answer.getByTestId('trust-sql').first()).toContainText('SELECT')
+  await expect(page.locator('[data-testid="view-card"][data-kind="chart"]').getByTestId('freshness-strip')).toBeVisible()
+  await answer.getByTestId('citation').first().click()
+  await expect(page.getByTestId('citation-popover')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('citation-popover')).toHaveCount(0)
   await page.getByRole('button', { name: 'decisions' }).click()
   await page.getByText('Diversify Northeast logistics away from Acme').click()
   await expect(page.getByTestId('decision-evidence')).toContainText('dataset')

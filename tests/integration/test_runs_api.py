@@ -57,6 +57,34 @@ async def test_full_run_pauses_then_completes_after_approval(
     assert (seeded.settings.export_dir / f"{decision['id']}.md").is_file()
 
 
+async def test_provenance_is_captured_and_survives_the_approval_pause(
+    client: httpx.AsyncClient, use_script: Install
+) -> None:
+    script = load_script()
+    expected_sql = script[1].tool_calls[0]["arguments"]["sql"]
+    use_script(script)
+    run_id = await start_run(client, PROMPT)
+    paused = (await client.get(f"/v1/runs/{run_id}")).json()
+    assert paused["provenance"]["sql_queries"] == [expected_sql]
+
+    [view] = (await client.get(f"/v1/runs/{run_id}/views")).json()
+    assert view["provenance"]["sql_queries"] == [expected_sql]
+    assert {p["source_id"] for p in view["provenance"]["passages"]} == set(view["source_ids"])
+
+    approval = (await client.get("/v1/approvals", params={"run_id": run_id})).json()[0]
+    await client.post(f"/v1/approvals/{approval['id']}/decide", json={"decision": "approved"})
+    await runs_of(client).wait(run_id)
+    done = (await events_of(client, run_id))[-1].payload
+    prov = done["provenance"]
+    assert prov["sql_queries"] == [expected_sql] and prov["total_rows"] == 96
+    # Pill [N] is citations[N-1]; its passage is the verbatim evidence for that same source.
+    assert [(p["citation_index"], p["source_id"]) for p in prov["passages"]] == [
+        (i, c["id"]) for i, c in enumerate(done["citations"], 1)
+    ]
+    run = (await client.get(f"/v1/runs/{run_id}")).json()
+    assert run["provenance"] == prov
+
+
 async def test_stream_replays_from_last_event_id_without_gaps(
     client: httpx.AsyncClient, use_script: Install
 ) -> None:

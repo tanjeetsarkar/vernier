@@ -107,6 +107,7 @@ class RunEngine:
             self.bus,
             ctx,
             self.services.settings.tool_timeout_seconds,
+            provenance=run.provenance,
         )
         await self.store.update_run(run.id, status="running")
         if resume_approval_id is None:
@@ -182,12 +183,14 @@ class RunEngine:
                     if final:
                         raise BudgetExceededError("step budget exhausted before an answer")
                     raise LLMError("model returned an empty response")
-                await self._complete(run.id, ctx, response.content)
+                await self._complete(run.id, ctx, dispatcher, response.content)
                 return
             paused = await self._handle_calls(run.id, calls, messages, dispatcher, offered)
             await self.store.set_run_messages(run.id, messages)
             if paused is not None:
-                await self.store.update_run(run.id, status="awaiting_approval")
+                await self.store.update_run(
+                    run.id, status="awaiting_approval", provenance=dispatcher.provenance.raw()
+                )
                 await self.bus.publish(run.id, "approval_required", paused)
                 return
 
@@ -292,13 +295,18 @@ class RunEngine:
         await self.store.set_approval_execution(approval_id, "succeeded" if ok else "failed")
         return message
 
-    async def _complete(self, run_id: str, ctx: PluginContext, answer: str) -> None:
+    async def _complete(
+        self, run_id: str, ctx: PluginContext, dispatcher: ToolDispatcher, answer: str
+    ) -> None:
         mentioned = list(dict.fromkeys(EVIDENCE_ID_RE.findall(answer)))
         unverified = [i for i in mentioned if i not in ctx.observed_ids]
         for bad in unverified:
             answer = answer.replace(bad, "unverified-source")
         citations = [c for i in mentioned if i not in unverified and (c := await self._citation(i))]
-        await self.store.update_run(run_id, status="completed", final_answer=answer)
+        provenance = await dispatcher.provenance.finalize([c.id for c in citations], unverified)
+        await self.store.update_run(
+            run_id, status="completed", final_answer=answer, provenance=provenance
+        )
         await self.bus.publish(
             run_id,
             "run_completed",
@@ -306,6 +314,7 @@ class RunEngine:
                 "final_answer": answer,
                 "citations": [c.model_dump(mode="json") for c in citations],
                 "unverified_ids": unverified,
+                "provenance": provenance.model_dump(mode="json"),
             },
         )
 

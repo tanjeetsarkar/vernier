@@ -62,6 +62,14 @@ test('guide screenshots', async ({ page }) => {
   await shot(answer, 'final-answer.png')
   await shot(page, 'run-completed.png')
 
+  await answer.getByTestId('citation').first().click()
+  await shot(page.getByTestId('citation-popover'), 'citation-popover.png')
+  await page.keyboard.press('Escape')
+  await answer.getByTestId('trust-toggle').click()
+  await expect(answer.getByTestId('trust-details')).toBeVisible()
+  await shot(answer, 'trust-drawer.png')
+  await answer.getByTestId('trust-toggle').click()
+
   await page.getByRole('button', { name: 'decisions' }).click()
   await page.getByText('Diversify Northeast logistics away from Acme').click()
   await expect(page.getByTestId('decision-evidence')).toBeVisible()

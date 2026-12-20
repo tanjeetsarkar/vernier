@@ -16,7 +16,14 @@ from pydantic import BaseModel, ValidationError
 
 from omni_bi.harness.events import EventBus, StepRecorder
 from omni_bi.harness.prompts import PLAN_HEADER, tool_message
-from omni_bi.models import ActivityDetail, StepKind, ToolCallPayload, ToolResultPayload
+from omni_bi.harness.provenance import ProvenanceCollector
+from omni_bi.models import (
+    ActivityDetail,
+    ExecutionProvenance,
+    StepKind,
+    ToolCallPayload,
+    ToolResultPayload,
+)
 from omni_bi.plugins.protocols import Action, PluginContext, Tool, ToolResult
 from omni_bi.plugins.registry import PluginRegistry
 from omni_bi.redact import redact_text
@@ -38,6 +45,7 @@ class ToolDispatcher:
         bus: EventBus,
         ctx: PluginContext,
         timeout_seconds: float,
+        provenance: ExecutionProvenance | None = None,
     ) -> None:
         self.registry = registry
         self.store = store
@@ -46,6 +54,7 @@ class ToolDispatcher:
         self.timeout_seconds = timeout_seconds
         self.run_id = ctx.run_id or ""
         self.recorder = StepRecorder(bus, self.run_id)
+        self.provenance = ProvenanceCollector(store, provenance)
 
     def resolve(
         self, name: str, arguments: str, offered: set[str]
@@ -128,6 +137,7 @@ class ToolDispatcher:
                     summary="Tool failed",
                 )
             message = tool_message(call_id, name, result)
+            await self.provenance.observe(name, params, result)
             await self.absorb(result, message)
             summary = redact_text(
                 result.summary or ("Done" if result.ok else result.error or "Failed"), 300
@@ -154,8 +164,12 @@ class ToolDispatcher:
 
     async def absorb(self, result: ToolResult, message: dict[str, Any]) -> None:
         if result.view_spec is not None:
-            await self.store.add_view(result.view_spec)
-            await self.bus.publish(self.run_id, "view_spec", result.view_spec)
+            view = result.view_spec
+            view = view.model_copy(
+                update={"provenance": await self.provenance.for_view(view.source_ids)}
+            )
+            await self.store.add_view(view)
+            await self.bus.publish(self.run_id, "view_spec", view)
         if result.decision is not None:
             await self.store.add_decision(result.decision)
             await self.bus.publish(

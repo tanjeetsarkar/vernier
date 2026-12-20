@@ -5,6 +5,7 @@
 import type {
   ActivityDetail,
   Citation,
+  ExecutionProvenance,
   RunEvent,
   RunStatus,
   SourceCandidate,
@@ -68,6 +69,7 @@ export interface RunView {
   answer: string | null
   citations: Citation[]
   unverifiedIds: string[]
+  provenance: ExecutionProvenance | null
   error: string | null
 }
 
@@ -83,6 +85,7 @@ export const emptyRun = (): RunView => ({
   answer: null,
   citations: [],
   unverifiedIds: [],
+  provenance: null,
   error: null,
 })
 
@@ -224,6 +227,7 @@ export function reduceEvent(state: RunView, event: RunEvent): RunView {
         answer: str(p.final_answer),
         citations: list<Citation>(p.citations),
         unverifiedIds: list<string>(p.unverified_ids),
+        provenance: (p.provenance as ExecutionProvenance | undefined) ?? null,
       }
     case 'run_failed':
       return { ...next, status: 'failed', error: str(p.error) || 'Run failed' }
