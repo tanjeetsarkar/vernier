@@ -1,30 +1,26 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
 import { api } from '../api/client'
 import type { Dataset, DocumentSummary } from '../api/types'
-import { SEMANTIC_CHANGED, SemanticPanel } from './SemanticPanel'
+import { SemanticPanel } from './SemanticPanel'
 
 interface Props {
+  projectId: string
   datasets: Dataset[]
   documents: DocumentSummary[]
   onChanged: () => void
+  semanticKey: number
+  onSemanticChanged: () => void
 }
 
-/** Bring data into the workspace (upload or URL) and inspect what the harness can search. */
-export function SourcesPanel({ datasets, documents, onChanged }: Props) {
+/** Bring data into the project (upload or URL) and inspect what the harness can search. */
+export function SourcesPanel({ projectId, datasets, documents, onChanged, semanticKey, onSemanticChanged }: Props) {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
   const [url, setUrl] = useState('')
   const [urlKind, setUrlKind] = useState<'web_url' | 'rss_news'>('web_url')
   const [open, setOpen] = useState<string | null>(null)
   const [tab, setTab] = useState<'sources' | 'semantic'>('sources')
-  const [semanticKey, setSemanticKey] = useState(0)
-
-  useEffect(() => {
-    const bump = () => setSemanticKey((k) => k + 1)
-    window.addEventListener(SEMANTIC_CHANGED, bump)
-    return () => window.removeEventListener(SEMANTIC_CHANGED, bump)
-  }, [])
 
   const run = async (work: () => Promise<{ documents: unknown[]; datasets: unknown[]; skipped_duplicates: number; warnings: string[] }>) => {
     setBusy(true)
@@ -47,7 +43,7 @@ export function SourcesPanel({ datasets, documents, onChanged }: Props) {
 
   const upload = (file: File) => {
     const feed = /\.(xml|rss|atom)$/i.test(file.name)
-    void run(() => api.upload(file, feed ? 'rss_news' : 'local_dataset'))
+    void run(() => api.upload(file, feed ? 'rss_news' : 'local_dataset', projectId))
   }
 
   const tabs = (
@@ -77,7 +73,7 @@ export function SourcesPanel({ datasets, documents, onChanged }: Props) {
     return (
       <div className="space-y-3">
         {tabs}
-        <SemanticPanel refreshKey={semanticKey} />
+        <SemanticPanel projectId={projectId} refreshKey={semanticKey} onChanged={onSemanticChanged} />
       </div>
     )
   }
@@ -106,7 +102,7 @@ export function SourcesPanel({ datasets, documents, onChanged }: Props) {
           className="mt-2 flex gap-1"
           onSubmit={(e) => {
             e.preventDefault()
-            if (url) void run(() => api.ingest(urlKind, { url })).then(() => setUrl(''))
+            if (url) void run(() => api.ingest(urlKind, { url }, projectId)).then(() => setUrl(''))
           }}
         >
           <select

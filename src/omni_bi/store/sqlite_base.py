@@ -11,9 +11,13 @@ from typing import Any, TypeVar
 
 import sqlite_vec
 
+from omni_bi.store.sqlite_investigation_schema import migrate_investigation
+from omni_bi.store.sqlite_learning_schema import migrate_learning
+from omni_bi.store.sqlite_project_schema import migrate_projects
+
 T = TypeVar("T")
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 6
 
 DDL = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -195,33 +199,56 @@ class SQLiteBase:
     def _init_schema(self) -> None:
         with self._lock:
             self._conn.executescript(DDL)
-            self._migrate()
             row = self._conn.execute("SELECT value FROM meta WHERE key='embedding_dim'").fetchone()
             if row is None:
                 self._conn.execute(
                     "INSERT INTO meta(key, value) VALUES ('embedding_dim', ?)",
                     (str(self.embedding_dim),),
                 )
-                self._conn.execute(
-                    "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
-                    (str(SCHEMA_VERSION),),
-                )
             elif int(row["value"]) != self.embedding_dim:
                 raise EmbeddingDimMismatchError(
                     f"database uses EMBEDDING_DIM={row['value']} but {self.embedding_dim} is configured"
                 )
+            self._tx(self._migrate)
             self._conn.execute(
                 "CREATE VIRTUAL TABLE IF NOT EXISTS document_chunks_vec USING vec0("
                 "chunk_id TEXT PRIMARY KEY, doc_id TEXT, +chunk_text TEXT, "
                 f"embedding FLOAT[{int(self.embedding_dim)}] distance_metric=cosine)"
             )
 
-    def _migrate(self) -> None:
+    @staticmethod
+    def _migrate(conn: sqlite3.Connection) -> None:
+        row = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+        version = int(row["value"]) if row is not None else 0
+        if version > SCHEMA_VERSION:
+            raise RuntimeError(f"SQLite schema {version} is newer than supported {SCHEMA_VERSION}")
+        if version == SCHEMA_VERSION:
+            return
         for table, column, decl in COLUMN_MIGRATIONS:
-            existing = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({table})")}
+            existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
             if column not in existing:
-                self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
-        self._conn.execute(
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+        if version < 3:
+            migrate_projects(conn)
+        if version < 4:
+            conn.execute(
+                """CREATE TABLE blocked_sources (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL REFERENCES projects(id),
+                    original_url TEXT NOT NULL,
+                    attempted_at TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    UNIQUE(project_id, original_url)
+                )"""
+            )
+        if version < 5:
+            migrate_investigation(conn)
+        if version < 6:
+            from omni_bi.store.sqlite_telemetry import migrate_telemetry
+
+            migrate_learning(conn)
+            migrate_telemetry(conn)
+        conn.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
             (str(SCHEMA_VERSION),),
         )

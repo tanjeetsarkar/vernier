@@ -567,3 +567,91 @@ CREATE TABLE IF NOT EXISTS source_digests (
 - **Reference scenario:** `tests/fixtures/mock_script_v02_mobile.json` drives one run from a hybrid starter chip: `lookup_semantic` (the endorsed `net_revenue` metric) → `duckdb_sql` → `doc_search` → eight views (`kpi_strip`, `chart`, `anomaly_card`, `table`, `graph`, `card_list`, `comparison_matrix`, `ego_explorer`) → `record_decision` → `export_report` (HITL) → a cited answer. `tests/integration/test_v02_scenario.py` asserts the API contract: dataset and document digests, the hybrid chip, provenance on every view, passages numbered to match citations, the approval, and the decision.
 - **UI proof:** `web/e2e/mobile.spec.ts` replays the same script on a 390×844 phone and at 1280×800. The `guide-v02` Playwright project (`npm run screenshots`) captures the phone and v0.2 desktop images in `docs/images/` from the same script.
 - **Version:** `omni_bi.__version__` and `pyproject.toml` are `0.2.0`.
+
+## 8. v0.3 Additions
+
+### 8.1 Projects and automatic naming (M11)
+
+- `Project` holds `id` (`prj_*`), `name`, `name_source` (`default`, `auto_derived`, or `user_renamed`), `name_locked`, `goal_summary`, `domain_tags`, `include_global_knowledge`, `status`, and timestamps. Project reads add `source_count`, `run_count`, and `decision_count`.
+- SQLite schema 3 creates `projects`, `project_sources`, `project_entities`, and `adaptations`; adds `project_id TEXT NOT NULL DEFAULT 'prj_default'` to `threads`, `runs`, `decisions`, and `semantic_entries`; and changes semantic uniqueness to `(project_id, name)`. The migration seeds `prj_default` and links all legacy sources once, in the migration transaction. It does not move or copy DuckDB tables, blobs, or search indexes.
+- Sources are addressed by their existing IDs. Search, source lists, document starter questions, and read-only analytics only use sources linked to the selected project. SQL checks DuckDB-parsed dataset references against project links and rejects non-project catalogs, schemas, and unsupported table functions. An archived project can be read and restored, but cannot start new work. The default project cannot be archived.
+- First successful ingest or accepted run gives an untitled project a 3–6-word derived name, including `prj_default` after its first new work. The first naming can use a configured loopback LLM under a 5-second limit, otherwise it derives a title locally. After run three completes, a one-time refinement uses the first three completed prompts. A user-provided name sets `name_locked` immediately; an in-flight automatic name cannot replace it. Rename history stores `before_json`, `after_json`, and any triggering run IDs; rollback only applies while the automatic change is current and unlocked.
+- Existing routes use `project_id` as a query parameter where relevant, defaulting to `prj_default`. Create a thread or ingest JSON with `project_id` in the body; use a form field for multipart ingest. A run and its artifacts retain the parent thread's project. `/v1/semantic?project_id=global` explicitly manages source-independent glossary entries; only endorsed ones are used by projects with `include_global_knowledge=true`.
+
+| Method & Path | Purpose |
+| :--- | :--- |
+| `GET /v1/projects`, `POST /v1/projects` | List projects (`status=active` or `status=archived`), or create immediately with an optional `name`. |
+| `GET /v1/projects/{id}`, `PATCH /v1/projects/{id}` | Read project details, rename, toggle Global Knowledge, edit the brief, archive, or restore. |
+| `POST /v1/projects/{id}/sources` | Link `{source_id}` to a project without copying or re-ingesting evidence. |
+| `DELETE /v1/projects/{id}/sources/{source_id}` | Unlink from the project; leave the canonical source intact. |
+| `GET /v1/projects/{id}/adaptations` | Read the project's automatic rename history. |
+| `POST /v1/adaptations/{id}/rollback` | Revert a current automatic rename without undoing a manual name. |
+
+### 8.2 Compliant acquisition and manual clips (M12)
+
+- `web_url`, `web_fetch`, and remote `rss_news` use `AcquisitionPipeline`. `web_fetch` still requires workspace web consent and a URL observed in the current run; explicit URL/feed ingest does not enable model-initiated web use. Robots rules apply to each origin and redirect target. Unavailable robots rules fail closed, while `404` and `410` count as absent. The pipeline supports `Crawl-delay`, one bounded `Retry-After` retry for GET on `429`/`503`, and `ETag` / `Last-Modified` revalidation through Hishel's `http_cache.db`.
+- `BlockedSource` (`blocked_*`, SQLite schema 4) holds project ID, original URL, response URL and status, `attempted_at`, `snapshot_sha256`, free `metadata` (`title`, `author`, `published_at`), `reason`, `ui_state`, and public primary-source suggestions. Reasons are `robots_denied`, `auth_required`, `challenge`, `paywall`, and `rate_limited`. Blocked HTML is never indexed. A robots denial or local cooldown does not fetch the target body, so its snapshot is empty. `/v1/ingest` returns `blocked_sources` and a warning; `web_fetch` returns an unsuccessful tool result with its ID and reason.
+- The opt-in Chromium fallback runs only for a successful, non-blocked HTML SPA shell with fewer than 200 extracted characters. It starts in an offline browser context with no service workers or WebSockets; eligible same-origin scripts and reads go through the same bounded HTTP pipeline. BYOK readers require both a configured key and an explicit `reader: "jina" | "firecrawl"` on a `web_url` request with an eligible public URL; neither reader is an automatic bypass or available to the harness. Configured Tavily/Exa search receives only the usual minimized queries and returns leads.
+- Manual clips resolve only a blocked source in the same active project. SHA-256 provenance links the original blocked attempt and the supplied bytes. Document creation/linking and resolution are atomic; repeating the same clip is idempotent. Clip extraction and keyword indexing are local, and screenshots do not run OCR. A successful response is `{source, document}`, with `source.ui_state="normal"`, `resolved_document_id` and `clip_sha256`.
+
+| Method & Path | Purpose |
+| :--- | :--- |
+| `GET /v1/projects/{id}/blocked-sources` | List a project's blocked attempts and their resolution state. |
+| `POST /v1/projects/{id}/manual-clip` | Multipart `blocked_source_id` and either `html` (pasted text) or `file` (PDF/PNG/JPEG/WebP), up to the smaller of 10 MB or `UPLOAD_MAX_BYTES`. |
+
+### 8.3 Investigative evidence and transforms (M13)
+
+- SQLite schema 5 separates `canonical_entities` and `project_entities` from `canvas_nodes` (project-local layout), `statements`, `entity_links`, and `resolution_judgements`. Project-owned evidence and judgement tables carry relational project/entity keys plus a validated JSON payload. `Statement` preserves the observed value, source dataset and snapshot SHA-256; a second observation does not replace a conflicting value. A known single-valued property such as `address` is `contested` while distinct active values exist in the same resolution group.
+- Resolution first uses matching jurisdiction-correct identifiers (including the NPI checksum), then DuckDB token/country blocking and inverse-document-frequency weighting. Same-name people are suggestions only unless corroborated by a secondary identifier or a matching organization and city. Positive judgement edges group the entities without rewriting their evidence. Negative judgements separate both groups, including transitive links. Removing a positive judgement restores the original vertices and recomputes contested status.
+- `Transform` plugins declare `input_schemas`, `InputSchema`, `version`, `cache_ttl_seconds`, `uses_web`, and `run(ctx, entity, params)`. They appear in `GET /v1/plugins`, not in the LLM tool list. Requests for web transforms require workspace consent. Job concurrency is three, with up to 24 jobs in flight. SQLite persists queued/running/completed/failed statuses and monotonic SSE event IDs (`transform_queued`, `transform_running`, `transform_completed`, `transform_failed`). Interrupted jobs are marked failed on server restart. Cache entries use the project, plugin/version, normalized seed identity and validated parameters; blocked outcomes are not cached as successes.
+- The canvas uses the `blocked_*` source ID for its blocked document vertex. The node-specific clip endpoint updates the same record and retains the layout, source block reason and raw hashes. Older blocked sources get a node when migrating from schema 4.
+
+| Method & Path | Purpose |
+| :--- | :--- |
+| `GET /v1/projects/{id}/canvas`, `PATCH /v1/projects/{id}/canvas` | Read vertices, relations, contested evidence, and resolution groups; update positions, pins, collapse and grouping. |
+| `POST /v1/projects/{id}/entities` | Add a typed seed with a name, optional country/identifiers, and optional linked source document. |
+| `GET /v1/projects/{id}/entities/{entity_id}/statements`, `POST /v1/projects/{id}/entities/{entity_id}/statements` | Read the resolution group's evidence or record a manual property and value. |
+| `GET /v1/projects/{id}/entities/{entity_id}/contradictions` | Read the contested subset. |
+| `GET /v1/projects/{id}/entities/{entity_id}/resolution-candidates` | Name/identifier suggestions in the current project. |
+| `POST /v1/entities/judgements`, `DELETE /v1/entities/judgements/{a}/{b}` | Record `POSITIVE`, `NEGATIVE` or `UNSURE`, or remove the judgement. Supply `project_id` as a query parameter for a non-default project. |
+| `POST /v1/projects/{id}/nodes/{entity_id}/manual-clip` | Attach multipart `html` or `file` to the blocked node; the node ID supplies the source ID. |
+| `POST /v1/projects/{id}/transforms/run` | Validate `entity_id`, `plugin_name` and `params`, return a queued job (202). |
+| `GET /v1/projects/{id}/transforms/{job_id}` | Read durable job, error, cache hit, and result details. |
+| `GET /v1/projects/{id}/transforms/{job_id}/stream` | Stream status through completion or failure; replay via `Last-Event-ID` or `after`. |
+
+### 8.4 Graphical Investigation Board (M14)
+
+The canvas provides `evidence_dates` as a map keyed by entity ID; each value is that entity's earliest observed statement date. Undated entities remain visible when you filter the evidence dates. A worker computes the desktop layered, radial, grouped, and stress layouts; a drag saves pinned coordinates via the canvas PATCH. On phones the Board opens as an ego explorer, with an optional canvas.
+
+Cards preview project-linked images and available text metadata. They do not fetch remote website favicons or generate PDF page previews; the workbench does not contact a publisher just to render a card.
+
+| Method & Path | Purpose |
+| :--- | :--- |
+| `POST /v1/projects/{id}/links` | Add a directed, manual relation between two distinct project entities. Links without evidence may be inferred or co-occurring, not verified. |
+| `GET /v1/projects/{id}/nodes/{entity_id}/thumbnail` | Return a bounded PNG preview of a locally linked image with metadata removed, or 404 if no preview is available. The route uses the normal API authentication and project scope. |
+
+### 8.5 Auditable learning (M15)
+
+SQLite schema 6 retains the existing `adaptations` log and adds `project_memory` with FTS5 lookup, run-deduplicated hit counts, `playbooks`, project-scoped `source_telemetry`, and decision outcome fields. An adaptation records project, scope, target, evidence run IDs, previous and applied state, and status. Global promotion applies only to an explicitly approved judgment rule; another project's opted-in copy exposes no origin project or run IDs.
+
+- On `run_completed`, the reflector uses paired `tool_call` / `tool_result` events. The latter includes a typed `sql_failure` for conversion, binding or syntax errors from DuckDB. A related successful retry can add deterministic SQL advice, never the raw error, results, or SQL literals, to project memory.
+- A rejection with a user note or a partial/wrong outcome with lessons creates a `pending_approval` judgment rule. Observations are deduplicated; only approved rules can enter prompts. Every fifth completed run can refresh the 400-character working brief from confirmed decisions and endorsed investigations.
+- `run_endorsed` records an explicit endorsement. `POST /v1/runs/{id}/endorse` still returns the endorsed SQL entry by default. An eligible run also produces a draft playbook; `playbook_only: true` endorses its workflow without requiring SQL, returning the playbook. Drafts require at least three successful built-in tool calls. They contain tool order, not recorded parameters; reruns use the current thread, budgets, settings and normal action approvals.
+- Scores use `0.45 × success rate + 0.35 × (1 − blocked rate) + 0.20 × min(1, decision citations / calls)`. Automatic recommendations exclude sources blocked on more than 80% of at least five calls. Explicit user requests still obey the workspace and acquisition policies. Rollback restores the routing flag, not the historical observations.
+- Prompt order is static rules, opted-in global rules and endorsed definitions (combined ≤4,096 UTF-8 bytes), working brief and up to eight applicable project rules (≤2,048 bytes), scoped dataset profiles, thread history, source plan and the current prompt.
+
+| Method & Path | Purpose |
+| :--- | :--- |
+| `GET /v1/projects/{id}/adaptations` | List audit entries, optionally filtered by status. |
+| `POST /v1/adaptations/{id}/approve`, `POST /v1/adaptations/{id}/dismiss` | Resolve a pending rule; approval accepts `promote_global`. |
+| `POST /v1/adaptations/{id}/rollback` | Revert a current adaptation without deleting its audit or clobbering a newer change. Pass `project_id` to scope the request; unscoped requests retain the original rename-undo behavior. |
+| `GET /v1/projects/{id}/learning/sources` | Inspect project source counts, latency and reliability. |
+| `GET /v1/projects/{id}/entities/{entity_id}/transforms` | Rank available matching transforms using project reliability; omit demoted options from recommendations, not from explicit selection. |
+| `GET /v1/projects/{id}/playbooks`, `POST /v1/playbooks/{id}/activate` | Review or activate a project playbook. |
+| `POST /v1/playbooks/{id}/run` | Start a normal run with an active playbook in the supplied `thread_id`. |
+| `POST /v1/decisions/{id}/outcome` | Record `review_at`, `outcome_status`, `actual_outcome`, and `lessons_learned`; emit `decision_outcome_recorded` when changed. Omitted optional fields stay unchanged. |
+
+### 8.6 End-to-end v0.3 verification (M16)
+
+- `tests/integration/test_v03_investigation_learning.py` runs in a fresh temporary workspace with a scripted model, fixture HTTP responses, and a stubbed ExifTool invocation. It verifies automatic naming, CSV and news ingestion, a paywall clip with matching provenance, transform jobs, contradictory evidence after identity resolution, a real DuckDB recovery, playbook replay, and rejection, approval, and rollback of a learned rule. It then reopens SQLite to check persisted state.
+- `web/e2e/investigation_board.spec.ts` checks the real workbench at 1280×800 and 390×844. The `guide-v03` screenshot project captures the Board, Manual Clip Card, and Learning Drawer at both sizes.

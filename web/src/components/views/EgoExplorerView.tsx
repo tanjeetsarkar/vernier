@@ -7,7 +7,11 @@ import { neighborGroups, type EgoGraph } from '../../lib/egoGraph'
  * neighbour to recenter, and a breadcrumb trail back. Used for `ego_explorer` views and for
  * `graph` views below 768px.
  */
-export function EgoExplorerView({ graph, focal }: { graph: EgoGraph; focal: string }) {
+export function EgoExplorerView({ graph, focal, onCurrent }: {
+  graph: EgoGraph
+  focal: string
+  onCurrent?: (id: string) => void
+}) {
   const [trail, setTrail] = useState<string[]>([focal])
   const current = trail[trail.length - 1]
   const byId = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph])
@@ -18,6 +22,7 @@ export function EgoExplorerView({ graph, focal }: { graph: EgoGraph; focal: stri
   const recenter = (id: string) => {
     const at = trail.indexOf(id)
     setTrail(at >= 0 ? trail.slice(0, at + 1) : [...trail, id])
+    onCurrent?.(id)
   }
 
   return (

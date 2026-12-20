@@ -5,6 +5,7 @@ import type { KpiItem, StarterQuestion, StarterState } from '../api/types'
 import { KpiStripView } from './views/KpiStripView'
 
 interface Props {
+  projectId: string
   /** Changes whenever sources change, so the digest refreshes after each ingest. */
   refreshKey: string
   busy: boolean
@@ -19,20 +20,26 @@ const INTENT_LABEL: Record<StarterQuestion['intent_hint'], string> = {
 }
 
 /** Empty-thread home: what the app already noticed in your sources, plus one-click questions. */
-export function EmptyThreadHome({ refreshKey, busy, onAsk }: Props) {
+export function EmptyThreadHome({ projectId, refreshKey, busy, onAsk }: Props) {
   const [state, setState] = useState<StarterState | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let live = true
-    api.starterState().then(
-      (s) => live && setState(s),
-      () => live && setState({ digests: [], starter_questions: [] }),
+    api.starterState(projectId).then(
+      (s) => {
+        if (!live) return
+        setState(s)
+        setError(null)
+      },
+      (e: unknown) => { if (live) setError(String(e)) },
     )
     return () => {
       live = false
     }
-  }, [refreshKey])
+  }, [projectId, refreshKey])
 
+  if (error) return <p role="alert" className="text-sm text-rose-600">{error}</p>
   if (!state) return null
   if (!state.digests.length)
     return (

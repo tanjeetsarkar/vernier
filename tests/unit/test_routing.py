@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import httpx
+
 from omni_bi.harness.events import EventBus
 from omni_bi.harness.routing import SourceRouter, detect_intents
 from omni_bi.models import RunBudget, SourceCandidate, WorkspaceSettings, new_id
 from omni_bi.net.search import SearchResult
+from omni_bi.plugins.tools.web_search import WebSearchInput, WebSearchTool
+from omni_bi.project_models import DEFAULT_PROJECT_ID
 from omni_bi.services import Services
 from tests.helpers import FakeSearch
 
@@ -98,3 +102,45 @@ async def test_unrelated_question_falls_back_to_web_when_enabled(
     cands, _, _ = await plan(seeded, "Zebra migration patterns Serengeti")
     assert cands["web"].selected and "No workspace source" in cands["web"].reason
     assert fake_search.queries == ["Zebra migration patterns Serengeti"]
+
+
+class RateLimitedSearch(FakeSearch):
+    name = "rate_limited"
+
+    async def search(self, query: str, max_results: int) -> list[SearchResult]:
+        self.queries.append(query)
+        httpx.Response(
+            429, request=httpx.Request("GET", "https://search.example.com/")
+        ).raise_for_status()
+        return []
+
+
+async def test_provider_demotion_affects_only_automatic_consented_search(
+    services: Services, fake_search: FakeSearch
+) -> None:
+    limited = RateLimitedSearch()
+    services.search = limited
+    await services.store.set_workspace_settings(WorkspaceSettings(web_search_enabled=True))
+    tool = WebSearchTool()
+    ctx = services.context(web=await services.web_policy())
+    request = WebSearchInput(query="latest freight news", provider=limited.name)
+    for _ in range(4):
+        assert not (await tool.execute(ctx, request)).ok
+    first, _, _ = await plan(services, request.query)
+    assert first["web"].selected and len(limited.queries) == 5
+    second, _, _ = await plan(services, request.query)
+    assert not second["web"].selected and "automatic routing" in second["web"].reason
+    assert len(limited.queries) == 5
+    [telemetry] = await services.store.list_source_telemetry(DEFAULT_PROJECT_ID)
+    assert telemetry.demoted and telemetry.blocked_calls == 5
+
+    services.search_providers = (fake_search,)
+    ctx = services.context(web=await services.web_policy())
+    assert not (await tool.execute(ctx, request)).ok
+    assert len(limited.queries) == 6 and fake_search.queries == []
+    assert (await tool.execute(ctx, request.model_copy(update={"provider": None}))).ok
+    assert fake_search.queries == [request.query]
+    assert (await tool.execute(ctx, request.model_copy(update={"provider": "unknown"}))).skipped
+    await services.store.set_workspace_settings(WorkspaceSettings(web_search_enabled=False))
+    assert (await tool.execute(services.context(web=await services.web_policy()), request)).skipped
+    assert len(limited.queries) == 6 and fake_search.queries == [request.query]

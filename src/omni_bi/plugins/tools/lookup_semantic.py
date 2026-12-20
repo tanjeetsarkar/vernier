@@ -36,7 +36,12 @@ class LookupSemanticTool(ToolBase):
         return [ActivityDetail(label="Query", value=redact_text(params.query, 200))]
 
     async def execute(self, ctx: PluginContext, params: LookupSemanticInput) -> ToolResult:
-        entries = await ctx.store.list_semantic_entries(kind=params.kind, endorsed_only=True)
+        entries = await ctx.store.list_semantic_entries(
+            kind=params.kind,
+            endorsed_only=True,
+            project_id=ctx.project_id,
+            include_global=ctx.include_global_knowledge,
+        )
         found = search_entries(entries, params.query, params.limit)
         return ToolResult(
             ok=True,

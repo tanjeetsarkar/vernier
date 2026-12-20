@@ -35,7 +35,9 @@ class DocSearchTool(ToolBase):
             embedding = (await ctx.llm.embed([params.query]))[0]
         except Exception:
             mode = "keyword only (embeddings unavailable)"
-        hits = await ctx.store.search_documents(params.query, embedding, params.limit)
+        hits = await ctx.store.search_documents(
+            params.query, embedding, params.limit, project_id=ctx.project_id
+        )
         return ToolResult(
             ok=True,
             data={"hits": [h.model_dump(mode="json") for h in hits], "mode": mode},

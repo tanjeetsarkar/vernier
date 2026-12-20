@@ -20,7 +20,10 @@ from omni_bi.models import (
     new_id,
     utcnow,
 )
+from omni_bi.project_models import DEFAULT_PROJECT_ID
+from omni_bi.store.base import ProjectConflictError
 from omni_bi.store.sqlite_base import SQLiteBase
+from omni_bi.store.sqlite_project_schema import require_project
 
 _RUN_COLUMNS = frozenset(
     {"status", "steps_used", "tokens_used", "tool_calls_used", "active_ms", "final_answer", "error"}
@@ -31,10 +34,11 @@ def _provenance(raw: str) -> ExecutionProvenance | None:
     return ExecutionProvenance.model_validate_json(raw) if raw and raw != "{}" else None
 
 
-def _run(row: sqlite3.Row) -> Run:
+def row_to_run(row: sqlite3.Row) -> Run:
     return Run(
         id=row["id"],
         thread_id=row["thread_id"],
+        project_id=row["project_id"],
         prompt=row["prompt"],
         status=row["status"],
         budget=RunBudget.model_validate_json(row["budget_json"]),
@@ -77,6 +81,7 @@ def _decision(row: sqlite3.Row) -> Decision:
     return Decision(
         id=row["id"],
         run_id=row["run_id"],
+        project_id=row["project_id"],
         title=row["title"],
         recommendation=row["recommendation"],
         rationale=row["rationale"],
@@ -85,21 +90,30 @@ def _decision(row: sqlite3.Row) -> Decision:
         options=[DecisionOption.model_validate(o) for o in json.loads(row["options_json"])],
         evidence_ids=json.loads(row["evidence_ids_json"]),
         created_at=datetime.fromisoformat(row["created_at"]),
+        review_at=datetime.fromisoformat(row["review_at"]) if row["review_at"] else None,
+        outcome_status=row["outcome_status"],
+        actual_outcome=row["actual_outcome"],
+        lessons_learned=row["lessons_learned"],
     )
 
 
 class RunStateMixin(SQLiteBase):
     # --- threads ---------------------------------------------------------------------------
 
-    async def create_thread(self, title: str) -> Thread:
+    async def create_thread(self, title: str, *, project_id: str = DEFAULT_PROJECT_ID) -> Thread:
         now = utcnow()
-        thread = Thread(id=new_id("thr"), title=title, created_at=now, updated_at=now)
-        await self._call(
-            lambda: self._conn.execute(
-                "INSERT INTO threads VALUES (?,?,?,?)",
-                (thread.id, thread.title, now.isoformat(), now.isoformat()),
-            )
+        thread = Thread(
+            id=new_id("thr"), project_id=project_id, title=title, created_at=now, updated_at=now
         )
+
+        def work(conn: sqlite3.Connection) -> None:
+            require_project(conn, project_id, active=True)
+            conn.execute(
+                "INSERT INTO threads (id, title, created_at, updated_at, project_id) VALUES (?,?,?,?,?)",
+                (thread.id, thread.title, now.isoformat(), now.isoformat(), project_id),
+            )
+
+        await self._call_tx(work)
         return thread
 
     async def get_thread(self, thread_id: str) -> Thread | None:
@@ -108,9 +122,11 @@ class RunStateMixin(SQLiteBase):
         )
         return Thread.model_validate(dict(row)) if row else None
 
-    async def list_threads(self) -> list[Thread]:
+    async def list_threads(self, *, project_id: str = DEFAULT_PROJECT_ID) -> list[Thread]:
         rows = await self._call(
-            lambda: self._conn.execute("SELECT * FROM threads ORDER BY updated_at DESC").fetchall()
+            lambda: self._conn.execute(
+                "SELECT * FROM threads WHERE project_id=? ORDER BY updated_at DESC", (project_id,)
+            ).fetchall()
         )
         return [Thread.model_validate(dict(r)) for r in rows]
 
@@ -118,9 +134,15 @@ class RunStateMixin(SQLiteBase):
 
     async def create_run(self, run: Run) -> None:
         def work(conn: sqlite3.Connection) -> None:
+            require_project(conn, run.project_id, active=True)
+            thread = conn.execute(
+                "SELECT project_id FROM threads WHERE id=?", (run.thread_id,)
+            ).fetchone()
+            if thread is None or thread["project_id"] != run.project_id:
+                raise ProjectConflictError("run must use its thread's project")
             conn.execute(
-                "INSERT INTO runs (id, thread_id, prompt, status, budget_json, created_at, updated_at)"
-                " VALUES (?,?,?,?,?,?,?)",
+                "INSERT INTO runs (id, thread_id, prompt, status, budget_json, created_at, updated_at, project_id)"
+                " VALUES (?,?,?,?,?,?,?,?)",
                 (
                     run.id,
                     run.thread_id,
@@ -129,11 +151,16 @@ class RunStateMixin(SQLiteBase):
                     run.budget.model_dump_json(),
                     run.created_at.isoformat(),
                     run.updated_at.isoformat(),
+                    run.project_id,
                 ),
             )
             conn.execute(
                 "UPDATE threads SET updated_at=? WHERE id=?",
                 (run.created_at.isoformat(), run.thread_id),
+            )
+            conn.execute(
+                "UPDATE projects SET updated_at=? WHERE id=?",
+                (run.created_at.isoformat(), run.project_id),
             )
 
         await self._call_tx(work)
@@ -142,7 +169,7 @@ class RunStateMixin(SQLiteBase):
         row = await self._call(
             lambda: self._conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
         )
-        return _run(row) if row else None
+        return row_to_run(row) if row else None
 
     async def list_runs(self, thread_id: str) -> list[Run]:
         rows = await self._call(
@@ -150,7 +177,7 @@ class RunStateMixin(SQLiteBase):
                 "SELECT * FROM runs WHERE thread_id=? ORDER BY created_at", (thread_id,)
             ).fetchall()
         )
-        return [_run(r) for r in rows]
+        return [row_to_run(r) for r in rows]
 
     async def update_run(self, run_id: str, **fields: Any) -> Run:
         unknown = set(fields) - _RUN_COLUMNS - {"provenance"}
@@ -168,7 +195,7 @@ class RunStateMixin(SQLiteBase):
             )
             return self._conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
 
-        return _run(await self._call(work))
+        return row_to_run(await self._call(work))
 
     async def get_run_messages(self, run_id: str) -> list[dict[str, Any]]:
         row = await self._call(
@@ -257,10 +284,13 @@ class RunStateMixin(SQLiteBase):
             )
         )
 
-    async def get_view(self, view_id: str) -> ViewSpec | None:
-        row = await self._call(
-            lambda: self._conn.execute("SELECT * FROM view_specs WHERE id=?", (view_id,)).fetchone()
-        )
+    async def get_view(self, view_id: str, *, project_id: str | None = None) -> ViewSpec | None:
+        sql = "SELECT * FROM view_specs WHERE id=?"
+        params = (view_id,)
+        if project_id is not None:
+            sql += " AND run_id IN (SELECT id FROM runs WHERE project_id=?)"
+            params = (view_id, project_id)
+        row = await self._call(lambda: self._conn.execute(sql, params).fetchone())
         return _view(row) if row else None
 
     async def list_views(self, run_id: str | None = None) -> list[ViewSpec]:
@@ -278,7 +308,9 @@ class RunStateMixin(SQLiteBase):
         d = decision
         await self._call(
             lambda: self._conn.execute(
-                "INSERT INTO decisions VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO decisions (id, run_id, title, recommendation, rationale, confidence,"
+                " assumptions_json, options_json, evidence_ids_json, created_at, project_id)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?, (SELECT project_id FROM runs WHERE id=?))",
                 (
                     d.id,
                     d.run_id,
@@ -290,6 +322,7 @@ class RunStateMixin(SQLiteBase):
                     json.dumps([o.model_dump() for o in d.options]),
                     json.dumps(d.evidence_ids),
                     d.created_at.isoformat(),
+                    d.run_id,
                 ),
             )
         )
@@ -302,13 +335,17 @@ class RunStateMixin(SQLiteBase):
         )
         return _decision(row) if row else None
 
-    async def list_decisions(self, run_id: str | None = None) -> list[Decision]:
+    async def list_decisions(
+        self, run_id: str | None = None, *, project_id: str = DEFAULT_PROJECT_ID
+    ) -> list[Decision]:
         sql = (
-            "SELECT * FROM decisions"
-            + (" WHERE run_id=?" if run_id else "")
+            "SELECT * FROM decisions WHERE project_id=?"
+            + (" AND run_id=?" if run_id else "")
             + " ORDER BY created_at DESC"
         )
         rows = await self._call(
-            lambda: self._conn.execute(sql, (run_id,) if run_id else ()).fetchall()
+            lambda: self._conn.execute(
+                sql, (project_id, run_id) if run_id else (project_id,)
+            ).fetchall()
         )
         return [_decision(r) for r in rows]

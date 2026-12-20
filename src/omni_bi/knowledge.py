@@ -95,7 +95,7 @@ async def persist_documents(
             log.warning("embedding unavailable for %s: %s", doc.source_uri, exc)
             if "embeddings unavailable; indexed for keyword search only" not in warnings:
                 warnings.append("embeddings unavailable; indexed for keyword search only")
-        if await ctx.store.add_document(doc, chunks):
+        if await ctx.store.add_document(doc, chunks, project_id=ctx.project_id):
             inserted.append(doc)
         else:
             skipped += 1

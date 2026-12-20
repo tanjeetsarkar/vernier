@@ -11,6 +11,7 @@ from pydantic import BaseModel, ValidationError
 from omni_bi.digest import chip, clip, dataset_digest, dataset_shape, document_digest
 from omni_bi.harness.llm import LLMClient
 from omni_bi.models import Dataset, Document, SourceDigest, StarterQuestion, StarterState
+from omni_bi.project_models import DEFAULT_PROJECT_ID
 from omni_bi.store.base import AnalyticsStore, MetadataStore
 
 log = logging.getLogger(__name__)
@@ -59,7 +60,6 @@ async def enrich_digests(llm: LLMClient, digests: list[SourceDigest]) -> list[So
 
 
 async def build_digests(
-    store: MetadataStore,
     analytics: AnalyticsStore,
     datasets: list[Dataset],
     documents: list[Document],
@@ -72,27 +72,27 @@ async def build_digests(
             digests.append(await dataset_digest(analytics, ds))
         except (ValidationError, ValueError) as exc:
             warnings.append(f"digest unavailable for {ds.name}: {exc}")
-    known = await store.list_datasets()
-    latest = known[0] if known else None
     for doc in documents:
         try:
-            digests.append(document_digest(doc, latest))
+            digests.append(document_digest(doc))
         except ValidationError as exc:
             warnings.append(f"digest unavailable for {doc.title[:60]}: {exc}")
     return digests, warnings
 
 
-async def starter_state(store: MetadataStore) -> StarterState:
+async def starter_state(
+    store: MetadataStore, *, project_id: str = DEFAULT_PROJECT_ID
+) -> StarterState:
     """Recent digests plus cross-source chips (hybrid first when data and documents coexist).
 
     Dataset digests come first (they carry the KPI headline) so a large feed of articles never
     hides the newest dataset.
     """
-    recent = await store.list_recent_digests(30)
+    recent = await store.list_recent_digests(30, project_id=project_id)
     digests = [d for d in recent if d.source_kind == "dataset"][:2]
     digests += [d for d in recent if d.source_kind == "document"][:3]
-    datasets = await store.list_datasets()
-    docs = await store.list_documents(limit=1)
+    datasets = await store.list_datasets(project_id=project_id)
+    docs = await store.list_documents(limit=1, project_id=project_id)
     chips: list[StarterQuestion] = []
     if datasets and docs:
         ds, doc = datasets[0], docs[0]

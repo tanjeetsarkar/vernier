@@ -33,6 +33,7 @@ from omni_bi.models import (
     SourceCandidate,
     SourcesPlannedPayload,
 )
+from omni_bi.net.search import ranked_search_providers
 from omni_bi.plugins.protocols import PluginContext
 from omni_bi.plugins.registry import PluginRegistry
 
@@ -59,13 +60,16 @@ class SourceRouter:
     ) -> RoutingPlan:
         recorder = StepRecorder(self.bus, run_id)
         intents = detect_intents(prompt)
-        datasets = await ctx.store.list_datasets()
+        datasets = await ctx.store.list_datasets(project_id=ctx.project_id)
         private = {d.name for d in datasets} | {c.name for d in datasets for c in d.columns}
         ctx.private_terms |= private
         prompt_urls = set(URL_RE.findall(prompt))
         ctx.observed_urls |= prompt_urls
         async with recorder.step("routing", "Deciding where to look") as routing:
-            web_upfront = ctx.web_search_effective and "external" in intents
+            web_available = bool(await ranked_search_providers(ctx))
+            if ctx.web_search_effective and not web_available:
+                web_reason = "no configured search provider is eligible for automatic routing"
+            web_upfront = web_available and "external" in intents
             probes: list[Any] = [
                 probe_datasets(recorder, ctx, prompt, datasets),
                 probe_documents(recorder, ctx, prompt),
@@ -76,7 +80,9 @@ class SourceRouter:
             matches: list[DatasetMatch] = results[0]
             hits: list[SearchHit] = results[1]
             leads: list[dict[str, str]] = results[2] if web_upfront else []
-            web_selected, web_why = self._web_decision(ctx, intents, matches, hits, web_reason)
+            web_selected, web_why = self._web_decision(
+                web_available, intents, matches, hits, web_reason
+            )
             if web_selected and not web_upfront:
                 leads = await probe_web(self.registry, recorder, ctx, prompt)
             candidates = self._candidates(
@@ -107,13 +113,13 @@ class SourceRouter:
 
     @staticmethod
     def _web_decision(
-        ctx: PluginContext,
+        web_available: bool,
         intents: list[str],
         matches: list[DatasetMatch],
         hits: list[SearchHit],
         web_reason: str | None,
     ) -> tuple[bool, str]:
-        if not ctx.web_search_effective:
+        if not web_available:
             return False, f"Skipped: {web_reason or 'public web search unavailable'}"
         if "external" in intents:
             return True, "Question asks about the outside world (news, market, or recent events)"

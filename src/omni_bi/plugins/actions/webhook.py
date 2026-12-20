@@ -42,7 +42,7 @@ class WebhookAction(ToolBase):
                 ok=False, error="WEBHOOK_URL not configured", summary="Webhook unavailable"
             )
         decision = await ctx.store.get_decision(params.decision_id)
-        if decision is None:
+        if decision is None or decision.project_id != ctx.project_id:
             return ToolResult(ok=False, error="decision not found", summary="Webhook failed")
         payload = decision.model_dump(
             mode="json", include={"id", "title", "recommendation", "confidence", "evidence_ids"}

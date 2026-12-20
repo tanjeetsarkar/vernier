@@ -1,9 +1,10 @@
-export type MobilePane = 'sources' | 'research' | 'canvas' | 'decisions'
+export type MobilePane = 'sources' | 'research' | 'canvas' | 'board' | 'decisions'
 
 const TABS: { id: MobilePane; label: string; icon: string }[] = [
   { id: 'sources', label: 'Sources', icon: '📁' },
   { id: 'research', label: 'Research', icon: '💬' },
   { id: 'canvas', label: 'Canvas', icon: '📊' },
+  { id: 'board', label: 'Board', icon: '🧩' },
   { id: 'decisions', label: 'Decisions', icon: '✅' },
 ]
 
@@ -21,7 +22,7 @@ export function MobileNav({
     <nav
       aria-label="Sections"
       data-testid="mobile-nav"
-      className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] md:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] md:hidden"
     >
       {TABS.map((tab) => {
         const count = badges[tab.id] ?? 0

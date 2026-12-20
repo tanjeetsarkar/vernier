@@ -1,6 +1,33 @@
 // TypeScript mirrors of the backend's public Pydantic models (src/omni_bi/models.py).
 // Keep field names identical; the backend is the source of truth.
 
+export const DEFAULT_PROJECT_ID = 'prj_default'
+
+export type ProjectStatus = 'active' | 'archived'
+
+export interface ProjectSummary {
+  id: string
+  name: string
+  name_source: 'default' | 'auto_derived' | 'user_renamed'
+  name_locked: boolean
+  goal_summary: string
+  domain_tags: string[]
+  include_global_knowledge: boolean
+  status: ProjectStatus
+  created_at: string
+  updated_at: string
+  source_count: number
+  run_count: number
+  decision_count: number
+}
+
+export interface ProjectPatch {
+  name?: string
+  goal_summary?: string
+  include_global_knowledge?: boolean
+  status?: ProjectStatus
+}
+
 export type RunStatus =
   | 'queued'
   | 'running'
@@ -58,6 +85,7 @@ export interface RunBudget {
 
 export interface Thread {
   id: string
+  project_id: string
   title: string
   created_at: string
   updated_at: string
@@ -66,6 +94,7 @@ export interface Thread {
 export interface Run {
   id: string
   thread_id: string
+  project_id: string
   prompt: string
   status: RunStatus
   budget: RunBudget
@@ -92,6 +121,8 @@ export type EventType =
   | 'approval_resolved'
   | 'run_resumed'
   | 'decision_created'
+  | 'decision_outcome_recorded'
+  | 'run_endorsed'
   | 'token_delta'
   | 'run_completed'
   | 'run_failed'
@@ -160,9 +191,19 @@ export interface DecisionOption {
   estimated_impact: string | null
 }
 
-export interface Decision {
+export type OutcomeStatus = 'pending' | 'confirmed' | 'partial' | 'wrong'
+
+export interface DecisionOutcome {
+  outcome_status: OutcomeStatus
+  review_at?: string | null
+  actual_outcome?: string | null
+  lessons_learned?: string | null
+}
+
+export interface Decision extends DecisionOutcome {
   id: string
   run_id: string
+  project_id: string
   title: string
   recommendation: string
   rationale: string
@@ -204,19 +245,22 @@ export interface WorkspaceStatus {
 
 export interface PluginInfo {
   name: string
-  category: 'ingestor' | 'tool' | 'visualizer' | 'action'
+  category: 'ingestor' | 'tool' | 'visualizer' | 'action' | 'transform'
   description: string
   requires_approval: boolean
   uses_web: boolean
   available: boolean
   unavailable_reason: string | null
   origin: 'builtin' | 'plugin_dir' | 'entry_point' | 'mcp'
+  input_schemas: string[]
+  input_schema: Record<string, unknown>
 }
 
 export type SemanticKind = 'metric' | 'glossary' | 'endorsed_query'
 
 export interface SemanticEntry {
   id: string
+  project_id: string
   kind: SemanticKind
   name: string
   description: string

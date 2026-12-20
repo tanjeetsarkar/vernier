@@ -1,10 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { api } from '../api/client'
 import type { SemanticEntry, SemanticKind } from '../api/types'
-
-/** Window event fired when entries change outside this panel (e.g. a run was endorsed). */
-export const SEMANTIC_CHANGED = 'omni-bi:semantic-changed'
 
 const KIND_LABEL: Record<SemanticKind, string> = {
   metric: 'Metric',
@@ -41,32 +38,47 @@ const fromDraft = (d: Draft) => ({
   synonyms: d.synonyms.split(',').map((s) => s.trim()).filter(Boolean),
 })
 
-/** Workspace business definitions (metrics, glossary terms, endorsed queries) that ground the harness. */
-export function SemanticPanel({ refreshKey = 0 }: { refreshKey?: number }) {
+/** Project business definitions (metrics, glossary terms, endorsed queries) that ground the harness. */
+export function SemanticPanel({ projectId, refreshKey, onChanged }: {
+  projectId: string
+  refreshKey: number
+  onChanged: () => void
+}) {
   const [entries, setEntries] = useState<SemanticEntry[]>([])
   const [editing, setEditing] = useState<string | 'new' | null>(null)
   const [draft, setDraft] = useState<Draft>(emptyDraft)
-  const [error, setError] = useState<string | null>(null)
+  const [mutationError, setMutationError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const error = mutationError ?? loadError
 
-  const load = useCallback(() => {
-    api.semantic().then(setEntries, (e: unknown) => setError(e instanceof Error ? e.message : String(e)))
-  }, [])
-
-  useEffect(load, [load, refreshKey])
+  useEffect(() => {
+    let live = true
+    api.semantic(projectId).then(
+      (result) => {
+        if (!live) return
+        setEntries(result)
+        setLoadError(null)
+      },
+      (e: unknown) => { if (live) setLoadError(String(e)) },
+    )
+    return () => { live = false }
+  }, [projectId, refreshKey])
 
   const act = async (work: () => Promise<unknown>) => {
-    setError(null)
+    setMutationError(null)
     try {
       await work()
       setEditing(null)
-      load()
+      onChanged()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setMutationError(e instanceof Error ? e.message : String(e))
     }
   }
 
   const save = () =>
-    act(() => (editing === 'new' ? api.createSemantic(fromDraft(draft)) : api.updateSemantic(editing ?? '', fromDraft(draft))))
+    act(() => editing === 'new'
+      ? api.createSemantic(fromDraft(draft), projectId)
+      : api.updateSemantic(editing ?? '', fromDraft(draft), projectId))
 
   const field = (key: keyof Draft, placeholder: string, multiline = false) => {
     const props = {
@@ -127,7 +139,7 @@ export function SemanticPanel({ refreshKey = 0 }: { refreshKey?: number }) {
           + New
         </button>
       </div>
-      <p className="text-[11px] text-slate-500">Endorsed entries are given to the assistant as the workspace's agreed definitions.</p>
+      <p className="text-[11px] text-slate-500">Endorsed entries are given to the assistant as this project's agreed definitions.</p>
       {error && <p className="text-xs text-rose-600" data-testid="semantic-error">{error}</p>}
       {editing === 'new' && form}
       <ul className="space-y-1" data-testid="semantic-list">
@@ -144,7 +156,7 @@ export function SemanticPanel({ refreshKey = 0 }: { refreshKey?: number }) {
                     type="checkbox"
                     checked={e.endorsed}
                     aria-label={`Endorse ${e.name}`}
-                    onChange={() => void act(() => api.updateSemantic(e.id, { endorsed: !e.endorsed }))}
+                    onChange={() => void act(() => api.updateSemantic(e.id, { endorsed: !e.endorsed }, projectId))}
                   />
                   endorsed
                 </label>
@@ -162,7 +174,7 @@ export function SemanticPanel({ refreshKey = 0 }: { refreshKey?: number }) {
                 >
                   Edit
                 </button>
-                <button type="button" className="text-rose-600 hover:underline" onClick={() => void act(() => api.deleteSemantic(e.id))}>
+                <button type="button" className="text-rose-600 hover:underline" onClick={() => void act(() => api.deleteSemantic(e.id, projectId))}>
                   Delete
                 </button>
               </div>

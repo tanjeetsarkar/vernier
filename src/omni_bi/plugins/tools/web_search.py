@@ -8,10 +8,16 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from omni_bi.models import ActivityDetail
-from omni_bi.net.search import minimize_query
+from omni_bi.net.search import (
+    minimize_query,
+    search_with_telemetry,
+    select_search_provider,
+    source_exception_outcome,
+)
 from omni_bi.plugins.protocols import PluginContext, ToolBase, ToolResult
 
 if TYPE_CHECKING:
@@ -23,6 +29,11 @@ class WebSearchInput(BaseModel):
 
     query: str = Field(min_length=2, max_length=300, description="Public-information search query")
     max_results: int = Field(default=5, ge=1, le=10)
+    provider: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Use a named configured provider only if requested",
+    )
 
 
 class WebSearchTool(ToolBase):
@@ -43,7 +54,7 @@ class WebSearchTool(ToolBase):
         if not ctx.web_search_effective:
             reason = (
                 "web search is not enabled for this workspace"
-                if ctx.search
+                if ctx.configured_search_providers
                 else "no search provider configured"
             )
             return ToolResult(ok=False, skipped=True, error=reason, summary=f"Skipped: {reason}")
@@ -60,9 +71,24 @@ class WebSearchTool(ToolBase):
                 summary=f"Skipped: {reason}",
                 details=[removed],
             )
-        assert ctx.search is not None
+        provider = await select_search_provider(ctx, params.provider)
+        if provider is None:
+            reason = (
+                "requested search provider is not configured"
+                if params.provider is not None
+                else "no configured search provider is eligible for automatic routing"
+            )
+            return ToolResult(ok=False, skipped=True, error=reason, summary=f"Skipped: {reason}")
         limit = min(params.max_results, ctx.settings.web_search_max_results)
-        results = await ctx.search.search(minimized.query, limit)
+        try:
+            results = await search_with_telemetry(ctx, provider, minimized.query, limit)
+        except (ValueError, httpx.HTTPError, TimeoutError) as exc:
+            reason = (
+                "configured search provider blocked access"
+                if source_exception_outcome(exc) == "blocked"
+                else "configured search provider failed"
+            )
+            return ToolResult(ok=False, error=reason, summary=reason.capitalize())
         return ToolResult(
             ok=True,
             data={

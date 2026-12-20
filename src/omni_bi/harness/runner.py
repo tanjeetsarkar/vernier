@@ -12,6 +12,7 @@ import logging
 
 from omni_bi.harness.engine import RunEngine
 from omni_bi.harness.events import EventBus
+from omni_bi.harness.reflector import Reflector
 from omni_bi.models import TERMINAL_STATUSES, ApprovalRequest, Run, RunBudget, new_id, utcnow
 from omni_bi.redact import redact_text
 from omni_bi.services import Services
@@ -32,7 +33,8 @@ class RunManager:
         self.services = services
         self.store = services.store
         self.bus = bus or EventBus(services.store)
-        self.engine = RunEngine(services, self.bus)
+        self.reflector = Reflector(self.store)
+        self.engine = RunEngine(services, self.bus, self.reflector)
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
     def default_budget(self) -> RunBudget:
@@ -44,19 +46,29 @@ class RunManager:
             max_tool_calls=s.default_max_tool_calls,
         )
 
-    async def start(self, thread_id: str, prompt: str, budget: RunBudget | None = None) -> Run:
-        if await self.store.get_thread(thread_id) is None:
+    async def start(
+        self,
+        thread_id: str,
+        prompt: str,
+        budget: RunBudget | None = None,
+        *,
+        project_id: str | None = None,
+    ) -> Run:
+        thread = await self.store.get_thread(thread_id)
+        if thread is None or (project_id is not None and project_id != thread.project_id):
             raise NotFoundError("thread not found")
         now = utcnow()
         run = Run(
             id=new_id("run"),
             thread_id=thread_id,
+            project_id=thread.project_id,
             prompt=prompt,
             budget=budget or self.default_budget(),
             created_at=now,
             updated_at=now,
         )
         await self.store.create_run(run)
+        await self.services.maybe_auto_name_project(thread.project_id, seed=prompt, run_id=run.id)
         self._spawn(run.id)
         return run
 
@@ -74,6 +86,11 @@ class RunManager:
         task = self._tasks.get(run_id)
         if task is not None:
             await asyncio.gather(task, return_exceptions=True)
+        await self.reflector.drain()
+
+    def is_running(self, run_id: str) -> bool:
+        task = self._tasks.get(run_id)
+        return task is not None and not task.done()
 
     async def cancel(self, run_id: str) -> Run:
         run = await self.store.get_run(run_id)
@@ -94,11 +111,15 @@ class RunManager:
         assert updated is not None
         return updated
 
-    async def decide(self, approval_id: str, decision: str, note: str = "") -> ApprovalRequest:
+    async def decide(
+        self, approval_id: str, decision: str, note: str = "", *, project_id: str | None = None
+    ) -> ApprovalRequest:
         approval = await self.store.get_approval(approval_id)
         if approval is None:
             raise NotFoundError("approval not found")
         run = await self.store.get_run(approval.run_id)
+        if project_id is not None and (run is None or project_id != run.project_id):
+            raise NotFoundError("approval not found")
         if run is None or run.status != "awaiting_approval":
             raise ConflictError("run is not awaiting approval")
         status = "approved" if decision == "approved" else "rejected"
@@ -128,6 +149,8 @@ class RunManager:
         self._spawn(approval.run_id, approval_id)
         resolved = await self.store.get_approval(approval_id)
         assert resolved is not None
+        if status == "rejected":
+            self.reflector.submit(self.reflector.on_rejection(run, resolved))
         return resolved
 
     async def recover(self) -> list[str]:
@@ -145,3 +168,4 @@ class RunManager:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        await self.reflector.drain()

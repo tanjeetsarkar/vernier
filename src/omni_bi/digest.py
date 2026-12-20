@@ -301,7 +301,24 @@ def dataset_questions(ds: Dataset, shape: DatasetShape) -> list[StarterQuestion]
     return chips[:4]
 
 
-def document_digest(doc: Document, latest_dataset: Dataset | None) -> SourceDigest:
+def with_document_comparison(digest: SourceDigest, dataset: Dataset | None) -> SourceDigest:
+    if digest.source_kind != "document" or dataset is None:
+        return digest
+    shape = dataset_shape(dataset)
+    about = f" about `{shape.metric_col}`" if shape.metric_col else ""
+    question = chip(
+        f"Compare this article against {dataset.name}",
+        f'Compare the document "{clip(digest.headline, 120)}" against the dataset '
+        f"`{dataset.name}`: does the data{about} show the effect it describes? "
+        "Visualize it and cite both.",
+        "hybrid",
+    )
+    return digest.model_copy(
+        update={"starter_questions": [question, *digest.starter_questions[:3]]}
+    )
+
+
+def document_digest(doc: Document) -> SourceDigest:
     text = " ".join(line for line in doc.content_md.splitlines() if not line.startswith("#"))
     words = len(text.split())
     sentences = [s.strip() for s in _SENTENCE_RE.split(text) if len(s.split()) >= 6]
@@ -310,18 +327,6 @@ def document_digest(doc: Document, latest_dataset: Dataset | None) -> SourceDige
     bullets += [clip(s, 220) for s in sentences[:2]]
     title = clip(doc.title, 120)
     chips: list[StarterQuestion] = []
-    if latest_dataset is not None:
-        shape = dataset_shape(latest_dataset)
-        about = f" about `{shape.metric_col}`" if shape.metric_col else ""
-        chips.append(
-            chip(
-                f"Compare this article against {latest_dataset.name}",
-                f'Compare the document "{title}" against the dataset '
-                f"`{latest_dataset.name}`: does the data{about} show the effect it "
-                "describes? Visualize it and cite both.",
-                "hybrid",
-            )
-        )
     chips += [
         chip(
             "Summarize the key points of this article",

@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import Depends, Header, HTTPException, Query, Request
 
 from omni_bi.harness.runner import RunManager
+from omni_bi.project_models import DEFAULT_PROJECT_ID, ProjectSummary
 from omni_bi.services import Services
 
 
@@ -35,3 +36,12 @@ def require_api_key(
 
 ServicesDep = Annotated[Services, Depends(get_services)]
 RunsDep = Annotated[RunManager, Depends(get_runs)]
+
+
+async def get_project_scope(
+    services: ServicesDep, project_id: str = DEFAULT_PROJECT_ID
+) -> ProjectSummary:
+    return await services.require_project(project_id)
+
+
+ProjectDep = Annotated[ProjectSummary, Depends(get_project_scope)]

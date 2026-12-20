@@ -107,7 +107,7 @@ async def probe_documents(
     recorder: StepRecorder, ctx: PluginContext, prompt: str
 ) -> list[SearchHit]:
     async with recorder.step("probe", "Searching workspace documents") as step:
-        if await ctx.store.count_documents() == 0:
+        if await ctx.store.count_documents(project_id=ctx.project_id) == 0:
             step.status, step.summary = "skipped", "No documents ingested"
             return []
         try:
@@ -115,7 +115,9 @@ async def probe_documents(
         except Exception:
             embedding = None
         query = " ".join(terms(prompt)) or prompt
-        found = await ctx.store.search_documents(query, embedding, DOC_PROBE_LIMIT)
+        found = await ctx.store.search_documents(
+            query, embedding, DOC_PROBE_LIMIT, project_id=ctx.project_id
+        )
         cutoff = ctx.settings.route_semantic_max_distance
         hits = [h for h in found if h.match != "semantic" or (h.distance or 1.0) <= cutoff]
         weak = len(found) - len(hits)

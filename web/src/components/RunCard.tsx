@@ -1,13 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
 import { api } from '../api/client'
-import type { Citation, ViewSpec } from '../api/types'
 import { activeStep } from '../lib/timeline'
-import { useRun } from '../lib/useRun'
+import type { RunSession } from '../lib/useRun'
 import { ActivityTimeline } from './ActivityTimeline'
 import { CitedMarkdown } from './CitedMarkdown'
 import { FreshnessStrip } from './FreshnessStrip'
-import { SEMANTIC_CHANGED } from './SemanticPanel'
 import { TrustDrawer } from './TrustDrawer'
 
 const STATUS_STYLE: Record<string, string> = {
@@ -19,49 +17,46 @@ const STATUS_STYLE: Record<string, string> = {
   cancelled: 'bg-slate-200 text-slate-600',
 }
 
-export interface RunSummary {
-  views: ViewSpec[]
-  citations: Citation[]
-  decisions: number
-  pendingApproval: boolean
-}
-
 interface CardProps {
+  projectId: string
   runId: string
   prompt: string
   selected: boolean
+  session: RunSession
   onSelect: () => void
-  onUpdate: (runId: string, summary: RunSummary) => void
+  onEndorsed: () => void
 }
 
 /** One question and everything the app did to answer it, live. */
-export function RunCard({ runId, prompt, selected, onSelect, onUpdate }: CardProps) {
-  const { state, decide, cancel } = useRun(runId)
+export function RunCard({ projectId, runId, prompt, selected, session, onSelect, onEndorsed }: CardProps) {
+  const { state, decide, cancel } = session
   const now = activeStep(state)
   const [showSteps, setShowSteps] = useState(true)
   const [endorsed, setEndorsed] = useState<{ ok: boolean; text: string } | null>(null)
+  const [endorsing, setEndorsing] = useState(false)
   const canEndorse =
     state.status === 'completed' &&
     state.items.some((i) => i.type === 'step' && i.tool === 'duckdb_sql' && i.status === 'ok')
+  const canDraftPlaybook = state.status === 'completed' && !canEndorse &&
+    state.items.filter((i) => i.type === 'step' && i.kind === 'tool' && i.tool && i.status === 'ok').length >= 3
 
   const endorse = async () => {
+    setEndorsing(true)
     try {
-      const entry = await api.endorseRun(runId)
-      setEndorsed({ ok: true, text: `Saved as endorsed query “${entry.name}”` })
-      window.dispatchEvent(new Event(SEMANTIC_CHANGED))
+      if (canEndorse) {
+        const entry = await api.endorseRun(runId, undefined, projectId)
+        setEndorsed({ ok: true, text: `Saved as endorsed query “${entry.name}”` })
+        onEndorsed()
+      } else {
+        const playbook = await api.draftPlaybook(runId, projectId)
+        setEndorsed({ ok: true, text: `Drafted “${playbook.name}”. Activate it in Learning.` })
+      }
     } catch (e) {
       setEndorsed({ ok: false, text: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setEndorsing(false)
     }
   }
-
-  useEffect(() => {
-    onUpdate(runId, {
-      views: state.views,
-      citations: state.citations,
-      decisions: state.decisions.length,
-      pendingApproval: state.pendingApprovalId !== null,
-    })
-  }, [runId, state.views, state.citations, state.decisions.length, state.pendingApprovalId, onUpdate])
 
   const live = state.status === 'running' || state.status === 'queued'
   return (
@@ -72,7 +67,7 @@ export function RunCard({ runId, prompt, selected, onSelect, onUpdate }: CardPro
       data-status={state.status}
     >
       <header className="flex items-start gap-2">
-        <p className="flex-1 font-medium text-slate-900">{prompt}</p>
+        <p className="min-w-0 flex-1 font-medium text-slate-900 [overflow-wrap:anywhere]">{prompt}</p>
         <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[state.status]}`} data-testid="run-status">
           {state.status.replace('_', ' ')}
         </span>
@@ -125,20 +120,20 @@ export function RunCard({ runId, prompt, selected, onSelect, onUpdate }: CardPro
               <TrustDrawer provenance={state.provenance} title="How this answer was calculated" />
             </div>
           )}
-          {canEndorse && (
-            <div className="mt-2 flex items-center gap-2 border-t border-emerald-100 pt-2">
+          {(canEndorse || canDraftPlaybook) && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-emerald-100 pt-2">
               <button
                 type="button"
                 className="rounded border border-emerald-300 bg-white px-2 py-0.5 text-xs text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
-                disabled={endorsed?.ok === true}
+                disabled={endorsing || endorsed?.ok === true}
                 onClick={(e) => {
                   e.stopPropagation()
                   void endorse()
                 }}
-                data-testid="endorse-query"
-                title="Save this run's SQL as a trusted query the assistant will reuse"
+                data-testid={canEndorse ? 'endorse-query' : 'draft-playbook'}
+                title={canEndorse ? "Save this run's SQL as a trusted query the assistant will reuse" : "Save this run's successful tool steps as a draft playbook"}
               >
-                ✓ Endorse Query
+                {canEndorse ? '✓ Endorse Query' : 'Draft Playbook'}
               </button>
               {endorsed && (
                 <span className={`text-xs ${endorsed.ok ? 'text-emerald-700' : 'text-rose-600'}`} data-testid="endorse-message">

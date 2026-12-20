@@ -23,5 +23,5 @@
     "options": [{"label": "Secondary carrier", "pros": ["Resilience"], "cons": ["Higher cost"]}],
     "evidence_ids": ["{{ds:sample_sales}}", "{{doc:Port strike}}", "{{viz:last}}"]}}]},
   {"tool_calls": [{"name": "export_report", "arguments": {"decision_id": "{{dec:last}}", "format": "md"}}]},
-  {"content": "Northeast revenue dropped in Q3 [{{ds:sample_sales}}], consistent with the Acme Logistics port strike [{{doc:Port strike}}]. Decision recorded and exported."}
+  {"content": "Northeast revenue dropped in Q3 [{{ds:sample_sales}}], consistent with the Acme Logistics port strike [{{doc:Port strike}}]. The recommendation is recorded in Decisions."}
 ]

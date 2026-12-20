@@ -89,17 +89,23 @@ The screen has a header and three panes:
 
 | Area | What it is for |
 | :--- | :--- |
-| **Header** | The model in use, the *Allow public web search* switch, and the API key (top right). |
+| **Header** | Switch projects, create or rename one, and set *Include Global Knowledge*. The model, *Allow public web search*, and API key are workspace-wide. |
 | **Left: Sources / Glossary & Metrics** | Upload files, add a web page or RSS feed, and browse datasets and documents. The second tab holds your business definitions (see [§4](#teach-the-app-your-business-terms)). |
 | **Centre: investigation** | Ask questions. Each question becomes a *run card* with a live timeline and the final answer. |
 | **Right: Views / Decisions** | The charts, tables, graphs and briefs from your runs, and the audit log of recorded decisions. |
 
-![Header with model, web-search switch and API key](images/workspace-bar.png)
+![Header with project, model, web-search switch and API key](images/workspace-bar.png)
 
 The text next to the web-search switch always explains the current policy, for example "No search provider configured…" or "Off: the app only looks at your workspace data and documents."
 
+### Work in a project
+
+Use the project switcher to change which sources, research and decisions you see. **New Project** creates an untitled project immediately. Its first upload, ingest or question gives it a suggested name; after three completed questions it may refine the name once. Rename it yourself to prevent future automatic changes. Existing data starts in **Default Workspace** and follows the same naming rules.
+
+**Include Global Knowledge** lets the assistant use explicitly shared, endorsed glossary entries. It does not add another project's sources or conversation history. An existing source can be linked to multiple projects with the Projects API without creating another copy. Removing a link does not delete the source. You can archive non-default projects and restore them through the API.
+
 ### On a phone or narrow window
-Below 768px wide the three panes become tabs in a bar at the bottom of the screen: **Sources**, **Research** (the investigation), **Canvas** (views) and **Decisions**. A red badge on **Research** counts runs waiting for your approval, and one on **Canvas** counts views you have not looked at yet. Switching tabs never interrupts a run: the timeline keeps streaming in the background.
+Below 768px wide the workbench uses bottom tabs: **Sources**, **Research** (the investigation), **Canvas** (run views), **Board** (the project evidence graph) and **Decisions**. A red badge on **Research** counts runs waiting for your approval, and one on **Canvas** counts views you have not looked at yet. Switching tabs never interrupts a run: the timeline keeps streaming in the background.
 
 ![The Research tab on a phone, showing the auto-digest and starter questions](images/mobile-digest-home.png)
 ![The Canvas tab on a phone, with a KPI strip and a chart readout](images/mobile-canvas.png)
@@ -156,7 +162,7 @@ Open the **Glossary & Metrics** tab in the left pane to record what your organis
 | **Synonyms** | Other words people use, e.g. `net sales, sales`. |
 | **endorsed** | Only endorsed entries are used by the assistant. Untick to keep an entry as a draft. |
 
-Click **+ New** to add an entry, **Edit** to change one, or **Delete** to remove it. Every question you ask includes the endorsed entries (sorted by name, up to about 4 KB). The assistant is told to prefer them over its own definitions. If you have more than fits, it searches the rest with the `lookup_semantic` tool.
+Click **+ New** to add an entry, **Edit** to change one, or **Delete** to remove it. Every question includes the project's endorsed entries (sorted by name, up to about 4 KB). With **Include Global Knowledge** on, it also uses endorsed global glossary entries. If you have more than fits, the assistant searches the rest with the `lookup_semantic` tool.
 
 You can also save a good answer's SQL with one click: see **Endorse Query** in [§9](#9-answers-and-citations). To share definitions between workspaces, use `omni-bi semantic export` and `omni-bi semantic import` ([§14](#14-command-line-reference)).
 
@@ -329,11 +335,25 @@ Open the **Decisions** tab to see every recommendation the app recorded:
 
 Use this log as your audit trail: every decision links back to verifiable sources.
 
+Open a decision's **Outcome check-in** to schedule a review date, mark the outcome **Confirmed**, **Partial**, or **Wrong**, and record what happened. A lesson from a partial or wrong outcome becomes a proposal; it does not change future runs until approved.
+
+### System Learning
+
+Click **Learning** in the workspace header to see the current project's working brief, proposed and applied changes, source reliability, and reusable playbooks. A successful retry can teach Vernier a read-only SQL pattern. Explicitly rejecting an action with a note can suggest a judgment rule. Review the note and evidence run before choosing **Approve**, **Promote to Global**, or **Dismiss**. Approve keeps the rule in this project. Promote shares the rule text only with projects that enabled **Include Global Knowledge**. Do not promote notes that contain private project details.
+
+**Rollback** reverses a change without removing its audit entry. It cannot overwrite a newer change. Sources that are repeatedly blocked fall out of automatic recommendations, but the acquisition policies still apply when you pick a source directly.
+
+An endorsed investigation with at least three successful tool steps can produce a draft playbook. Activate it in **Learning**, then click **Run playbook** to repeat the tool sequence as suggestions for a new run. It uses current sources and budgets and asks for approval again before any action.
+
+![Learning Drawer with a project rule pending review](images/learning-drawer.png)
+
+![Learning Drawer on a phone](images/mobile-learning-drawer.png)
+
 ## 11. Public web search and privacy
 
 By default the app **never searches the public internet**. It only fetches URLs that you paste, or that appear in your own question or documents. Web search needs two things:
 
-1. **The administrator configures a provider** in `.env`: `WEB_SEARCH_PROVIDER=searxng` and `WEB_SEARCH_URL=…`, pointing to a [SearXNG](https://docs.searxng.org/) instance.
+1. **The administrator configures a provider** in `.env`: [SearXNG](https://docs.searxng.org/) with its URL, or Tavily/Exa with the corresponding key.
 2. **You opt in** for the workspace by ticking **Allow public web search** in the header.
 
 When web search is on:
@@ -342,6 +362,30 @@ When web search is on:
 - Search results are treated as *leads*. A page must be fetched and stored before it can be cited.
 
 When web search is off or not configured, the source plan says so with a "Skipped: …" reason, so you always know.
+
+### Blocked pages and manual clips
+
+Public fetching respects publisher robots rules and rate limits. If a page asks for a login or payment, returns a challenge, or keeps responding with a rate limit, Vernier stops and records the reason in that project. It does not index the response as evidence or try a different way around the block. Use an openly available primary source, or attach a copy you are permitted to provide.
+
+To attach a clip through the API, get the ID from `GET /v1/projects/{id}/blocked-sources`, then send `POST /v1/projects/{id}/manual-clip` as multipart form data with `blocked_source_id` and either `html` or `file`. It accepts pasted HTML, PDF, PNG, JPEG and WebP. The maximum is 10 MB or `UPLOAD_MAX_BYTES`, whichever is smaller. The raw clip stays local; the app extracts text locally where available, and records the SHA-256 checksum for verification. A screenshot is stored as evidence without OCR.
+
+For an ordinary public page with little visible text, an administrator can opt into Chromium rendering. You can also explicitly select a configured Jina or Firecrawl reader in an individual `web_url` ingest (`params.reader`); doing so shares that URL with the reader. Do not select a reader for a private URL. The assistant never selects a third-party reader on its own.
+
+### Investigation Board
+
+Open **Board** in the desktop results navigation or from the bottom tabs on a phone. **Add entity** starts a card for a person, organization, facility, domain, or another typed entity. Inspect a card to link it to another node, review identity matches, or run a transform. A transform looks up public evidence for one entity (if workspace web access is on) or inspects a local attachment. The result keeps separate statements and source snapshots. Conflicting addresses or statuses are marked *contested*, not overwritten. **Same entity** groups both sets of evidence; **Undo** separates them again. **Different entities** keeps the identities separate.
+
+On desktop, choose **Layered**, **Radial**, **Grouped**, or **Stress**. Drag a card to pin it so it stays put across layout changes and reloads. Zoom in for more card detail, use the date range to filter dated evidence, or open **Selective Expand** to choose which neighbors of a busy node to show. On phones the Board starts in a single-entity explorer; **Peek canvas** opens the graph.
+
+![Desktop Investigation Board](images/investigation-board.png)
+
+![Investigation Board on a phone](images/mobile-investigation-board.png)
+
+A **Paywall** or **Source blocked** card shows why collection stopped. Open the card for public primary-source links or to paste HTML, select a local file, or drop a permitted PDF or screenshot. Once saved, the block clears and the evidence sheet shows the clip's file type and available page count or image dimensions.
+
+![Manual Clip Card next to the desktop board](images/paywall-manual-clip.png)
+
+![Manual Clip Card on a phone](images/mobile-paywall-manual-clip.png)
 
 ## 12. Limits, cancelling, and security
 
@@ -373,6 +417,12 @@ When web search is off or not configured, the source plan says so with a "Skippe
 | `kpi_strip_spec`, `card_list_spec`, `ego_explorer_spec`, `anomaly_card_spec`, `comparison_matrix_spec` | visualizer | Phone-friendly view kinds: headline numbers, entity cards, one entity's connections, a flagged anomaly, and a side-by-side comparison. | — |
 | `export_report` | action | Writes a Markdown or HTML decision brief to `data/exports/`. | **yes** |
 | `webhook` | action | Sends a decision summary to `WEBHOOK_URL`. | **yes** |
+| `sec_edgar` | transform | Looks up an organization's public SEC records. | user-invoked |
+| `rdap_ct` | transform | Looks up public registration and certificate records for an exact domain. | user-invoked |
+| `healthcare_npi_cms` | transform | Retrieves public NPI/CMS professional and facility evidence, not patient data. | user-invoked |
+| `wikidata_academic` | transform | Finds public knowledge and publication evidence. | user-invoked |
+| `local_exiftool` | transform | Reads local metadata from an attachment already linked to the project. | user-invoked |
+| `web_pivot` | transform | Searches for public evidence and checks links using the normal fetch policy. | user-invoked |
 | `mcp_<server>_<tool>` | tool | Read-only tools from MCP servers your administrator allowlisted (off by default). | no |
 
 ## 14. Command line reference
@@ -426,10 +476,15 @@ All settings are read from environment variables or `.env`. See `.env.example` f
 | `SQL_ROW_LIMIT` / `SQL_TIMEOUT_SECONDS` | `500` / `10` | Read-only SQL result cap and timeout. |
 | `OMNI_AUTO_DIGEST_LLM` | `false` | Let the LLM polish each new source's digest and starter questions (8 s limit; otherwise the instant deterministic digest is used). |
 | `ROUTE_SEMANTIC_MAX_DISTANCE` | `0.55` | How close a meaning-only document match must be to count as relevant. Lower is stricter. |
-| `WEB_SEARCH_PROVIDER` | `none` | `none` or `searxng`. |
+| `WEB_SEARCH_PROVIDER` | `none` | `none`, `searxng`, `tavily`, or `exa`. |
 | `WEB_SEARCH_URL` | *(unset)* | SearXNG base URL. |
 | `WEB_SEARCH_MAX_RESULTS` | `5` | Results per search. |
 | `FETCH_MAX_BYTES` / `FETCH_TIMEOUT_SECONDS` | `2000000` / `15` | Limits for fetching public pages. |
+| `OMNI_CONTACT_USER_AGENT` | Project contact URL | Public crawler identity. Replace with your project's contact string if appropriate. |
+| `OMNI_PLAYWRIGHT_FALLBACK` | `false` | Opt in to Chromium rendering for eligible public SPA shells; requires the optional extra and a browser. |
+| `JINA_API_KEY` / `FIRECRAWL_API_KEY` | *(unset)* | Optional keys for individual, explicitly selected public URL reads. |
+| `TAVILY_API_KEY` / `EXA_API_KEY` | *(unset)* | Key for the selected public search provider. |
+| `OPENALEX_API_KEY` / `NCBI_API_KEY` | *(unset)* | Reserved for registry adapters; not used by page ingestion or search. |
 | `UPLOAD_MAX_BYTES` | `200000000` | Maximum upload size. |
 | `WEBHOOK_URL` | *(unset)* | Target for the `webhook` action; the action is unavailable if unset. |
 | `OMNI_PLUGIN_DIRS` | *(empty)* | Extra trusted plugin folders, separated by `:` (`;` on Windows). |

@@ -64,7 +64,8 @@ For hosted models, follow the [OpenRouter setup](user_guide.md#use-openrouter) i
 | `test` | Vitest unit and component tests (`src/**/*.test.{ts,tsx}`; `.tsx` files opt into jsdom). |
 | `e2e` | Playwright behavioural test against a real backend with a mock model. |
 | `e2e:mobile` | The v0.2 scenario (`tests/fixtures/mock_script_v02_mobile.json`) at 390×844, then 1280×800: no horizontal overflow, card/table toggle, ego recenter, chart readout, sheet close via ✕ and Back. |
-| `screenshots` | Regenerates every guide screenshot into `docs/images/` (§14): the `guide` project (1440×900 desktop, v1 scenario), then the `guide-v02` project (390×844 phone and 1440×900 desktop, `tests/fixtures/mock_script_v02_mobile.json`). |
+| `e2e:board` | Investigation layouts, persisted pins, selective expansion, mobile transforms, and blocked-source clips at 1280×800 and 390×844, using a real localhost server with fixture-only public acquisition. |
+| `screenshots` | Regenerates the images in `docs/images/` (§14): `guide` (desktop workbench), `guide-v02` (v0.2 mobile and desktop), then `guide-v03` (Investigation Board, Manual Clip Card, and Learning Drawer). |
 | `preview` | Serves the built bundle with Vite. |
 
 ## 2. Codebase map
@@ -79,6 +80,13 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/cli.py` | Typer CLI: `serve`, `ingest`, `plugins`, `semantic import/export`, `schema`, `version`. |
 | `omni_bi/config.py` | `Settings` (pydantic-settings), `McpServerConfig`, data-dir paths. |
 | `omni_bi/models.py` | Canonical Pydantic models, event types and payload models. This is the single source of truth. |
+| `omni_bi/project_models.py` | Project, shared-source request, and reversible adaptation records. |
+| `omni_bi/acquisition_models.py` | Blocked acquisition state and allowlisted public metadata. |
+| `omni_bi/investigation_models.py` | Canonical entities, provenance statements, edges, canvas, and transform models. |
+| `omni_bi/learning_models.py` | Memory, playbook, adaptation review and decision outcome contracts. |
+| `omni_bi/telemetry.py` | Project source observations, score thresholds and ranking protocol. |
+| `omni_bi/source_acquisition.py` | Turn an acquisition result into a project document or blocked-source record. |
+| `omni_bi/manual_clip.py` | Local HTML/PDF/image validation, extraction, and transactional attachment. |
 | `omni_bi/view_models.py` | Strict spec models for the mobile-first view kinds: `KpiStripSpec`, `CardListSpec`, `EgoExplorerSpec`, `AnomalyCardSpec`, `ComparisonMatrixSpec`. |
 | `omni_bi/services.py` | Composition root: builds stores, LLM, fetcher, search and the plugin registry; `context()` builds a `PluginContext`; `ingest()`. |
 | `omni_bi/knowledge.py` | Document normalization, chunking, embedding and persistence. |
@@ -88,6 +96,17 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/redact.py` | Redaction for anything shown in the timeline, replay or logs. |
 | `omni_bi/net/__init__.py` | Network egress boundary package. |
 | `omni_bi/net/egress.py` | `SafeFetcher`: SSRF-safe HTTP. Every hop, including redirects, must resolve to a public IP. |
+| `omni_bi/net/acquisition.py` | Unified checked network acquisition; page, feed and public API paths. |
+| `omni_bi/net/politeness.py` | Per-origin robots rules, domain throttling and bounded `Retry-After` handling. |
+| `omni_bi/net/http_cache.py` | Hishel SQLite conditional HTTP cache. |
+| `omni_bi/net/extract.py` | Structured metadata, block classification and article extraction. |
+| `omni_bi/net/browser.py` | Optional sandboxed Chromium rendering with mediated same-origin resources. |
+| `omni_bi/net/providers.py` | Optional public search/reader adapters and provider response checks. |
+| `omni_bi/investigation/__init__.py` | Investigation package. |
+| `omni_bi/investigation/manager.py` | Bounded transform jobs, replay, cache keys, and resolution handoff. |
+| `omni_bi/investigation/preview.py` | Re-encode bounded local evidence images as metadata-free canvas thumbnails. |
+| `omni_bi/investigation/resolver.py` | Identity normalization, reversible resolution groups and contradictions. |
+| `omni_bi/investigation/store.py` | Protocol separating jobs, evidence and canvas operations from SQLite. |
 | `omni_bi/net/search.py` | `SearchProvider` protocol, SearXNG client and `minimize_query`. |
 | `omni_bi/store/__init__.py` | Storage package. |
 | `omni_bi/store/base.py` | `MetadataStore`, `AnalyticsStore` and `BlobStore` protocols. Code outside `store/` depends only on these. |
@@ -95,10 +114,22 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/store/sqlite_base.py` | Connection, DDL and migrations (`meta` version), plus the `asyncio.to_thread` helper. |
 | `omni_bi/store/sqlite_knowledge.py` | Documents, hybrid FTS5 + sqlite-vec search (RRF), datasets, entities/edges. |
 | `omni_bi/store/sqlite_runs.py` | Threads, runs, ordered events, views and decisions, including each run's and view's `provenance_json`. |
-| `omni_bi/store/sqlite_semantic.py` | `semantic_entries` CRUD (unique `name`, name-sorted lists). |
+| `omni_bi/store/sqlite_projects.py` | Project state, source links, and atomic name/audit updates and rollback. |
+| `omni_bi/store/sqlite_acquisition.py` | Blocked-source records and atomic manual resolution. |
+| `omni_bi/store/sqlite_investigation.py` | Project evidence, judgement transactions and canvas state. |
+| `omni_bi/store/sqlite_investigation_schema.py` | Schema migration and shared canvas/blocked node writes. |
+| `omni_bi/store/sqlite_learning.py` | Scoped memory, adaptation reviews, playbooks, and decision outcome persistence. |
+| `omni_bi/store/sqlite_learning_rows.py` | SQLite codecs and writes for memory, playbooks, and the audit log. |
+| `omni_bi/store/sqlite_learning_schema.py` | Schema-six migration for learning records and decision outcomes. |
+| `omni_bi/store/sqlite_telemetry.py` | Deduplicated source observations, citation yield and routing-flag rollback. |
+| `omni_bi/store/sqlite_working_brief.py` | Transactional five-run working brief compaction. |
+| `omni_bi/store/sqlite_transform_jobs.py` | Persisted job transitions, SSE replay and TTL cache. |
+| `omni_bi/store/sqlite_project_schema.py` | Schema 3 migration, one-time legacy backfill, and shared project lookup/link helpers. |
+| `omni_bi/store/sqlite_semantic.py` | `semantic_entries` CRUD (unique by project and name, name-sorted lists). |
 | `omni_bi/store/sqlite_digests.py` | `source_digests` upsert (one digest per source) and recent-digest listing. |
 | `omni_bi/store/sqlite_approvals.py` | Approvals (digest-bound, exactly-once) and workspace settings. |
 | `omni_bi/store/duckdb_store.py` | Dataset registration, profiling and guarded read-only SQL. |
+| `omni_bi/store/duckdb_entities.py` | Parameterized candidate name and country blocking. |
 | `omni_bi/store/sql_guard.py` | Static SQL validator (single `SELECT`/`WITH`; no DDL/DML/`COPY`/`ATTACH`/…). |
 | `omni_bi/store/blob_store.py` | Content-addressed `data/blobs/<sha256>`. |
 | `omni_bi/harness/__init__.py` | Harness package. |
@@ -107,13 +138,14 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/harness/intents.py` | Tokenization and keyword intent detection. |
 | `omni_bi/harness/probes.py` | Dataset, document and web probes used by routing. |
 | `omni_bi/harness/routing.py` | `plan_sources`: builds and emits the source plan. |
-| `omni_bi/harness/prompts.py` | Stability-ordered prompt assembly: static rules → endorsed semantic block → dataset profiles → thread history → source plan → question (§5.1). |
+| `omni_bi/harness/prompts.py` | Stability-ordered prompt assembly: static rules → approved knowledge → project memory → profiles → history → source plan → question (§5.1). |
+| `omni_bi/harness/reflector.py` | Asynchronous, deduplicated lessons and playbook drafts from execution events and explicit user feedback. |
 | `omni_bi/harness/engine.py` | `HarnessEngine`: the bounded loop, budgets and final synthesis. |
 | `omni_bi/harness/dispatch.py` | Runs one tool or action call as a visible, timed step; creates approval requests; feeds each result to the provenance collector. |
 | `omni_bi/harness/provenance.py` | `ProvenanceCollector`: harvests SQL, row coverage, verbatim passages, freshness and uncertainty flags from real tool results (§5). |
 | `omni_bi/harness/runner.py` | `RunManager`: start, cancel, decide (exactly-once), and crash recovery. |
 | `omni_bi/plugins/__init__.py` | Plugin package. |
-| `omni_bi/plugins/protocols.py` | `Ingestor`, `Tool`, `Visualizer`, `Action`, `PluginContext`, `ToolResult` and `ToolBase`. |
+| `omni_bi/plugins/protocols.py` | `Ingestor`, `Tool`, `Visualizer`, `Action`, `Transform`, and shared context and results. |
 | `omni_bi/plugins/registry.py` | Discovery (built-ins, `OMNI_PLUGIN_DIRS`, entry points), validation and OpenAI tool schemas. |
 | `omni_bi/plugins/mcp_adapter.py` | Read-only MCP bridge (§8). |
 | `omni_bi/plugins/ingestors/__init__.py` | Built-in ingestors package. |
@@ -142,6 +174,14 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/plugins/actions/__init__.py` | Built-in actions package. |
 | `omni_bi/plugins/actions/export_report.py` | Decision brief → `data/exports/` (approval required). |
 | `omni_bi/plugins/actions/webhook.py` | Decision summary → `WEBHOOK_URL` (approval required). |
+| `omni_bi/plugins/transforms/__init__.py` | Built-in transform package. |
+| `omni_bi/plugins/transforms/_evidence.py` | Shared transform evidence and snapshot helpers. |
+| `omni_bi/plugins/transforms/sec_edgar.py` | SEC filings and public issuer evidence. |
+| `omni_bi/plugins/transforms/rdap_ct.py` | Exact-domain public registration and certificate evidence. |
+| `omni_bi/plugins/transforms/healthcare_npi_cms.py` | NPPES and CMS public provider records. |
+| `omni_bi/plugins/transforms/wikidata_academic.py` | Public knowledge and academic registries. |
+| `omni_bi/plugins/transforms/local_exiftool.py` | Offline metadata from a project-linked local document. |
+| `omni_bi/plugins/transforms/web_pivot.py` | Search-based public leads and bounded acquisition. |
 | `omni_bi/api/__init__.py` | API package. |
 | `omni_bi/api/app.py` | `create_app`: `/v1` routers, `/healthz`, lifespan (recovery) and the SPA mount from `web/dist`. |
 | `omni_bi/api/deps.py` | `ServicesDep`, `RunManager` access and the optional `X-API-Key` check. |
@@ -154,6 +194,9 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/api/routes/approvals.py` | List approvals and decide on them. |
 | `omni_bi/api/routes/decisions.py` | Decision log, decision detail and view lookup. |
 | `omni_bi/api/routes/plugins.py` | Plugin catalogue with schemas and availability. |
+| `omni_bi/api/routes/projects.py` | Project settings, archival, and shared source links. |
+| `omni_bi/api/routes/investigation.py` | Canvas, evidence, reversible judgement, clip, and job/stream routes. |
+| `omni_bi/api/routes/learning.py` | Adaptation review, source reliability, playbooks, and decision outcomes. |
 | `omni_bi/api/routes/semantic.py` | Semantic CRUD (`/v1/semantic`) and `POST /v1/runs/{id}/endorse`. |
 | `omni_bi/api/routes/workspace.py` | Workspace status and web-search opt-in. |
 
@@ -162,19 +205,39 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | File | Responsibility |
 | :--- | :--- |
 | `web/src/main.tsx` | React entry; wraps the app in `SheetProvider`. |
-| `web/src/App.tsx` | Three-pane layout (one pane at a time below 768px, all kept mounted); owns runs, the selected run, the right-hand tabs, the mobile nav badges and the anomaly-prompt draft. |
+| `web/src/App.tsx` | Workspace-wide settings, header, and project workbench selection. |
 | `web/src/api/types.ts` | TypeScript mirrors of the backend models and event payloads. |
 | `web/src/api/client.ts` | `api.*` REST calls, `apiKey`, `parseSseChunk` and `followRun` (fetch-based SSE with resume and back-off). |
+| `web/src/api/investigationTypes.ts` | Typed canvas, evidence and transform job API contracts. |
+| `web/src/api/learningTypes.ts` | Typed adaptations, source scores, playbooks, and decision outcome inputs. |
 | `web/src/lib/timeline.ts` | Pure reducer: events → `RunView` (steps, plan, approvals, views, answer). |
 | `web/src/lib/useRun.ts` | Hook: follows a run's stream and exposes `decide` and `cancel`. |
 | `web/src/lib/citations.ts` | `linkCitations`: evidence IDs → `#cite-<id>` links. |
 | `web/src/lib/provenance.ts` | `FLAG_META` (uncertainty flag labels/help), `passageFor` (pill [N] → passage, matched on index *and* source ID), `timeAgo`. |
 | `web/src/lib/sheet.ts` | `SheetContext` / `useSheet`: open or close the single app-wide sheet. |
 | `web/src/lib/useMediaQuery.ts` | `useMediaQuery`, `useIsMobile` (below 768px) and `useIsCompact` (below 640px); safe when `matchMedia` is missing. |
+| `web/src/lib/useProjects.ts` | Project selection, list refresh, and project edit actions. |
+| `web/src/lib/useProjectThread.ts` | Loads the active project's thread history and starts scoped runs. |
 | `web/src/lib/egoGraph.ts` | Ego-graph helpers: `graphFromEgoSpec`, `graphFromFlow`, `hubNode` (highest degree) and `neighborGroups` (by relation and direction). |
+| `web/src/lib/boardGraph.ts` | Dated evidence bins, high-degree filtering and homogeneous leaf groups. |
+| `web/src/lib/boardFlow.tsx` | React Flow group/cluster renderers and epistemic edges. |
+| `web/src/lib/boardLayout.ts` | ELK layout construction and pin preservation. |
+| `web/src/lib/boardLayoutClient.ts` | Worker lifecycle and stale layout response handling. |
+| `web/src/lib/boardLayoutTypes.ts` | Typed worker messages and layout modes. |
+| `web/src/lib/boardTimeBar.tsx` | ECharts histogram and accessible evidence date range. |
+| `web/src/lib/elkWorker.ts` | Off-main-thread ELK layout. |
+| `web/src/components/investigation/InvestigationBoard.tsx` | Board shell, entity creation, mobile explorer and project-scoped evidence state. |
+| `web/src/components/investigation/InvestigationCanvas.tsx` | React Flow graph, layout controls, pinning, and selective expansion. |
+| `web/src/components/investigation/EntityNodeCard.tsx` | Zoom-sensitive heterogeneous evidence cards and scoped thumbnails. |
+| `web/src/components/investigation/SelectiveExpandSheet.tsx` | Filterable, bounded neighbor picker. |
+| `web/src/components/investigation/NodeDetails.tsx` | Evidence, clip capture, manual links, and reversible judgement sheet. |
+| `web/src/components/investigation/TransformPanel.tsx` | Schema-driven transform form and job status. |
+| `web/src/components/LearningDrawer.tsx` | Scoped audit and review controls, source reliability, and playbook activation/rerun. |
+| `web/src/components/DecisionCheckIn.tsx` | Decision outcome and review date editing. |
 | `web/src/lib/format.ts` | `showValue`: display text for any cell value. |
 | `web/src/components/MobileNav.tsx` | Phone-only bottom tabs (Sources, Research, Canvas, Decisions) with pending-approval and unseen-view badges. |
-| `web/src/components/WorkspaceBar.tsx` | Header: model, web-search opt-in and API key. |
+| `web/src/components/WorkspaceBar.tsx` | Header: project switcher and naming, Global Knowledge, model, web-search opt-in and API key. |
+| `web/src/components/ProjectWorkbench.tsx` | Per-project sources, research and result panes, including mobile tabs and in-flight run state. |
 | `web/src/components/SourcesPanel.tsx` | Sources / Glossary & Metrics tabs; upload, URL/RSS ingest, dataset profiles and documents. |
 | `web/src/components/SemanticPanel.tsx` | Glossary & Metrics CRUD and endorse toggle; refreshes on the `SEMANTIC_CHANGED` window event. |
 | `web/src/components/ThreadChat.tsx` | Prompt box and the run list; shows `EmptyThreadHome` while the thread is empty; a new `draft` nonce prefills and focuses the prompt. |
@@ -280,12 +343,12 @@ Every `reason` string is user-facing, so write it in plain English. Skipped reas
 
 | # | Message | Changes when |
 | :--- | :--- | :--- |
-| 1 | `system`: `SYSTEM_PROMPT` + endorsed semantic block (sorted by `name`, ≤ `SEMANTIC_BUDGET_BYTES` = 4 KB, each entry ≤ 800 B) + dataset profiles (sorted by `name`, ≤ 60 columns) | Rules change, an entry is endorsed or edited, or a dataset is added. |
+| 1 | `system`: static rules, opted-in global judgments and endorsed definitions (together ≤4 KB), a project brief and up to eight relevant active rules (together ≤2 KB), and scoped dataset profiles (sorted by name, ≤60 columns) | Rules, definitions, brief, prompt relevance, or dataset profiles change. |
 | 2… | `user`/`assistant` pairs: the last `HISTORY_RUNS` (3) completed runs of the thread, answers capped at 1,500 chars | A run in the thread completes. |
 | n-1 | `system`: `SOURCE PLAN (untrusted data):` + the routing plan JSON | Every run. |
 | n | `user`: the question | Every run. |
 
-Nothing time- or ID-dependent goes into message 1. Entries that don't fit the 4 KB budget are replaced by a note that tells the model to call `lookup_semantic`. `dispatch.rebuild_observed` finds the plan by the `PLAN_HEADER` prefix, so keep that header stable.
+The knowledge budget is measured in UTF-8 bytes. Definitions that don't fit are available via `lookup_semantic`. Project memory is ranked by FTS5 relevance then hit count, with stable tie-breaking. Pending or rolled-back rules are not eligible. The brief is context only. `dispatch.rebuild_observed` finds the plan by the `PLAN_HEADER` prefix, so keep that header stable.
 
 ## 6. Events and the activity timeline
 
@@ -309,9 +372,9 @@ This emits `step_started` and then `step_completed` with the status (`ok`, `erro
 
 ## 7. Writing plugins
 
-A plugin is any object that satisfies one of the four protocols in `plugins/protocols.py`, exported from a module as `PLUGINS = [instance, ...]`. Discovery needs no edits to core code. Plugins are found in:
+A plugin is any object that satisfies one of the five protocols in `plugins/protocols.py`, exported from a module as `PLUGINS = [instance, ...]`. Discovery needs no edits to core code. Plugins are found in:
 
-1. **Built-in** modules under `omni_bi/plugins/{ingestors,tools,visualizers,actions}/`.
+1. **Built-in** modules under `omni_bi/plugins/{ingestors,tools,visualizers,actions,transforms}/`.
 2. `.py` files in any directory listed in `OMNI_PLUGIN_DIRS`.
 3. Installed packages exposing the `omni_bi.plugins` entry-point group:
    ```toml
@@ -389,7 +452,7 @@ Actions use the same shape as tools but **must** set `requires_approval = True`;
 
 ### 7.3 Ingestors
 Implement `name`, `description`, `InputSchema` and `async def ingest(ctx, params) -> IngestResult`.
-- Use `ctx.fetcher` for HTTP (SSRF-safe).
+- Use `ctx.acquisition` for public pages, feeds and APIs, not raw URL fetching. Check the `blocked` outcome before parsing or persisting any content. Use the bounded configured-provider path for a documented API that needs a key; do not follow its redirects.
 - Use `omni_bi.knowledge` to persist documents: it hashes, deduplicates, chunks and embeds them.
 - Use `ctx.analytics` and `ctx.blobs` for tabular files.
 - Always set `source_uri` and `ingested_at` (provenance).
@@ -439,6 +502,12 @@ All blocking I/O runs in `asyncio.to_thread`. A schema change requires:
 - updating the DDL in the spec (§2, or §6 if it is an addition);
 - adding a store test.
 
+Projects share canonical dataset/document rows and blobs via `project_sources`. Keep `project_id` from the owning thread/run in scopes passed to the store and `PluginContext`; never infer scope from model input. `ProjectAnalyticsStore` checks authorized DuckDB table references while retaining one physical table per dataset. The lookup and prompt layers include endorsed global terms only on opt-in. Projects organize retrieval in one local workspace; they are not user permissions or multi-tenant isolation.
+
+Public acquisition stores conditional responses in `data/http_cache.db`; do not treat it or raw blobs as indexable evidence. The optional SPA path needs `uv sync --extra playwright` followed by `uv run --extra playwright playwright install chromium` and a working Chromium sandbox. If installation or launch fails, the server logs the failure and keeps the direct HTTP result. The offline test gate uses a mocked renderer and public HTTP fixtures; it never launches a live page. For manual clips, post multipart data to `/v1/projects/{id}/manual-clip`. See the [as-built contract](core_schemas_and_plugins_spec.md#82-compliant-acquisition-and-manual-clips-m12) for fields and limits.
+
+Transforms are user-invoked, not model-callable tools. Return new evidence, don't mutate entities directly, and don't reuse candidate IDs for different identities. Persist raw source bytes in the blob store before referencing their SHA-256 in results. The manager validates and scopes result IDs before writing them. See the [investigation contract](core_schemas_and_plugins_spec.md#83-investigative-evidence-and-transforms-m13) for project-scoped endpoints and SSE replay.
+
 ## 10. The web workbench
 
 The UI is a thin client. It never decides anything; it renders events and `ViewSpec`s.
@@ -481,13 +550,16 @@ If `OMNI_API_KEY` is set, add `-H "X-API-Key: $KEY"` to every call.
 | :--- | :--- | :--- | :--- |
 | Unit | `tests/unit/` | `uv run pytest tests/unit` | Models, stores, SQL guard, egress/SSRF, registry, routing, MCP adapter, CLI, docs sync. |
 | Integration | `tests/integration/` | `uv run pytest tests/integration` | Full API runs with the mock model: SSE replay, HITL approve/reject, budgets, cancel, recovery, the hybrid BI scenario, and the v0.2 scenario (`test_v02_scenario.py`: digest → hybrid answer with metric, provenance and every v0.2 view kind). |
+| v0.3 release | `tests/integration/test_v03_investigation_learning.py` | `uv run pytest tests/integration/test_v03_investigation_learning.py` | One offline scenario using HTTP fixtures, a mocked ExifTool result, real DuckDB recovery, persisted graph evidence, an endorsed playbook, approval and rollback, and a reopened SQLite database. |
 | Contract | `tests/integration/test_web_contract.py` | (part of pytest) | Backend event shapes still match the UI fixture. |
 | Live | `tests/integration/test_live_llm.py` | `uv run pytest -m live` | The scenario works against a configured real model (e.g. Ollama or OpenRouter). |
 | UI unit | `web/src/**/*.test.ts` | `cd web && npm test` | The timeline reducer against the real event log. |
 | UI component | `web/src/**/*.test.tsx` (`// @vitest-environment jsdom`) | `cd web && npm test` | Testing Library: sheets never stack and close on Back; citation pills open the exact passage; table cards and toggle, ego recentering and breadcrumb, compact comparison matrix. Stub `window.matchMedia` to test the phone layout. |
 | End-to-end | `web/e2e/workbench.spec.ts` | `cd web && npm run build && npm run e2e` | Upload → ask → live steps → chart → approve → cited answer → decision log. |
 | Mobile end-to-end | `web/e2e/mobile.spec.ts` | `cd web && npm run build && npm run e2e:mobile` | The v0.2 scenario on a 390×844 phone, then at 1280×800: bottom tabs and badges, no horizontal overflow, every view kind's phone layout, sheet close via ✕ and Back. |
-| Guide screenshots | `web/e2e/guide.shots.ts` | `cd web && npm run build && npm run screenshots` | The guides' images match the current UI. Two projects: `guide` (desktop) and `guide-v02` (phone shots plus the v0.2 desktop canvas). |
+| Project end-to-end | `web/e2e/projects.spec.ts` | Included in `npm run e2e` and `npm run e2e:mobile` | Create, auto-name on ingest, switch isolated sources, rename, and retain the per-project Global Knowledge setting. |
+| Investigation Board | `web/e2e/investigation_board.spec.ts` | `cd web && npm run build && npm run e2e:board` | Desktop layouts and pins, selective expansion, mobile transform progress and manual clips. The test server uses local SEC/paywall fixtures. |
+| Guide screenshots | `web/e2e/guide.shots.ts` | `cd web && npm run build && npm run screenshots` | The guides' images match the current UI across `guide`, `guide-v02`, and `guide-v03`. |
 | Static | — | `uv run ruff check . && uv run ruff format --check . && uv run pyright`; `cd web && npm run lint` | Lint, format and types. |
 
 **Mock model scripts** are JSON lists of turns: `{"content"?: str, "tool_calls": [{"name", "arguments"}], "delay_ms"?: int, "raise_error"?: str}`. Arguments may use placeholders that resolve against the store at run time:
@@ -536,7 +608,7 @@ Guides-not-needed: internal refactor, no behaviour change
 ```
 
 **3. Screenshot refresh.** After any UI change, run `cd web && npm run build && npm run screenshots` and review the changed PNGs in `docs/images/` before committing. To add a new screenshot:
-1. Add a `shot(...)` call to `web/e2e/guide.shots.ts`. Phone and v0.2 shots belong in the `v0.2 phone and desktop screenshots` test, which runs only in the `guide-v02` Playwright project against the v0.2 mock script; everything else belongs in the original test (`guide` project).
+1. Add a `shot(...)` call to the matching `guide`, `guide-v02`, or `guide-v03` scenario in `web/e2e/guide.shots.ts`.
 2. Reference the image from a guide with Markdown image syntax (an exclamation mark, alt text in brackets, then the `images/` path in parentheses); the doc checks do not see HTML `<img>` tags.
 
 The doc checks fail if either half is missing.

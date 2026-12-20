@@ -45,11 +45,17 @@ async def render_decision_markdown(ctx: PluginContext, decision: Decision) -> st
     lines += ["## Evidence", ""]
     for eid in decision.evidence_ids:
         label = eid
-        if eid.startswith("doc_") and (doc := await ctx.store.get_document(eid)):
+        if eid.startswith("doc_") and (
+            doc := await ctx.store.get_document(eid, project_id=ctx.project_id)
+        ):
             label = f"{doc.title} — {doc.source_uri} (ingested {doc.ingested_at:%Y-%m-%d}, sha256 {doc.content_hash[:12]})"
-        elif eid.startswith("ds_") and (ds := await ctx.store.get_dataset(eid)):
+        elif eid.startswith("ds_") and (
+            ds := await ctx.store.get_dataset(eid, project_id=ctx.project_id)
+        ):
             label = f"Dataset `{ds.name}` from {ds.source_uri} ({ds.row_count} rows, blob {ds.blob_hash[:12]})"
-        elif eid.startswith("viz_") and (view := await ctx.store.get_view(eid)):
+        elif eid.startswith("viz_") and (
+            view := await ctx.store.get_view(eid, project_id=ctx.project_id)
+        ):
             label = f"View: {view.title} ({view.kind})"
         lines.append(f"- `{eid}`: {label}")
     lines += [
@@ -76,7 +82,7 @@ class ExportReportAction(ToolBase):
 
     async def execute(self, ctx: PluginContext, params: ExportReportInput) -> ToolResult:
         decision = await ctx.store.get_decision(params.decision_id)
-        if decision is None:
+        if decision is None or decision.project_id != ctx.project_id:
             return ToolResult(ok=False, error="decision not found", summary="Export failed")
         body = await render_decision_markdown(ctx, decision)
         if params.format == "html":

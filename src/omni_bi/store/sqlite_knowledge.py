@@ -11,10 +11,13 @@ from typing import Any
 import sqlite_vec
 
 from omni_bi.models import ColumnProfile, Dataset, Document, Edge, Entity, SearchHit
+from omni_bi.project_models import DEFAULT_PROJECT_ID
 from omni_bi.store.base import Chunk
 from omni_bi.store.sqlite_base import SQLiteBase
+from omni_bi.store.sqlite_project_schema import link_source, require_project
 
 RRF_K = 60
+_LINKED_IDS = "(SELECT source_id FROM project_sources WHERE project_id=?)"
 _STOPWORDS = frozenset(
     [
         "a",
@@ -98,78 +101,121 @@ def row_to_dataset(row: sqlite3.Row) -> Dataset:
 class KnowledgeMixin(SQLiteBase):
     # --- documents -------------------------------------------------------------------------
 
-    async def add_document(self, doc: Document, chunks: list[Chunk] | None = None) -> bool:
-        """Insert a document; return False (and write nothing) if its content hash exists."""
-        return await self._call(self._add_document, doc, chunks or [])
+    async def add_document(
+        self,
+        doc: Document,
+        chunks: list[Chunk] | None = None,
+        *,
+        project_id: str = DEFAULT_PROJECT_ID,
+    ) -> bool:
+        """Link the canonical document and return whether it was newly inserted."""
 
-    def _add_document(self, doc: Document, chunks: list[Chunk]) -> bool:
         def work(conn: sqlite3.Connection) -> bool:
-            cur = conn.execute(
-                "INSERT OR IGNORE INTO documents VALUES (?,?,?,?,?,?,?,?,?)",
+            return self._write_document(conn, doc, chunks, project_id)[1]
+
+        return await self._call_tx(work)
+
+    def _write_document(
+        self, conn: sqlite3.Connection, doc: Document, chunks: list[Chunk] | None, project_id: str
+    ) -> tuple[str, bool]:
+        require_project(conn, project_id, active=True)
+        cur = conn.execute(
+            "INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(content_hash) DO NOTHING",
+            (
+                doc.id,
+                doc.source_plugin,
+                doc.source_uri,
+                doc.title,
+                doc.content_md,
+                doc.content_hash,
+                doc.published_at.isoformat() if doc.published_at else None,
+                doc.ingested_at.isoformat(),
+                json.dumps(doc.metadata, default=str),
+            ),
+        )
+        if cur.rowcount == 0:
+            existing = conn.execute(
+                "SELECT id FROM documents WHERE content_hash=?", (doc.content_hash,)
+            ).fetchone()
+            stored_id: str = existing["id"]
+            link_source(conn, project_id, stored_id, "document")
+            return stored_id, False
+        link_source(conn, project_id, doc.id, "document")
+        conn.execute(
+            "INSERT INTO documents_fts(doc_id, title, content_md) VALUES (?,?,?)",
+            (doc.id, doc.title, doc.content_md),
+        )
+        for chunk in chunks or []:
+            if len(chunk.embedding) != self.embedding_dim:
+                continue
+            conn.execute(
+                "INSERT INTO document_chunks_vec(chunk_id, doc_id, chunk_text, embedding) "
+                "VALUES (?,?,?,?)",
                 (
+                    chunk.chunk_id,
                     doc.id,
-                    doc.source_plugin,
-                    doc.source_uri,
-                    doc.title,
-                    doc.content_md,
-                    doc.content_hash,
-                    doc.published_at.isoformat() if doc.published_at else None,
-                    doc.ingested_at.isoformat(),
-                    json.dumps(doc.metadata, default=str),
+                    chunk.text,
+                    sqlite_vec.serialize_float32(chunk.embedding),
                 ),
             )
-            if cur.rowcount == 0:
-                return False
-            conn.execute(
-                "INSERT INTO documents_fts(doc_id, title, content_md) VALUES (?,?,?)",
-                (doc.id, doc.title, doc.content_md),
-            )
-            for chunk in chunks:
-                if len(chunk.embedding) != self.embedding_dim:
-                    continue
-                conn.execute(
-                    "INSERT INTO document_chunks_vec(chunk_id, doc_id, chunk_text, embedding) "
-                    "VALUES (?,?,?,?)",
-                    (
-                        chunk.chunk_id,
-                        doc.id,
-                        chunk.text,
-                        sqlite_vec.serialize_float32(chunk.embedding),
-                    ),
-                )
-            return True
+        return doc.id, True
 
-        return self._tx(work)
-
-    async def get_document(self, doc_id: str) -> Document | None:
+    async def get_document(
+        self, doc_id: str, *, project_id: str = DEFAULT_PROJECT_ID
+    ) -> Document | None:
         row = await self._call(
-            lambda: self._conn.execute("SELECT * FROM documents WHERE id=?", (doc_id,)).fetchone()
+            lambda: self._conn.execute(
+                f"SELECT * FROM documents WHERE id=? AND id IN {_LINKED_IDS}", (doc_id, project_id)
+            ).fetchone()
         )
         return row_to_document(row) if row else None
 
-    async def list_documents(self, limit: int = 50, offset: int = 0) -> list[Document]:
+    async def get_document_by_hash(
+        self, content_hash: str, *, project_id: str = DEFAULT_PROJECT_ID
+    ) -> Document | None:
+        row = await self._call(
+            lambda: self._conn.execute(
+                f"SELECT * FROM documents WHERE content_hash=? AND id IN {_LINKED_IDS}",
+                (content_hash, project_id),
+            ).fetchone()
+        )
+        return row_to_document(row) if row else None
+
+    async def list_documents(
+        self, limit: int = 50, offset: int = 0, *, project_id: str = DEFAULT_PROJECT_ID
+    ) -> list[Document]:
         rows = await self._call(
             lambda: self._conn.execute(
-                "SELECT * FROM documents ORDER BY COALESCE(published_at, ingested_at) DESC "
+                f"SELECT * FROM documents WHERE id IN {_LINKED_IDS} "
+                "ORDER BY COALESCE(published_at, ingested_at) DESC "
                 "LIMIT ? OFFSET ?",
-                (limit, offset),
+                (project_id, limit, offset),
             ).fetchall()
         )
         return [row_to_document(r) for r in rows]
 
-    async def count_documents(self) -> int:
+    async def count_documents(self, *, project_id: str = DEFAULT_PROJECT_ID) -> int:
         row = await self._call(
-            lambda: self._conn.execute("SELECT COUNT(*) FROM documents").fetchone()
+            lambda: self._conn.execute(
+                f"SELECT COUNT(*) FROM documents WHERE id IN {_LINKED_IDS}", (project_id,)
+            ).fetchone()
         )
         return int(row[0]) if row else 0
 
     async def search_documents(
-        self, query: str, embedding: list[float] | None = None, limit: int = 8
+        self,
+        query: str,
+        embedding: list[float] | None = None,
+        limit: int = 8,
+        *,
+        project_id: str = DEFAULT_PROJECT_ID,
     ) -> list[SearchHit]:
         """Hybrid retrieval: BM25 (FTS5) and cosine KNN (sqlite-vec) fused with RRF."""
-        return await self._call(self._search, query, embedding, limit)
+        return await self._call(self._search, query, embedding, limit, project_id)
 
-    def _search(self, query: str, embedding: list[float] | None, limit: int) -> list[SearchHit]:
+    def _search(
+        self, query: str, embedding: list[float] | None, limit: int, project_id: str
+    ) -> list[SearchHit]:
         scores: dict[str, float] = {}
         via: dict[str, set[str]] = {}
         snippets: dict[str, str] = {}
@@ -178,8 +224,9 @@ class KnowledgeMixin(SQLiteBase):
         if match:
             rows = self._conn.execute(
                 "SELECT doc_id, snippet(documents_fts, 2, '**', '**', ' … ', 24) AS snip "
-                "FROM documents_fts WHERE documents_fts MATCH ? ORDER BY bm25(documents_fts) LIMIT ?",
-                (match, limit * 3),
+                f"FROM documents_fts WHERE documents_fts MATCH ? AND doc_id IN {_LINKED_IDS} "
+                "ORDER BY bm25(documents_fts) LIMIT ?",
+                (match, project_id, limit * 3),
             ).fetchall()
             for rank, row in enumerate(rows):
                 scores[row["doc_id"]] = scores.get(row["doc_id"], 0.0) + 1.0 / (RRF_K + rank + 1)
@@ -188,8 +235,8 @@ class KnowledgeMixin(SQLiteBase):
         if embedding is not None and len(embedding) == self.embedding_dim:
             rows = self._conn.execute(
                 "SELECT doc_id, chunk_text, distance FROM document_chunks_vec "
-                "WHERE embedding MATCH ? AND k = ? ORDER BY distance",
-                (sqlite_vec.serialize_float32(embedding), limit * 4),
+                f"WHERE embedding MATCH ? AND k = ? AND doc_id IN {_LINKED_IDS} ORDER BY distance",
+                (sqlite_vec.serialize_float32(embedding), limit * 4, project_id),
             ).fetchall()
             seen: list[str] = []
             for row in rows:
@@ -226,9 +273,9 @@ class KnowledgeMixin(SQLiteBase):
 
     # --- datasets --------------------------------------------------------------------------
 
-    async def add_dataset(self, ds: Dataset) -> None:
-        await self._call(
-            lambda: self._conn.execute(
+    async def add_dataset(self, ds: Dataset, *, project_id: str = DEFAULT_PROJECT_ID) -> None:
+        def work(conn: sqlite3.Connection) -> None:
+            conn.execute(
                 "INSERT INTO datasets VALUES (?,?,?,?,?,?,?,?,?)",
                 (
                     ds.id,
@@ -242,11 +289,26 @@ class KnowledgeMixin(SQLiteBase):
                     json.dumps(ds.metadata, default=str),
                 ),
             )
-        )
+            link_source(conn, project_id, ds.id, "dataset")
 
-    async def get_dataset(self, ds_id: str) -> Dataset | None:
+        await self._call_tx(work)
+
+    async def get_dataset(
+        self, ds_id: str, *, project_id: str = DEFAULT_PROJECT_ID
+    ) -> Dataset | None:
         row = await self._call(
-            lambda: self._conn.execute("SELECT * FROM datasets WHERE id=?", (ds_id,)).fetchone()
+            lambda: self._conn.execute(
+                f"SELECT * FROM datasets WHERE id=? AND id IN {_LINKED_IDS}", (ds_id, project_id)
+            ).fetchone()
+        )
+        return row_to_dataset(row) if row else None
+
+    async def get_dataset_by_blob(self, blob_hash: str) -> Dataset | None:
+        row = await self._call(
+            lambda: self._conn.execute(
+                "SELECT * FROM datasets WHERE blob_hash=? ORDER BY ingested_at DESC LIMIT 1",
+                (blob_hash,),
+            ).fetchone()
         )
         return row_to_dataset(row) if row else None
 
@@ -256,10 +318,11 @@ class KnowledgeMixin(SQLiteBase):
         )
         return row_to_dataset(row) if row else None
 
-    async def list_datasets(self) -> list[Dataset]:
+    async def list_datasets(self, *, project_id: str = DEFAULT_PROJECT_ID) -> list[Dataset]:
         rows = await self._call(
             lambda: self._conn.execute(
-                "SELECT * FROM datasets ORDER BY ingested_at DESC"
+                f"SELECT * FROM datasets WHERE id IN {_LINKED_IDS} ORDER BY ingested_at DESC",
+                (project_id,),
             ).fetchall()
         )
         return [row_to_dataset(r) for r in rows]

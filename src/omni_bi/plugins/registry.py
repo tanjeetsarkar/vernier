@@ -1,12 +1,12 @@
 """Plugin discovery, validation, schema generation, and lookup.
 
 Discovery sources (all trusted, in-process):
-1. Built-in modules under `omni_bi.plugins.{ingestors,tools,visualizers,actions}`.
+1. Built-in modules under `omni_bi.plugins.{ingestors,tools,visualizers,actions,transforms}`.
 2. `.py` files in directories listed in `OMNI_PLUGIN_DIRS` (os.pathsep-separated).
 3. Installed packages exposing the `omni_bi.plugins` entry-point group.
 
 Each module exports `PLUGINS = [instance, ...]`. A plugin may set `category` explicitly;
-otherwise it is inferred (`ingest` -> ingestor, `build_spec` -> visualizer, `execute` with
+otherwise it is inferred (`ingest` -> ingestor, `build_spec` -> visualizer, `run` -> transform, `execute` with
 `requires_approval=True` -> action, else tool). Actions that do not require approval are refused.
 """
 
@@ -25,7 +25,8 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from omni_bi.config import Settings
-from omni_bi.plugins.protocols import Action, Ingestor, PluginCategory, Tool, Visualizer
+from omni_bi.investigation_models import EntitySchema
+from omni_bi.plugins.protocols import Action, Ingestor, PluginCategory, Tool, Transform, Visualizer
 
 log = logging.getLogger(__name__)
 
@@ -34,12 +35,14 @@ BUILTIN_PACKAGES: dict[PluginCategory, str] = {
     "tool": "omni_bi.plugins.tools",
     "visualizer": "omni_bi.plugins.visualizers",
     "action": "omni_bi.plugins.actions",
+    "transform": "omni_bi.plugins.transforms",
 }
 _PROTOCOLS: dict[PluginCategory, type] = {
     "ingestor": Ingestor,
     "tool": Tool,
     "visualizer": Visualizer,
     "action": Action,
+    "transform": Transform,
 }
 
 
@@ -57,6 +60,7 @@ class PluginInfo(BaseModel):
     unavailable_reason: str | None = None
     origin: Literal["builtin", "plugin_dir", "entry_point", "mcp"]
     input_schema: dict[str, Any]
+    input_schemas: tuple[EntitySchema, ...] = ()
 
 
 def infer_category(plugin: Any) -> PluginCategory:
@@ -67,6 +71,8 @@ def infer_category(plugin: Any) -> PluginCategory:
         return "ingestor"
     if hasattr(plugin, "build_spec"):
         return "visualizer"
+    if isinstance(plugin, Transform):
+        return "transform"
     return "action" if getattr(plugin, "requires_approval", False) else "tool"
 
 
@@ -77,6 +83,7 @@ class PluginRegistry:
         self.tools: dict[str, Tool] = {}
         self.visualizers: dict[str, Visualizer] = {}
         self.actions: dict[str, Action] = {}
+        self.transforms: dict[str, Transform] = {}
         self._origin: dict[str, str] = {}
 
     @classmethod
@@ -123,8 +130,9 @@ class PluginRegistry:
             "tool": self.tools,
             "visualizer": self.visualizers,
             "action": self.actions,
+            "transform": self.transforms,
         }[category]
-        if name in self.callable_names() | set(self.ingestors) | set(self.visualizers):
+        if name in self._origin:
             raise PluginRegistryError(f"duplicate plugin name {name!r}")
         target[name] = plugin
         self._origin[name] = origin
@@ -183,6 +191,7 @@ class PluginRegistry:
             ("tool", self.tools),
             ("visualizer", self.visualizers),
             ("action", self.actions),
+            ("transform", self.transforms),
         ]
         for category, plugins in groups:
             for name, plugin in sorted(plugins.items()):
@@ -198,6 +207,7 @@ class PluginRegistry:
                         unavailable_reason=reason,
                         origin=self._origin.get(name, "builtin"),  # type: ignore[arg-type]
                         input_schema=self.input_schema(plugin),
+                        input_schemas=getattr(plugin, "input_schemas", ()),
                     )
                 )
         return infos

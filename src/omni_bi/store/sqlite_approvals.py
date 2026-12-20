@@ -60,7 +60,7 @@ class ApprovalMixin(SQLiteBase):
         return _approval(row) if row else None
 
     async def list_approvals(
-        self, status: str | None = None, run_id: str | None = None
+        self, status: str | None = None, run_id: str | None = None, *, project_id: str | None = None
     ) -> list[ApprovalRequest]:
         clauses, params = [], []
         if status:
@@ -69,6 +69,9 @@ class ApprovalMixin(SQLiteBase):
         if run_id:
             clauses.append("run_id=?")
             params.append(run_id)
+        if project_id is not None:
+            clauses.append("run_id IN (SELECT id FROM runs WHERE project_id=?)")
+            params.append(project_id)
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = await self._call(
             lambda: self._conn.execute(

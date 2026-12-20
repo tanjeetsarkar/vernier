@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 
-from omni_bi.api.deps import ServicesDep
+from omni_bi.api.deps import ProjectDep, ServicesDep
 from omni_bi.models import Document, SearchHit
 
 router = APIRouter(tags=["sources"])
@@ -15,6 +15,7 @@ router = APIRouter(tags=["sources"])
 @router.get("/documents", response_model=list[Document] | list[SearchHit])
 async def list_documents(
     services: ServicesDep,
+    project: ProjectDep,
     q: Annotated[
         str | None, Query(max_length=500, description="Hybrid keyword + semantic search")
     ] = None,
@@ -26,13 +27,15 @@ async def list_documents(
             embedding: list[float] | None = (await services.llm.embed([q]))[0]
         except Exception:
             embedding = None
-        return await services.store.search_documents(q, embedding, min(limit, 50))
-    return await services.store.list_documents(limit=limit, offset=offset)
+        return await services.store.search_documents(
+            q, embedding, min(limit, 50), project_id=project.id
+        )
+    return await services.store.list_documents(limit=limit, offset=offset, project_id=project.id)
 
 
 @router.get("/documents/{doc_id}", response_model=Document)
-async def get_document(doc_id: str, services: ServicesDep) -> Document:
-    doc = await services.store.get_document(doc_id)
+async def get_document(doc_id: str, services: ServicesDep, project: ProjectDep) -> Document:
+    doc = await services.store.get_document(doc_id, project_id=project.id)
     if doc is None:
         raise HTTPException(404, "document not found")
     return doc

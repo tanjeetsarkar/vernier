@@ -2,12 +2,30 @@
 
 from __future__ import annotations
 
+from omni_bi.store.sqlite_acquisition import AcquisitionMixin
 from omni_bi.store.sqlite_approvals import ApprovalMixin
 from omni_bi.store.sqlite_digests import DigestMixin
-from omni_bi.store.sqlite_knowledge import KnowledgeMixin
+from omni_bi.store.sqlite_investigation import InvestigationMixin
+from omni_bi.store.sqlite_learning import LearningMixin
+from omni_bi.store.sqlite_projects import ProjectMixin
 from omni_bi.store.sqlite_runs import RunStateMixin
 from omni_bi.store.sqlite_semantic import SemanticMixin
+from omni_bi.store.sqlite_telemetry import TelemetryMixin
+from omni_bi.store.sqlite_transform_jobs import TransformJobMixin
+from omni_bi.store.sqlite_working_brief import WorkingBriefMixin
 
 
-class SQLiteStore(KnowledgeMixin, RunStateMixin, ApprovalMixin, SemanticMixin, DigestMixin):
+class SQLiteStore(
+    AcquisitionMixin,
+    RunStateMixin,
+    ApprovalMixin,
+    SemanticMixin,
+    DigestMixin,
+    ProjectMixin,
+    InvestigationMixin,
+    LearningMixin,
+    WorkingBriefMixin,
+    TelemetryMixin,
+    TransformJobMixin,
+):
     """Concrete metadata store. Construct with a path (or ':memory:') and the embedding dim."""

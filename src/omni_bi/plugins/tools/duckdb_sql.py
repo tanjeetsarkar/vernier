@@ -48,10 +48,12 @@ class DuckdbSqlTool(ToolBase):
         except SqlTimeoutError as exc:
             return ToolResult(ok=False, error=str(exc), summary="Query timed out")
         except SqlQueryError as exc:
-            return ToolResult(ok=False, error=str(exc), summary="Query failed")
+            return ToolResult(
+                ok=False, error=str(exc), summary="Query failed", sql_failure=exc.kind
+            )
         referenced = [
             ds
-            for ds in await ctx.store.list_datasets()
+            for ds in await ctx.store.list_datasets(project_id=ctx.project_id)
             if re.search(
                 rf'(?<![\w"]){re.escape(ds.name)}(?![\w"])|"{re.escape(ds.name)}"', params.sql
             )

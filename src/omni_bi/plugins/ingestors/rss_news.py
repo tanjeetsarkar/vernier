@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omni_bi.knowledge import html_fragment_to_text, make_document, persist_documents
 from omni_bi.plugins.protocols import IngestResult, PluginContext
+from omni_bi.source_acquisition import blocked_ingest
 
 
 class RssNewsInput(BaseModel):
@@ -41,12 +42,17 @@ class RssNewsIngestor:
 
     async def ingest(self, ctx: PluginContext, params: RssNewsInput) -> IngestResult:
         if params.url:
-            fetched = await ctx.fetcher.fetch(params.url)
+            result = await ctx.acquisition.acquire(params.url, kind="feed")
+            if result.blocked:
+                return await blocked_ingest(ctx, params.url, result)
+            fetched = result.snapshot
             raw, feed_uri = fetched.body, fetched.url
+            snapshot = await asyncio.to_thread(ctx.blobs.put_bytes, raw)
         else:
             path = Path(params.path or "")
             raw, feed_uri = await asyncio.to_thread(path.read_bytes), path.name
-        feed: Any = feedparser.parse(raw)
+            snapshot = None
+        feed: Any = await asyncio.to_thread(feedparser.parse, raw)
         if feed.bozo and not feed.entries:
             raise ValueError("could not parse feed")
         feed_title = str(feed.feed.get("title", feed_uri))
@@ -64,7 +70,14 @@ class RssNewsIngestor:
                     title=title,
                     content_md=f"# {title}\n\n{body}",
                     published_at=_published(entry),
-                    metadata={"feed": feed_title, "feed_uri": feed_uri, "guid": entry.get("id")},
+                    metadata={
+                        "feed": feed_title,
+                        "feed_uri": feed_uri,
+                        "guid": entry.get("id"),
+                        **(
+                            {"raw_blob": snapshot, "acquisition_method": "feed"} if snapshot else {}
+                        ),
+                    },
                 )
             )
         inserted, skipped, warnings = await persist_documents(ctx, docs)

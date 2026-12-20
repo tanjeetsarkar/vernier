@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { Decision, DecisionDetail } from '../api/types'
 import { CitedMarkdown } from './CitedMarkdown'
+import { DecisionCheckIn } from './DecisionCheckIn'
 import { ViewCard } from './ViewCanvas'
 
 const CONFIDENCE_STYLE: Record<Decision['confidence'], string> = {
@@ -11,12 +12,17 @@ const CONFIDENCE_STYLE: Record<Decision['confidence'], string> = {
   low: 'bg-rose-100 text-rose-700',
 }
 
-function DecisionBody({ id }: { id: string }) {
+function DecisionBody({ id, projectId, onOutcome }: { id: string; projectId: string; onOutcome: (result: Decision) => void }) {
   const [detail, setDetail] = useState<DecisionDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
-    api.decision(id).then(setDetail, (e: unknown) => setError(String(e)))
-  }, [id])
+    let live = true
+    api.decision(id, projectId).then(
+      (result) => { if (live) setDetail(result) },
+      (e: unknown) => { if (live) setError(String(e)) },
+    )
+    return () => { live = false }
+  }, [id, projectId])
   if (error) return <p className="text-xs text-rose-600">{error}</p>
   if (!detail) return <p className="text-xs text-slate-400">Loading…</p>
   const d = detail.decision
@@ -55,20 +61,34 @@ function DecisionBody({ id }: { id: string }) {
         </ul>
       </div>
       {detail.views.map((v) => <ViewCard key={v.id} view={v} citations={detail.evidence} />)}
+      <DecisionCheckIn decision={d} projectId={projectId} onSaved={(decision) => {
+        setDetail({ ...detail, decision })
+        onOutcome(decision)
+      }} />
     </div>
   )
 }
 
 /** Filterable audit log of recorded decisions with confidence badges and linked evidence. */
-export function DecisionsLog({ refreshKey }: { refreshKey: number }) {
+export function DecisionsLog({ projectId, refreshKey }: { projectId: string; refreshKey: number }) {
   const [decisions, setDecisions] = useState<Decision[]>([])
   const [filter, setFilter] = useState('')
   const [confidence, setConfidence] = useState<'' | Decision['confidence']>('')
   const [open, setOpen] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    api.decisions().then(setDecisions, () => setDecisions([]))
-  }, [refreshKey])
+    let live = true
+    api.decisions(projectId).then(
+      (result) => {
+        if (!live) return
+        setDecisions(result)
+        setError(null)
+      },
+      (e: unknown) => { if (live) setError(String(e)) },
+    )
+    return () => { live = false }
+  }, [projectId, refreshKey])
 
   const q = filter.toLowerCase()
   const shown = decisions.filter(
@@ -88,7 +108,8 @@ export function DecisionsLog({ refreshKey }: { refreshKey: number }) {
           <option value="low">Low</option>
         </select>
       </div>
-      {!shown.length && <p className="text-sm text-slate-400">No decisions recorded yet.</p>}
+      {error && <p role="alert" className="text-xs text-rose-600">{error}</p>}
+      {!error && !shown.length && <p className="text-sm text-slate-400">No decisions recorded yet.</p>}
       <ul className="space-y-2">
         {shown.map((d) => (
           <li key={d.id} className="rounded-lg border border-slate-200 bg-white p-2">
@@ -97,9 +118,14 @@ export function DecisionsLog({ refreshKey }: { refreshKey: number }) {
               <span className={`ml-auto rounded-full px-2 py-0.5 text-[11px] ${CONFIDENCE_STYLE[d.confidence]}`}>{d.confidence}</span>
             </button>
             <div className="text-[11px] text-slate-400">
-              {new Date(d.created_at).toLocaleString()} · {d.evidence_ids.length} evidence link(s)
+              {new Date(d.created_at).toLocaleString()} · {d.evidence_ids.length} evidence link(s) · Outcome: <span className="capitalize">{d.outcome_status ?? 'pending'}</span>
+              {d.review_at && ` · Review: ${d.review_at.slice(0, 10)}`}
             </div>
-            {open === d.id && <div className="mt-2"><DecisionBody id={d.id} /></div>}
+            {open === d.id && <div className="mt-2">
+              <DecisionBody id={d.id} projectId={projectId} onOutcome={(result) => {
+                setDecisions((prev) => prev.map((decision) => decision.id === result.id ? result : decision))
+              }} />
+            </div>}
           </li>
         ))}
       </ul>

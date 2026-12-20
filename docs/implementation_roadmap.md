@@ -17,6 +17,8 @@ The documentation itself is checked by `tests/unit/test_docs.py`, which verifies
 
 These milestones shipped as v0.1.0. The v0.2 milestones (M6–M10: semantic layer, auto-digest, provenance and trust drawer, mobile-first view kinds, end-to-end verification) continue in [v0_2_implementation_roadmap.md](v0_2_implementation_roadmap.md); their contract changes are in `core_schemas_and_plugins_spec.md` §7.
 
+V0.3.0 implements the [v0.3 roadmap](v0_3_implementation_roadmap.md) (M11–M16): projects, compliant acquisition and manual clips, evidence transforms, the desktop/mobile Investigation Board, and audited learning. See the [as-built contracts](core_schemas_and_plugins_spec.md#8-v03-additions) and the [offline release verification](core_schemas_and_plugins_spec.md#86-end-to-end-v03-verification-m16).
+
 ## Milestone 0: Project Skeleton & Config Foundation
 
 **Goal:** Bootable Python package, configuration loader, and test harness with zero external dependencies.

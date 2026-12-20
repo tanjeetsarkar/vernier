@@ -2,7 +2,7 @@
 
 `omni-bi` is a local-first, modular **Hybrid Business Intelligence** platform that combines unstructured intelligence (news, websites, articles) with structured analytics (CSV, Parquet, JSON datasets) inside a bounded, auditable LLM research harness.
 
-It replaces the multi-language, multi-broker complexity of `omni-g` and the multi-tenant enterprise overhead of `haas` with a single-process Python core, embedded SQLite + DuckDB storage, a 4-protocol plugin system, declarative visualizations, and Human-in-the-Loop (HITL) decision gates.
+Vernier v0.3 runs on a single Python process with embedded SQLite and DuckDB, five plugin protocols, declarative visualizations, and approval gates for external actions. Projects organize work and share sources by reference. The Investigation Board connects evidence and shows contradictions, and the Learning Drawer makes learned SQL advice, source reliability, judgment rules, and playbooks reviewable and reversible.
 
 ## What it does
 
@@ -11,6 +11,8 @@ It replaces the multi-language, multi-broker complexity of `omni-g` and the mult
 3. **Investigate** with a bounded LLM harness using read-only SQL, hybrid document search, and web fetch. Every step streams live to the UI.
 4. **Visualize** with charts, tables, graphs, and cited briefs, rendered from declarative `ViewSpec`s.
 5. **Decide & act.** Decisions are recorded with their evidence. Side-effecting actions (export, webhook) pause for your approval.
+
+Public collection respects publisher restrictions. If a source is blocked, use an independent public source or attach an HTML, PDF, or image clip that you are permitted to provide. Chromium rendering and hosted services are optional.
 
 ## Quickstart
 
@@ -52,9 +54,10 @@ UI development: `cd web && npm run dev`. Vite proxies `/v1` to `OMNI_API_URL`, w
 ## Checks
 
 ```bash
-uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest
-uv run pytest -m live                 # real model scenario (needs Ollama)
-cd web && npm run lint && npm test && npm run build && npm run e2e   # e2e needs: npx playwright install chromium
+uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest -m 'not live'
+uv run pytest -m live                 # optional: configure a real model provider first
+cd web && npx playwright install chromium
+npm run lint && npm test && npm run build && npm run e2e && npm run e2e:mobile && npm run e2e:board
 ```
 
 `pytest` also checks the documentation (`tests/unit/test_docs.py`): links must resolve; every event type, setting, and API route must be documented; and the user/developer guides must cover every setting, plugin, CLI command, module, and screenshot (their code examples are executed). After UI changes, refresh the guide screenshots with `cd web && npm run build && npm run screenshots`. Enable the guide-sync commit hook once per clone with `git config core.hooksPath .githooks`.
@@ -68,3 +71,4 @@ cd web && npm run lint && npm test && npm run build && npm run e2e   # e2e needs
 - [docs/technical_glossary_and_decisions.md](docs/technical_glossary_and_decisions.md): every concept in v1 vs. future state, with upgrade triggers.
 - [docs/core_schemas_and_plugins_spec.md](docs/core_schemas_and_plugins_spec.md): models, DDL, plugin protocols, and the harness/SSE contract. §6 lists as-built additions.
 - [docs/implementation_roadmap.md](docs/implementation_roadmap.md): milestones M0–M5, with status and the tests that verify each.
+- [docs/v0_3_implementation_roadmap.md](docs/v0_3_implementation_roadmap.md): v0.3 milestones M11–M16 and the offline release scenario.

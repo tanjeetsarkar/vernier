@@ -17,6 +17,7 @@ from omni_bi.models import (
     new_id,
     utcnow,
 )
+from omni_bi.project_models import DEFAULT_PROJECT_ID
 from omni_bi.store.base import MetadataStore
 
 YAML_VERSION = 1
@@ -39,12 +40,18 @@ class SemanticFile(BaseModel):
     entries: list[SemanticFileEntry]
 
 
-def build_entry(body: SemanticEntryCreate, source_run_id: str | None = None) -> SemanticEntry:
+def build_entry(
+    body: SemanticEntryCreate,
+    source_run_id: str | None = None,
+    *,
+    project_id: str = DEFAULT_PROJECT_ID,
+) -> SemanticEntry:
     now = utcnow()
     fields = body.model_dump(exclude={"source_run_id"})
     fields["name"] = body.name.strip()
     return SemanticEntry(
         id=new_id("sem"),
+        project_id=project_id,
         **fields,
         source_run_id=source_run_id,
         created_at=now,
@@ -52,8 +59,10 @@ def build_entry(body: SemanticEntryCreate, source_run_id: str | None = None) -> 
     )
 
 
-async def create_entry(store: MetadataStore, body: SemanticEntryCreate) -> SemanticEntry:
-    entry = build_entry(body)
+async def create_entry(
+    store: MetadataStore, body: SemanticEntryCreate, *, project_id: str = DEFAULT_PROJECT_ID
+) -> SemanticEntry:
+    entry = build_entry(body, project_id=project_id)
     await store.add_semantic_entry(entry)
     return entry
 
@@ -95,7 +104,7 @@ def search_entries(entries: list[SemanticEntry], query: str, limit: int) -> list
 def dump_yaml(entries: list[SemanticEntry]) -> str:
     items = [
         SemanticFileEntry.model_validate(
-            e.model_dump(exclude={"id", "created_at", "updated_at"})
+            e.model_dump(exclude={"id", "project_id", "created_at", "updated_at"})
         ).model_dump(exclude_none=True)
         for e in sorted(entries, key=lambda e: e.name)
     ]
@@ -173,10 +182,14 @@ async def endorse_run(store: MetadataStore, run_id: str, body: EndorseRunRequest
     sql = ";\n\n".join(sqls)
     tables = sorted(
         d.name
-        for d in await store.list_datasets()
+        for d in await store.list_datasets(project_id=run.project_id)
         if re.search(rf"\b{re.escape(d.name)}\b", sql, re.I)
     )
-    name = body.name.strip() if body.name else await _free_name(store, slugify(run.prompt))
+    name = (
+        body.name.strip()
+        if body.name
+        else await _free_name(store, slugify(run.prompt), run.project_id)
+    )
     entry = build_entry(
         SemanticEntryCreate(
             kind="endorsed_query",
@@ -186,13 +199,14 @@ async def endorse_run(store: MetadataStore, run_id: str, body: EndorseRunRequest
             sql_expression=sql[:8_000],
         ),
         source_run_id=run.id,
+        project_id=run.project_id,
     )
     await store.add_semantic_entry(entry)
     return entry
 
 
-async def _free_name(store: MetadataStore, base: str) -> str:
+async def _free_name(store: MetadataStore, base: str, project_id: str) -> str:
     name, n = base, 2
-    while await store.get_semantic_entry_by_name(name) is not None:
+    while await store.get_semantic_entry_by_name(name, project_id=project_id) is not None:
         name, n = f"{base}_{n}", n + 1
     return name

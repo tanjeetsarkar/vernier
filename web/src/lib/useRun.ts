@@ -15,7 +15,7 @@ function reducer(state: RunView, action: Action): RunView {
  * Live state of one run. Subscribes to the SSE stream (with replay), and re-subscribes after an
  * approval decision because the server closes the stream while a run waits for the user.
  */
-export function useRun(runId: string) {
+export function useRun(runId: string, projectId?: string) {
   const [state, dispatch] = useReducer(reducer, undefined, emptyRun)
   const lastSeq = useRef(0)
   const controller = useRef<AbortController | null>(null)
@@ -28,32 +28,43 @@ export function useRun(runId: string) {
       runId,
       lastSeq.current,
       (event) => {
+        if (abort.signal.aborted) return
         lastSeq.current = Math.max(lastSeq.current, event.seq)
         dispatch({ type: 'event', event })
       },
       abort.signal,
+      projectId,
     ).catch((error: unknown) => {
       if (!abort.signal.aborted) dispatch({ type: 'error', message: String(error) })
     })
-  }, [runId])
+  }, [runId, projectId])
 
   useEffect(() => {
     follow()
-    return () => controller.current?.abort()
+    return () => {
+      controller.current?.abort()
+      controller.current = null
+    }
   }, [follow])
 
   const decide = useCallback(
     async (approvalId: string, decision: 'approved' | 'rejected', note = '') => {
-      await api.decide(approvalId, decision, note)
-      follow()
+      await api.decide(approvalId, decision, note, projectId)
+      if (controller.current) follow()
     },
-    [follow],
+    [follow, projectId],
   )
 
   const cancel = useCallback(async () => {
-    await api.cancel(runId)
-    follow()
-  }, [runId, follow])
+    try {
+      await api.cancel(runId, projectId)
+      if (controller.current) follow()
+    } catch (e) {
+      dispatch({ type: 'error', message: String(e) })
+    }
+  }, [runId, follow, projectId])
 
   return { state, decide, cancel }
 }
+
+export type RunSession = ReturnType<typeof useRun>

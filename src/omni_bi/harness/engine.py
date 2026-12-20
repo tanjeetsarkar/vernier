@@ -24,6 +24,7 @@ from omni_bi.harness.prompts import (
     error_message,
     opening_messages,
 )
+from omni_bi.harness.reflector import Reflector
 from omni_bi.harness.routing import SourceRouter
 from omni_bi.models import ActivityDetail, ApprovalRequest, Citation, Run, new_id, utcnow
 from omni_bi.plugins.protocols import PluginContext
@@ -44,10 +45,11 @@ def args_digest(args: dict[str, Any]) -> str:
 
 
 class RunEngine:
-    def __init__(self, services: Services, bus: EventBus) -> None:
+    def __init__(self, services: Services, bus: EventBus, reflector: Reflector) -> None:
         self.services = services
         self.store = services.store
         self.bus = bus
+        self.reflector = reflector
         self.router = SourceRouter(services.registry, bus)
 
     async def run(self, run_id: str, *, resume_approval_id: str | None = None) -> None:
@@ -100,7 +102,13 @@ class RunEngine:
 
     async def _segment(self, run: Run, resume_approval_id: str | None) -> None:
         policy = await self.services.web_policy()
-        ctx = self.services.context(run.id, web=policy)
+        project = await self.services.require_project(run.project_id)
+        ctx = self.services.context(
+            run.id,
+            web=policy,
+            project_id=project.id,
+            include_global_knowledge=project.include_global_knowledge,
+        )
         dispatcher = ToolDispatcher(
             self.services.registry,
             self.store,
@@ -124,11 +132,13 @@ class RunEngine:
                 },
             )
             plan = await self.router.plan(run.id, run.prompt, ctx, policy.reason)
-            messages = await opening_messages(self.store, run, plan.plan_text)
+            messages = await opening_messages(
+                self.store, run, plan.plan_text, include_global=ctx.include_global_knowledge
+            )
             await self.store.set_run_messages(run.id, messages)
         else:
             messages = await self.store.get_run_messages(run.id)
-            datasets = await self.store.list_datasets()
+            datasets = await self.store.list_datasets(project_id=run.project_id)
             ctx.private_terms |= {d.name for d in datasets} | {
                 c.name for d in datasets for c in d.columns
             }
@@ -302,11 +312,16 @@ class RunEngine:
         unverified = [i for i in mentioned if i not in ctx.observed_ids]
         for bad in unverified:
             answer = answer.replace(bad, "unverified-source")
-        citations = [c for i in mentioned if i not in unverified and (c := await self._citation(i))]
+        citations = [
+            c
+            for i in mentioned
+            if i not in unverified and (c := await self._citation(i, ctx.project_id))
+        ]
         provenance = await dispatcher.provenance.finalize([c.id for c in citations], unverified)
         await self.store.update_run(
             run_id, status="completed", final_answer=answer, provenance=provenance
         )
+        await self.services.maybe_auto_name_project(ctx.project_id)
         await self.bus.publish(
             run_id,
             "run_completed",
@@ -317,16 +332,27 @@ class RunEngine:
                 "provenance": provenance.model_dump(mode="json"),
             },
         )
+        self.reflector.submit(self.reflector.on_run_finished(run_id))
 
-    async def _citation(self, evidence_id: str) -> Citation | None:
+    async def _citation(self, evidence_id: str, project_id: str) -> Citation | None:
         prefix = evidence_id.split("_", 1)[0]
-        if prefix == "doc" and (doc := await self.store.get_document(evidence_id)):
+        if prefix == "doc" and (
+            doc := await self.store.get_document(evidence_id, project_id=project_id)
+        ):
             return Citation(id=doc.id, kind="document", title=doc.title, source_uri=doc.source_uri)
-        if prefix == "ds" and (ds := await self.store.get_dataset(evidence_id)):
+        if prefix == "ds" and (
+            ds := await self.store.get_dataset(evidence_id, project_id=project_id)
+        ):
             return Citation(id=ds.id, kind="dataset", title=ds.name, source_uri=ds.source_uri)
-        if prefix == "viz" and (view := await self.store.get_view(evidence_id)):
+        if prefix == "viz" and (
+            view := await self.store.get_view(evidence_id, project_id=project_id)
+        ):
             return Citation(id=view.id, kind="view", title=view.title)
-        if prefix == "dec" and (dec := await self.store.get_decision(evidence_id)):
+        if (
+            prefix == "dec"
+            and (dec := await self.store.get_decision(evidence_id))
+            and dec.project_id == project_id
+        ):
             return Citation(id=dec.id, kind="decision", title=dec.title)
         return None
 

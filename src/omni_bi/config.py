@@ -7,7 +7,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -54,18 +54,33 @@ class Settings(BaseSettings):
     sql_timeout_seconds: float = 10.0
     omni_auto_digest_llm: bool = False
 
-    web_search_provider: Literal["none", "searxng"] = "none"
+    web_search_provider: Literal["none", "searxng", "tavily", "exa"] = "none"
     web_search_url: str | None = None
     web_search_max_results: int = 5
     fetch_max_bytes: int = 2_000_000
     upload_max_bytes: int = 200_000_000
     fetch_timeout_seconds: float = 15.0
+    omni_contact_user_agent: str = "omni-bi/0.3 (+https://github.com/tanjeetsarkar/vernier)"
+    omni_playwright_fallback: bool = False
+    jina_api_key: SecretStr | None = None
+    firecrawl_api_key: SecretStr | None = None
+    tavily_api_key: SecretStr | None = None
+    exa_api_key: SecretStr | None = None
+    openalex_api_key: SecretStr | None = None
+    ncbi_api_key: SecretStr | None = None
     webhook_url: str | None = None
 
     omni_plugin_dirs: str = ""
 
     mcp_enabled: bool = False
     mcp_servers_json: str = "[]"
+
+    @field_validator("omni_contact_user_agent")
+    @classmethod
+    def valid_user_agent(cls, value: str) -> str:
+        if not value.strip() or not value.isascii() or not value.isprintable():
+            raise ValueError("OMNI_CONTACT_USER_AGENT must be printable ASCII")
+        return value
 
     @property
     def data_dir(self) -> Path:
@@ -93,7 +108,15 @@ class Settings(BaseSettings):
 
     @property
     def web_search_configured(self) -> bool:
-        return self.web_search_provider != "none" and bool(self.web_search_url)
+        match self.web_search_provider:
+            case "searxng":
+                return bool(self.web_search_url)
+            case "tavily":
+                return bool(self.tavily_api_key)
+            case "exa":
+                return bool(self.exa_api_key)
+            case _:
+                return False
 
     @cached_property
     def mcp_servers(self) -> list[McpServerConfig]:

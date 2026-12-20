@@ -11,6 +11,17 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omni_bi.acquisition_models import BlockedSource
+from omni_bi.investigation_models import CanvasNode as CanvasNode
+from omni_bi.investigation_models import EntityLink as EntityLink
+from omni_bi.investigation_models import ResolutionJudgement as ResolutionJudgement
+from omni_bi.investigation_models import Statement as Statement
+from omni_bi.investigation_models import TransformResult as TransformResult
+from omni_bi.learning_models import DecisionOutcomeStatus, SqlFailureKind
+from omni_bi.project_models import DEFAULT_PROJECT_ID
+from omni_bi.project_models import AdaptationRecord as AdaptationRecord
+from omni_bi.project_models import Project as Project
+
 
 def new_id(prefix: str) -> str:
     """Return a prefixed opaque identifier such as ``doc_3f2a...``."""
@@ -106,6 +117,7 @@ TERMINAL_STATUSES: frozenset[str] = frozenset({"completed", "failed", "cancelled
 
 class Thread(BaseModel):
     id: str
+    project_id: str = DEFAULT_PROJECT_ID
     title: str
     created_at: datetime
     updated_at: datetime
@@ -145,6 +157,7 @@ class ExecutionProvenance(BaseModel):
 class Run(BaseModel):
     id: str
     thread_id: str
+    project_id: str = DEFAULT_PROJECT_ID
     prompt: str
     status: RunStatus = "queued"
     budget: RunBudget = Field(default_factory=RunBudget)
@@ -172,6 +185,8 @@ EventType = Literal[
     "approval_resolved",
     "run_resumed",
     "decision_created",
+    "decision_outcome_recorded",
+    "run_endorsed",
     "token_delta",
     "run_completed",
     "run_failed",
@@ -253,6 +268,7 @@ class ToolResultPayload(BaseModel):
     summary: str
     details: list[ActivityDetail] = Field(default_factory=list)
     citations: list[str] = Field(default_factory=list)
+    sql_failure: SqlFailureKind | None = None
 
 
 class Citation(BaseModel):
@@ -332,6 +348,7 @@ class DecisionOption(BaseModel):
 class Decision(BaseModel):
     id: str
     run_id: str
+    project_id: str = DEFAULT_PROJECT_ID
     title: str
     recommendation: str
     rationale: str
@@ -340,6 +357,10 @@ class Decision(BaseModel):
     options: list[DecisionOption] = Field(default_factory=list)
     evidence_ids: list[str] = Field(default_factory=list)
     created_at: datetime
+    review_at: datetime | None = None
+    outcome_status: DecisionOutcomeStatus = "pending"
+    actual_outcome: str | None = None
+    lessons_learned: str | None = None
 
 
 ExecutionStatus = Literal["not_started", "running", "succeeded", "failed", "uncertain"]
@@ -367,6 +388,7 @@ class IngestRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     plugin: str
+    project_id: str = DEFAULT_PROJECT_ID
     params: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -377,12 +399,14 @@ class IngestResponse(BaseModel):
     skipped_duplicates: int = 0
     warnings: list[str] = Field(default_factory=list)
     digests: list[SourceDigest] = Field(default_factory=list)
+    blocked_sources: list[BlockedSource] = Field(default_factory=list)
 
 
 class CreateThreadRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str = Field(default="Untitled investigation", max_length=200)
+    project_id: str = DEFAULT_PROJECT_ID
 
 
 class CreateRunRequest(BaseModel):
@@ -407,6 +431,7 @@ SemanticKind = Literal["metric", "glossary", "endorsed_query"]
 
 class SemanticEntry(BaseModel):
     id: str
+    project_id: str = DEFAULT_PROJECT_ID
     kind: SemanticKind
     name: str
     description: str
@@ -448,6 +473,7 @@ class EndorseRunRequest(BaseModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=120, pattern=r"\S")
     description: str | None = Field(default=None, min_length=1, max_length=2_000)
+    playbook_only: bool = False
 
 
 class WorkspaceSettings(BaseModel):

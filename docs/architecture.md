@@ -85,20 +85,22 @@ Distilled from `haas` into three focused modules:
   - Implements **HITL Pause/Resume**: when a tool or action has `requires_approval=True`, the engine persists an `ApprovalRequest`, sets run status to `awaiting_approval`, emits an `approval_required` SSE event, and exits cleanly. When the user approves via API, the engine resumes execution from the persisted state.
 
 ### 3.4 Plugin System (`src/omni_bi/plugins/`)
-Four Python `Protocol` interfaces auto-discovered by `PluginRegistry`:
+Five Python `Protocol` interfaces auto-discovered by `PluginRegistry`:
 - **`Ingestor`**: External source -> `Document` / `Dataset`.
 - **`Tool`**: Callable by the LLM during a `Run` -> structured JSON + optional citations.
 - **`Visualizer`**: Data/analysis payload -> declarative `ViewSpec`.
 - **`Action`**: Side-effecting real-world operation -> `ActionResult` (HITL-gated by default).
+- **`Transform`**: User-invoked evidence retrieval for one typed entity. The project job manager queues it independently of the LLM harness, persists progress, and validates the evidence before linking it.
 - **Optional MCP Bridge (`mcp_adapter.py`)**: Wraps external Model Context Protocol (MCP) servers as standard `Tool` plugins so existing `omni-g` MCP plugins remain usable without requiring MCP for native plugins.
 
 ### 3.5 API & Thin Frontend (`api/` + `web/`)
 - **FastAPI (`api/`)**: Exposes versioned REST endpoints (`/v1/*`) and Server-Sent Events (`/v1/runs/{run_id}/stream`). In production/local single-binary mode, FastAPI serves the built `web/dist` static bundle directly on one port (`http://localhost:8000`).
-- **Web Workbench (`web/`)**: Vite + React + TypeScript app organized into four panels:
+- **Web Workbench (`web/`)**: Vite + React + TypeScript app with five ways to explore a project:
   1. **Sources & Datasets:** Upload CSV/Parquet, add URLs/RSS feeds, inspect schema profiles, and maintain the Glossary & Metrics (semantic layer).
   2. **Research Thread:** The auto-digest home with starter chips, then a chat interface with live collapsible tool-call trace (from SSE), inline HITL Approve/Reject cards, and cited answers with the trust drawer.
   3. **Visual Canvas:** Dynamic renderer for the nine `ViewSpec` kinds (ECharts, TanStack Table, React Flow, card lists, ego explorer, anomaly cards, comparison matrices, KPI strips, Markdown Briefs).
   4. **Decisions Log:** Auditable history of decisions, linked evidence, and executed actions.
+  5. **Investigation Board:** Project-scoped evidence graph with ELK layout in a worker, persistent pins, and a phone-first ego explorer.
 
   Below 768px the panels become tabs in a bottom navigation bar, and each view kind switches to a phone layout (§3.8).
 
@@ -127,6 +129,18 @@ v0.2 keeps the same storage, harness and plugin boundaries; it adds no new servi
 - **Auto-digest & starter chips** (`digest.py`, `source_digests`): every ingested dataset or document gets a deterministic summary, a KPI headline view and suggested starter questions (`starters.py`, optionally polished by the model), so an empty thread opens with something useful before the first question.
 - **Provenance & trust** (`harness/provenance.py`): tool results, never model text, are collected into an `ExecutionProvenance` on the run and on each view: the SQL that ran, coverage, filters, numbered passages and uncertainty flags. The client renders it as citation popovers, a freshness strip and the "How was this calculated?" trust drawer.
 - **Mobile-first view kinds** (`view_models.py`): `card_list`, `ego_explorer`, `anomaly_card` and `comparison_matrix` join `chart`, `table`, `graph`, `brief` and `kpi_strip`. Each has a responsive client layout; graphs open as an ego explorer on phones.
+
+### 3.9 v0.3 Projects, Investigation and Learning
+
+Projects own threads, runs, decisions, and semantic definitions. A project links to canonical evidence by reference, so shared sources use one blob, SQLite record, and (for datasets) DuckDB table. The run's project scopes source planning, retrieval, and SQL at the storage boundary. Existing API calls still use `prj_default` when no project is supplied. See [the v0.3 roadmap](v0_3_implementation_roadmap.md) and `core_schemas_and_plugins_spec.md` §8.1.
+
+- **Acquisition:** One outbound policy checks public addresses and redirects, robots rules, and bounded per-domain rate limits. The HTTP cache revalidates responses; it is not an evidence index. Browser rendering is opt-in and is never a fallback for a publisher block. User-supplied clips resolve blocked records with local extraction and both provenance hashes.
+- **Investigation:** Canonical entities are linked into a project graph. Statements retain their snapshots; identity judgements are reversible, with contested evidence computed at read time. Transform jobs are user-invoked, bounded, cached by normalized input and project, and replayable over SSE. They are not advertised as callable LLM tools.
+- **Learning:** An in-process reflector observes typed execution events and explicit user signals. SQLite retains versioned before/after states for rollback. Source reliability ranks recommendations without changing the outbound policy. Proposed judgment rules cannot reach prompts until approved; global promotion shares only the approved rule with opted-in projects. Active playbooks start ordinary bounded runs instead of replaying stored tool arguments.
+
+### 3.10 Acquisition and investigative evidence
+
+Public pages and feeds pass through one public-egress, robots, throttling, and conditional-cache pipeline. A blocked response yields a project record and raw hash, not a searchable document. A user may attach a local clip instead. The investigation layer combines immutable blob references, atomic statements and relationships with separate project-local layout. Resolver judgements link existing identities reversibly; a conflicting observation stays visible rather than replacing prior evidence. Transform jobs use the same Python process, SQLite replay, and separate concurrency limits; they never become LLM tool calls.
 
 ## 4. API Surface Summary
 

@@ -6,8 +6,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from omni_bi import __version__
@@ -18,7 +18,10 @@ from omni_bi.api.routes import (
     decisions,
     documents,
     ingest,
+    investigation,
+    learning,
     plugins,
+    projects,
     runs,
     semantic,
     threads,
@@ -26,7 +29,10 @@ from omni_bi.api.routes import (
 )
 from omni_bi.config import Settings
 from omni_bi.harness.runner import RunManager
+from omni_bi.investigation.manager import InvestigationManager
 from omni_bi.services import Services, build_services
+from omni_bi.store.base import ProjectConflictError, ProjectNotFoundError, SourceNotFoundError
+from omni_bi.store.duckdb_entities import block_entity_names
 
 WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
 
@@ -39,10 +45,14 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         svc = services or await build_services(settings)
         app.state.services = svc
         app.state.runs = RunManager(svc)
+        transforms = InvestigationManager(svc, svc.store, block_entity_names)
+        app.state.investigation = transforms
         await app.state.runs.recover()
+        await transforms.store.recover_transform_jobs()
         try:
             yield
         finally:
+            await transforms.shutdown()
             await app.state.runs.shutdown()
             if services is None:
                 await svc.close()
@@ -56,6 +66,8 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     guarded = [Depends(require_api_key)]
     for module in (
         ingest,
+        investigation,
+        learning,
         documents,
         datasets,
         threads,
@@ -63,10 +75,20 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         approvals,
         decisions,
         plugins,
+        projects,
         workspace,
         semantic,
     ):
         app.include_router(module.router, prefix="/v1", dependencies=guarded)
+
+    @app.exception_handler(ProjectNotFoundError)
+    @app.exception_handler(SourceNotFoundError)
+    async def not_found(_: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=404)
+
+    @app.exception_handler(ProjectConflictError)
+    async def project_conflict(_: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=409)
 
     @app.get("/healthz", tags=["system"])
     async def healthz() -> dict[str, str]:

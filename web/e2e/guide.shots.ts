@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url'
 
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
+import { openBoard, seedBoard } from './investigation_fixtures.ts'
+
 const fixture = (name: string) => fileURLToPath(new URL(`../../tests/fixtures/${name}`, import.meta.url))
 const out = (name: string) => fileURLToPath(new URL(`../../docs/images/${name}`, import.meta.url))
 const QUESTION =
@@ -144,4 +146,54 @@ test('v0.2 phone and desktop screenshots', async ({ page }, info) => {
   await shot(page, 'v02-desktop-canvas.png')
   await view('comparison_matrix').scrollIntoViewIfNeeded()
   await shot(view('comparison_matrix'), 'comparison-matrix.png')
+})
+
+test('v0.3 investigation desktop and phone screenshots', async ({ page, request }, info) => {
+  test.skip(info.project.name !== 'guide-v03', 'runs in the "guide-v03" project')
+  const fixture = await seedBoard(request, 'Regional service', 3)
+  await openBoard(page, fixture.id, false)
+  await expect(page.getByTestId('board-flow')).toHaveAttribute('aria-busy', 'false')
+  await expect(page.getByTestId('board-layout-error')).toHaveCount(0)
+  const card = page.locator(`[data-testid="board-entity-node"][data-entity-id="${fixture.blockId}"]`)
+  await expect(card).toBeVisible()
+  await shot(page, 'investigation-board.png')
+  await card.click({ button: 'right' })
+  await expect(page.getByTestId('manual-clip-card')).toBeVisible()
+  await shot(page, 'paywall-manual-clip.png')
+  await page.getByTestId('sheet-close').click()
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await openBoard(page, fixture.id, true)
+  await page.getByLabel('Focal entity').selectOption(fixture.hub)
+  await expect(page.getByTestId('ego-explorer')).toBeVisible()
+  await shot(page, 'mobile-investigation-board.png')
+  await page.getByLabel('Focal entity').selectOption(fixture.blockId)
+  await page.getByRole('button', { name: 'Inspect entity' }).click()
+  await expect(page.getByTestId('manual-clip-card')).toBeVisible()
+  await shot(page, 'mobile-paywall-manual-clip.png')
+})
+
+test('v0.3 learning drawer desktop and phone screenshots', async ({ page }, info) => {
+  test.skip(info.project.name !== 'guide-v03', 'runs in the "guide-v03" project')
+  await page.goto('/')
+  await page.getByTestId('upload-input').setInputFiles(fixture('sample_sales.csv'))
+  await expect(page.getByTestId('ingest-message')).toContainText('dataset')
+  await page.getByTestId('upload-input').setInputFiles(fixture('sample_news.xml'))
+  await expect(page.getByTestId('ingest-message')).toContainText('document')
+  await page.getByTestId('prompt-input').fill(QUESTION)
+  await page.getByRole('button', { name: 'Ask' }).click()
+  const run = page.getByTestId('run-card').first()
+  const approval = run.getByTestId('approval-card')
+  await expect(approval).toBeVisible({ timeout: 30_000 })
+  await approval.getByRole('textbox').fill('Verify disruptions against the carrier notice before exporting.')
+  await approval.getByRole('button', { name: 'Reject' }).click()
+  await expect(run.getByTestId('run-status')).toHaveText('completed')
+  await run.getByTestId('endorse-query').click()
+  await expect(run.getByTestId('endorse-message')).toContainText('Saved as endorsed query')
+  await page.getByTestId('learning-open').click()
+  const drawer = page.getByTestId('learning-drawer')
+  await expect(drawer.getByText('Verify disruptions against the carrier notice before exporting.')).toBeVisible()
+  await shot(page, 'learning-drawer.png')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await shot(page, 'mobile-learning-drawer.png')
 })

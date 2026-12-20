@@ -43,9 +43,9 @@ class LocalDatasetIngestor:
         if not await asyncio.to_thread(path.is_file):
             raise ValueError("file not found")
         blob_hash = await asyncio.to_thread(ctx.blobs.put_file, path)
-        for existing in await ctx.store.list_datasets():
-            if existing.blob_hash == blob_hash:
-                return IngestResult(skipped_duplicates=1, datasets=[existing])
+        if existing := await ctx.store.get_dataset_by_blob(blob_hash):
+            await ctx.store.link_project_source(ctx.project_id, existing.id)
+            return IngestResult(skipped_duplicates=1, datasets=[existing])
         base = sanitize_table_name(params.name or Path(display).stem)
         name, n = base, 2
         while await ctx.store.get_dataset_by_name(name) is not None:
@@ -63,7 +63,7 @@ class LocalDatasetIngestor:
             ingested_at=utcnow(),
             metadata={"format": fmt},
         )
-        await ctx.store.add_dataset(dataset)
+        await ctx.store.add_dataset(dataset, project_id=ctx.project_id)
         return IngestResult(datasets=[dataset])
 
 

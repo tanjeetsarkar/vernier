@@ -4,8 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
+from omni_bi.harness.dispatch import ToolDispatcher
+from omni_bi.harness.events import EventBus
+from omni_bi.models import Run, RunBudget, new_id, utcnow
 from omni_bi.net.search import SearchResult
 from omni_bi.plugins.protocols import PluginContext, ToolResult
+from omni_bi.plugins.tools.record_decision import record_decision_source_yield
 from omni_bi.services import Services, WebPolicy
 from tests.conftest import FIXTURES
 from tests.helpers import FakeSearch, Route, html_page
@@ -123,3 +129,66 @@ async def test_web_fetch_blocks_private_destinations(services: Services) -> None
     ctx.observed_urls.add("http://169.254.169.254/latest")
     result = await call(services, ctx, "web_fetch", {"url": "http://169.254.169.254/latest"})
     assert not result.ok and "blocked" in (result.error or "")
+
+
+async def test_actual_web_outcomes_and_persisted_decision_yield(
+    services: Services, fake_search: FakeSearch, fetch_routes: dict[str, Route]
+) -> None:
+    link = "https://news.example.com/public-path?token=not-a-real-secret"
+    blocked = "https://news.example.com/subscribers-only"
+    fake_search._results = [SearchResult(title="Report", url=link)]
+    fetch_routes[link] = (200, {"content-type": "text/plain"}, b"The public archive is open.")
+    fetch_routes[blocked] = (402, {}, b"Subscription required")
+    thread = await services.store.create_thread("Research")
+    run = Run(
+        id=new_id("run"),
+        thread_id=thread.id,
+        prompt="public archive open",
+        budget=RunBudget(),
+        created_at=utcnow(),
+        updated_at=utcnow(),
+    )
+    await services.store.create_run(run)
+    ctx = services.context(run.id, web=WebPolicy(True, True))
+    assert not (await call(services, ctx, "web_fetch", {"url": link})).ok
+    assert await services.store.list_source_telemetry(ctx.project_id) == []
+    search = await call(services, ctx, "web_search", {"query": run.prompt})
+    ctx.observed_urls.update([*search.leads, blocked])
+    fetched = await call(services, ctx, "web_fetch", {"url": link})
+    assert fetched.ok
+    assert (await call(services, ctx, "web_fetch", {"url": blocked})).data["blocked_source_id"]
+    ctx.observed_ids.update(fetched.citations)
+    result = await call(
+        services,
+        ctx,
+        "record_decision",
+        {
+            "title": "Open archive",
+            "recommendation": "Use it",
+            "rationale": "The archive reports that it is open",
+            "confidence": "high",
+            "evidence_ids": fetched.citations * 2,
+        },
+    )
+    assert result.decision is not None
+    await record_decision_source_yield(ctx, result.decision)
+    assert all(
+        source.cited_in_decisions == 0
+        for source in await services.store.list_source_telemetry(ctx.project_id)
+    )
+
+    dispatcher = ToolDispatcher(
+        services.registry, services.store, EventBus(services.store), ctx, timeout_seconds=5
+    )
+    await dispatcher.absorb(result, {"content": ""})
+    await record_decision_source_yield(ctx, result.decision)
+    sources = {
+        item.source_key: item for item in await services.store.list_source_telemetry(ctx.project_id)
+    }
+    provider, domain = sources["provider:fake"], sources["domain:news.example.com"]
+    assert (domain.total_calls, domain.success_calls, domain.blocked_calls) == (2, 1, 1)
+    assert domain.cited_in_decisions == provider.cited_in_decisions == 1
+    assert domain.reliability_score == pytest.approx(0.5)
+    assert provider.reliability_score == pytest.approx(1)
+    assert "not-a-real-secret" not in domain.model_dump_json()
+    assert "public-path" not in domain.model_dump_json()

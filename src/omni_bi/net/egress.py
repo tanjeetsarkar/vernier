@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 import httpx
@@ -77,6 +77,7 @@ class FetchResult:
     content_type: str
     body: bytes
     redirects: list[str] = field(default_factory=list)
+    headers: httpx.Headers = field(default_factory=httpx.Headers)
 
     @property
     def text(self) -> str:
@@ -105,28 +106,49 @@ class SafeFetcher:
     async def fetch(self, url: str) -> FetchResult:
         redirects: list[str] = []
         current = url
-        async with httpx.AsyncClient(
-            transport=self.transport,
-            timeout=self.timeout_seconds,
-            follow_redirects=False,
-            headers={"User-Agent": USER_AGENT},
-        ) as client:
-            for _ in range(MAX_REDIRECTS + 1):
-                target = await self.validate(current)
-                async with client.stream("GET", target) as response:
-                    if response.is_redirect and "location" in response.headers:
-                        current = str(target.join(response.headers["location"]))
-                        redirects.append(current)
-                        continue
-                    body = await self._read_capped(response)
-                    return FetchResult(
-                        url=str(target),
-                        status_code=response.status_code,
-                        content_type=response.headers.get("content-type", ""),
-                        body=body,
-                        redirects=redirects,
-                    )
+        for _ in range(MAX_REDIRECTS + 1):
+            result = await self.request_once(current, read_redirect_body=False)
+            if target := redirect_url(result):
+                current = target
+                redirects.append(current)
+                continue
+            result.redirects = redirects
+            return result
         raise EgressError(f"too many redirects (>{MAX_REDIRECTS})")
+
+    async def request_once(
+        self,
+        url: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        payload: object = None,
+        read_redirect_body: bool = True,
+    ) -> FetchResult:
+        target = await self.validate(url)
+        async with (
+            httpx.AsyncClient(
+                transport=self.transport,
+                timeout=self.timeout_seconds,
+                follow_redirects=False,
+                trust_env=False,
+                headers={"User-Agent": USER_AGENT},
+            ) as client,
+            client.stream(
+                "GET" if payload is None else "POST", target, headers=headers, json=payload
+            ) as response,
+        ):
+            body = (
+                b""
+                if response.has_redirect_location and not read_redirect_body
+                else await self._read_capped(response)
+            )
+            return FetchResult(
+                url=str(target),
+                status_code=response.status_code,
+                content_type=response.headers.get("content-type", ""),
+                body=body,
+                headers=response.headers,
+            )
 
     async def post_json(self, url: str, payload: object) -> int:
         target = await self.validate(url)
@@ -145,3 +167,10 @@ class SafeFetcher:
                 raise EgressError(f"response exceeds {self.max_bytes} bytes")
             chunks.append(chunk)
         return b"".join(chunks)
+
+
+def redirect_url(result: FetchResult) -> str | None:
+    location = result.headers.get("location")
+    if result.status_code not in {301, 302, 303, 307, 308} or not location:
+        return None
+    return str(httpx.URL(result.url).join(location))

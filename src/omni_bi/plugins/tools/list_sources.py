@@ -25,13 +25,13 @@ class ListSourcesTool(ToolBase):
     activity_label = "Listing workspace sources"
 
     async def execute(self, ctx: PluginContext, params: ListSourcesInput) -> ToolResult:
-        datasets = await ctx.store.list_datasets()
+        datasets = await ctx.store.list_datasets(project_id=ctx.project_id)
         docs = (
-            await ctx.store.list_documents(limit=params.document_limit)
+            await ctx.store.list_documents(limit=params.document_limit, project_id=ctx.project_id)
             if params.include_documents
             else []
         )
-        total_docs = await ctx.store.count_documents()
+        total_docs = await ctx.store.count_documents(project_id=ctx.project_id)
         data = {
             "datasets": [
                 {

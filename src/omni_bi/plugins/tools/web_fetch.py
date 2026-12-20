@@ -6,18 +6,22 @@ To prevent data exfiltration through URLs, only URLs that appeared in the user's
 
 from __future__ import annotations
 
-import asyncio
+import logging
+from time import monotonic
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from omni_bi.knowledge import persist_documents
 from omni_bi.models import ActivityDetail
+from omni_bi.net.acquisition import Acquired, AcquisitionError
 from omni_bi.net.egress import EgressError
-from omni_bi.plugins.ingestors.web_url import page_to_document
 from omni_bi.plugins.protocols import PluginContext, ToolBase, ToolResult
+from omni_bi.source_acquisition import acquired_document, block_message, record_block
+from omni_bi.telemetry import SourceOutcome, domain_source_key, observe_source_call
 
 EXCERPT_CHARS = 3_000
+log = logging.getLogger(__name__)
 
 
 class WebFetchInput(BaseModel):
@@ -48,23 +52,63 @@ class WebFetchTool(ToolBase):
                 "URL was not observed in this run (only question/search-result URLs may be fetched)"
             )
             return ToolResult(ok=False, error=reason, summary="Fetch refused")
+        started = monotonic()
+        key = domain_source_key(params.url)
+        outcome: SourceOutcome = "failure"
         try:
-            fetched = await ctx.fetcher.fetch(params.url)
-        except EgressError as exc:
-            return ToolResult(
-                ok=False, error=f"blocked: {exc}", summary="Fetch blocked by egress policy"
+            try:
+                result = await ctx.acquisition.acquire(params.url)
+            except EgressError as exc:
+                outcome = "blocked"
+                return ToolResult(
+                    ok=False, error=f"blocked: {exc}", summary="Fetch blocked by egress policy"
+                )
+            except AcquisitionError as exc:
+                return ToolResult(ok=False, error=str(exc), summary="Fetch failed")
+            key = domain_source_key(result.snapshot.url) or key
+            if result.blocked:
+                outcome = "blocked"
+                block = await record_block(ctx, params.url, result)
+                return ToolResult(
+                    ok=False,
+                    error=block_message(block),
+                    summary="Source blocked",
+                    details=[ActivityDetail(label=block.id, value=block.reason)],
+                    data={"blocked_source_id": block.id, "ui_state": block.ui_state},
+                )
+            output = await self._store_document(ctx, result, params.url, key)
+            if output.ok:
+                outcome = "success"
+            return output
+        finally:
+            await observe_source_call(
+                ctx.telemetry, ctx.project_id, key, outcome, started, run_id=ctx.run_id
             )
-        if fetched.status_code >= 400:
-            return ToolResult(ok=False, error=f"HTTP {fetched.status_code}", summary="Fetch failed")
-        doc = page_to_document(fetched, self.name)
-        doc.metadata["raw_blob"] = await asyncio.to_thread(ctx.blobs.put_bytes, fetched.body)
+
+    async def _store_document(
+        self, ctx: PluginContext, result: Acquired, requested_url: str, key: str | None
+    ) -> ToolResult:
+        if not result.text.strip():
+            return ToolResult(
+                ok=False, error="no readable text in public page", summary="Fetch failed"
+            )
+        doc = await acquired_document(ctx, result, self.name)
         inserted, _, _ = await persist_documents(ctx, [doc])
-        stored = inserted[0] if inserted else doc
-        if not inserted:
-            hits = await ctx.store.search_documents(doc.title, None, 3)
-            existing = next((h for h in hits if h.source_uri == doc.source_uri), None)
-            if existing:
-                stored = doc.model_copy(update={"id": existing.doc_id})
+        stored = (
+            inserted[0]
+            if inserted
+            else await ctx.store.get_document_by_hash(doc.content_hash, project_id=ctx.project_id)
+        )
+        if stored is None:
+            return ToolResult(
+                ok=False, error="document is no longer linked", summary="Fetch not saved"
+            )
+        source_keys = {k for k in (key, ctx.search_lead_sources.get(requested_url)) if k}
+        if ctx.telemetry is not None and source_keys:
+            try:
+                await ctx.telemetry.attach_source_evidence(ctx.project_id, stored.id, source_keys)
+            except Exception as exc:
+                log.warning("Source evidence attribution failed (%s)", type(exc).__name__)
         return ToolResult(
             ok=True,
             data={

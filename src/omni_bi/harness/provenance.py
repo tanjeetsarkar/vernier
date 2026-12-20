@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from omni_bi.models import CitedPassage, ExecutionProvenance, UncertaintyFlag, utcnow
 from omni_bi.plugins.protocols import ToolResult
+from omni_bi.project_models import DEFAULT_PROJECT_ID
 from omni_bi.redact import redact_text
 from omni_bi.store.base import MetadataStore
 
@@ -48,8 +49,15 @@ def _rows_snippet(columns: list[str], rows: list[list[Any]]) -> str:
 
 
 class ProvenanceCollector:
-    def __init__(self, store: MetadataStore, seed: ExecutionProvenance | None = None) -> None:
+    def __init__(
+        self,
+        store: MetadataStore,
+        seed: ExecutionProvenance | None = None,
+        *,
+        project_id: str = DEFAULT_PROJECT_ID,
+    ) -> None:
         self.store = store
+        self.project_id = project_id
         self.prov = seed.model_copy(deep=True) if seed else ExecutionProvenance()
         self._passages: dict[str, CitedPassage] = {p.source_id: p for p in self.prov.passages}
 
@@ -98,7 +106,7 @@ class ProvenanceCollector:
             self._flag("partial_coverage")
         snippet = _rows_snippet(list(data.get("columns") or []), list(data.get("rows") or []))
         for ref in data.get("datasets") or []:
-            ds = await self.store.get_dataset(str(ref.get("id")))
+            ds = await self.store.get_dataset(str(ref.get("id")), project_id=self.project_id)
             if ds is not None:
                 self._passage(ds.id, ds.name, ds.source_uri, ds.ingested_at, snippet)
 
@@ -107,7 +115,7 @@ class ProvenanceCollector:
         if not hits:
             self._flag("low_confidence")
         for hit in hits:
-            doc = await self.store.get_document(str(hit.get("doc_id")))
+            doc = await self.store.get_document(str(hit.get("doc_id")), project_id=self.project_id)
             if doc is None:
                 continue
             excerpt = _excerpt(str(hit.get("snippet") or "").replace("**", ""))
@@ -121,7 +129,7 @@ class ProvenanceCollector:
             self._flag("source_blocked")
             return
         doc_id = str(data.get("doc_id"))
-        doc = await self.store.get_document(doc_id)
+        doc = await self.store.get_document(doc_id, project_id=self.project_id)
         ingested = doc.ingested_at if doc else utcnow()
         self._passage(
             doc_id, str(data.get("title") or ""), str(data.get("url") or ""), ingested, excerpt
@@ -138,7 +146,9 @@ class ProvenanceCollector:
             flags.append("stale_source")
         total = 0
         for source_id in freshness:
-            if source_id.startswith("ds_") and (ds := await self.store.get_dataset(source_id)):
+            if source_id.startswith("ds_") and (
+                ds := await self.store.get_dataset(source_id, project_id=self.project_id)
+            ):
                 total += ds.row_count
         return self.prov.model_copy(
             update={

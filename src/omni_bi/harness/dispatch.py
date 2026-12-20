@@ -26,6 +26,7 @@ from omni_bi.models import (
 )
 from omni_bi.plugins.protocols import Action, PluginContext, Tool, ToolResult
 from omni_bi.plugins.registry import PluginRegistry
+from omni_bi.plugins.tools.record_decision import record_decision_source_yield
 from omni_bi.redact import redact_text
 from omni_bi.store.base import MetadataStore
 
@@ -54,7 +55,7 @@ class ToolDispatcher:
         self.timeout_seconds = timeout_seconds
         self.run_id = ctx.run_id or ""
         self.recorder = StepRecorder(bus, self.run_id)
-        self.provenance = ProvenanceCollector(store, provenance)
+        self.provenance = ProvenanceCollector(store, provenance, project_id=ctx.project_id)
 
     def resolve(
         self, name: str, arguments: str, offered: set[str]
@@ -156,7 +157,8 @@ class ToolDispatcher:
                     summary=summary,
                     details=details,
                     citations=result.citations,
-                ),
+                    sql_failure=result.sql_failure if name == "duckdb_sql" else None,
+                ).model_dump(exclude_none=True),
             )
             step.status = "skipped" if result.skipped else ("ok" if result.ok else "error")
             step.summary = summary
@@ -172,6 +174,7 @@ class ToolDispatcher:
             await self.bus.publish(self.run_id, "view_spec", view)
         if result.decision is not None:
             await self.store.add_decision(result.decision)
+            await record_decision_source_yield(self.ctx, result.decision)
             await self.bus.publish(
                 self.run_id,
                 "decision_created",
