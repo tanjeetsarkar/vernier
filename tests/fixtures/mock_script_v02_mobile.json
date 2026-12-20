@@ -1,0 +1,656 @@
+[
+ {
+  "content": "Checking the glossary for the revenue metric, then measuring and looking for causes.",
+  "tool_calls": [
+   {
+    "name": "lookup_semantic",
+    "arguments": {
+     "query": "net revenue"
+    }
+   },
+   {
+    "name": "duckdb_sql",
+    "arguments": {
+     "sql": "SELECT region, SUM(revenue) FILTER (WHERE month BETWEEN DATE '2024-04-01' AND DATE '2024-06-30') AS q2_net_revenue, SUM(revenue) FILTER (WHERE month BETWEEN DATE '2024-07-01' AND DATE '2024-09-30') AS q3_net_revenue FROM sample_sales GROUP BY region ORDER BY region",
+     "purpose": "Q2 vs Q3 net_revenue by region (endorsed metric)"
+    }
+   },
+   {
+    "name": "doc_search",
+    "arguments": {
+     "query": "Acme Logistics port strike Northeast"
+    }
+   }
+  ]
+ },
+ {
+  "tool_calls": [
+   {
+    "name": "create_view",
+    "arguments": {
+     "kind": "kpi_strip",
+     "title": "Q3 at a glance",
+     "source_ids": [
+      "{{ds:sample_sales}}"
+     ],
+     "params": {
+      "items": [
+       {
+        "label": "Northeast Q3 net revenue",
+        "value": "$279.7K",
+        "raw_value": 279672,
+        "delta_label": "-24.6% vs Q2",
+        "status": "negative",
+        "sparkline": [
+         114000,
+         116400,
+         120000,
+         122400,
+         123600,
+         124800,
+         98280,
+         89040,
+         92352.0,
+         123600,
+         129600,
+         134400
+        ],
+        "meaning": "Only region that fell in Q3"
+       },
+       {
+        "label": "West Q3 net revenue",
+        "value": "$409.5K",
+        "raw_value": 409500,
+        "delta_label": "+1.9% vs Q2",
+        "status": "positive"
+       },
+       {
+        "label": "Southeast Q3 net revenue",
+        "value": "$299.3K",
+        "raw_value": 299250,
+        "delta_label": "+1.9% vs Q2",
+        "status": "positive"
+       },
+       {
+        "label": "Full-year net revenue",
+        "value": "$5.27M",
+        "raw_value": 5266542,
+        "status": "neutral"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "name": "create_view",
+    "arguments": {
+     "kind": "chart",
+     "title": "Monthly revenue by region and product",
+     "source_ids": [
+      "{{ds:sample_sales}}"
+     ],
+     "params": {
+      "chart_type": "line",
+      "categories": [
+       "Jan",
+       "Feb",
+       "Mar",
+       "Apr",
+       "May",
+       "Jun",
+       "Jul",
+       "Aug",
+       "Sep",
+       "Oct",
+       "Nov",
+       "Dec"
+      ],
+      "x_label": "Month",
+      "y_label": "USD",
+      "series": [
+       {
+        "name": "Midwest Gadgets",
+        "values": [
+         33440,
+         34144,
+         35200,
+         35904,
+         36256,
+         36608,
+         36960,
+         37312,
+         36608,
+         36256,
+         38016,
+         39424
+        ]
+       },
+       {
+        "name": "Midwest Widgets",
+        "values": [
+         50160,
+         51216,
+         52800,
+         53856,
+         54384,
+         54912,
+         55440,
+         55968,
+         54912,
+         54384,
+         57024,
+         59136
+        ]
+       },
+       {
+        "name": "Northeast Gadgets",
+        "values": [
+         45600,
+         46560,
+         48000,
+         48960,
+         49440,
+         49920,
+         39312,
+         35616,
+         36940.8,
+         49440,
+         51840,
+         53760
+        ]
+       },
+       {
+        "name": "Northeast Widgets",
+        "values": [
+         68400,
+         69840,
+         72000,
+         73440,
+         74160,
+         74880,
+         58968,
+         53424,
+         55411.2,
+         74160,
+         77760,
+         80640
+        ]
+       },
+       {
+        "name": "Southeast Gadgets",
+        "values": [
+         36100,
+         36860,
+         38000,
+         38760,
+         39140,
+         39520,
+         39900,
+         40280,
+         39520,
+         39140,
+         41040,
+         42560
+        ]
+       },
+       {
+        "name": "Southeast Widgets",
+        "values": [
+         54150,
+         55290,
+         57000,
+         58140,
+         58710,
+         59280,
+         59850,
+         60420,
+         59280,
+         58710,
+         61560,
+         63840
+        ]
+       },
+       {
+        "name": "West Gadgets",
+        "values": [
+         49400,
+         50440,
+         52000,
+         53040,
+         53560,
+         54080,
+         54600,
+         55120,
+         54080,
+         53560,
+         56160,
+         58240
+        ]
+       },
+       {
+        "name": "West Widgets",
+        "values": [
+         74100,
+         75660,
+         78000,
+         79560,
+         80340,
+         81120,
+         81900,
+         82680,
+         81120,
+         80340,
+         84240,
+         87360
+        ]
+       }
+      ]
+     }
+    }
+   },
+   {
+    "name": "create_view",
+    "arguments": {
+     "kind": "anomaly_card",
+     "title": "Northeast Q3 dip",
+     "source_ids": [
+      "{{ds:sample_sales}}",
+      "{{doc:Port strike}}"
+     ],
+     "params": {
+      "headline": "Northeast revenue fell 24.6% in Q3",
+      "explanation": "Every other region grew slightly. The dip starts in July, when the Acme Logistics port strike began, and recovers in October.",
+      "severity": "critical",
+      "metric_label": "Northeast Q3 net revenue",
+      "observed_value": "$279.7K",
+      "expected_range": "$365K-$375K",
+      "sparkline": [
+       114000,
+       116400,
+       120000,
+       122400,
+       123600,
+       124800,
+       98280,
+       89040,
+       92352.0,
+       123600,
+       129600,
+       134400
+      ],
+      "suggested_prompt": "Which Northeast customers were hit hardest by the strike?"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "tool_calls": [
+   {
+    "name": "create_view",
+    "arguments": {
+     "kind": "table",
+     "title": "Northeast Q3 sales lines",
+     "source_ids": [
+      "{{ds:sample_sales}}"
+     ],
+     "params": {
+      "columns": [
+       "month",
+       "region",
+       "product",
+       "supplier",
+       "revenue",
+       "units"
+      ],
+      "rows": [
+       [
+        "2024-07",
+        "Northeast",
+        "Gadgets",
+        "Acme Logistics",
+        39312.0,
+        982
+       ],
+       [
+        "2024-07",
+        "Northeast",
+        "Widgets",
+        "Acme Logistics",
+        58968.0,
+        2358
+       ],
+       [
+        "2024-08",
+        "Northeast",
+        "Gadgets",
+        "Acme Logistics",
+        35616.0,
+        890
+       ],
+       [
+        "2024-08",
+        "Northeast",
+        "Widgets",
+        "Acme Logistics",
+        53424.0,
+        2136
+       ],
+       [
+        "2024-09",
+        "Northeast",
+        "Gadgets",
+        "Acme Logistics",
+        36940.8,
+        923
+       ],
+       [
+        "2024-09",
+        "Northeast",
+        "Widgets",
+        "Acme Logistics",
+        55411.2,
+        2216
+       ]
+      ]
+     }
+    }
+   },
+   {
+    "name": "create_view",
+    "arguments": {
+     "kind": "graph",
+     "title": "Who is connected to the dip",
+     "source_ids": [
+      "{{ds:sample_sales}}",
+      "{{doc:Port strike}}"
+     ],
+     "params": {
+      "nodes": [
+       {
+        "id": "acme",
+        "label": "Acme Logistics",
+        "type": "supplier"
+       },
+       {
+        "id": "ne",
+        "label": "Northeast",
+        "type": "region"
+       },
+       {
+        "id": "strike",
+        "label": "Port strike",
+        "type": "event"
+       },
+       {
+        "id": "widgets",
+        "label": "Widgets",
+        "type": "product"
+       },
+       {
+        "id": "gadgets",
+        "label": "Gadgets",
+        "type": "product"
+       },
+       {
+        "id": "gulf",
+        "label": "Gulf Freight",
+        "type": "supplier"
+       }
+      ],
+      "edges": [
+       {
+        "source": "acme",
+        "target": "ne",
+        "label": "ships to"
+       },
+       {
+        "source": "strike",
+        "target": "acme",
+        "label": "disrupts"
+       },
+       {
+        "source": "acme",
+        "target": "widgets",
+        "label": "carries"
+       },
+       {
+        "source": "acme",
+        "target": "gadgets",
+        "label": "carries"
+       },
+       {
+        "source": "gulf",
+        "target": "widgets",
+        "label": "carries"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "name": "create_view",
+    "arguments": {
+     "kind": "card_list",
+     "title": "Carriers",
+     "source_ids": [
+      "{{ds:sample_sales}}"
+     ],
+     "params": {
+      "items": [
+       {
+        "id": "acme",
+        "title": "Acme Logistics",
+        "subtitle": "Northeast",
+        "status_label": "Disrupted",
+        "status_tone": "negative",
+        "primary_fields": {
+         "Q3 revenue": "$279.7K",
+         "vs Q2": "-24.6%"
+        },
+        "detail_fields": {
+         "Q2 revenue": "$370.8K",
+         "Full year": "$1.39M",
+         "Products": "Widgets, Gadgets"
+        },
+        "source_ids": [
+         "{{ds:sample_sales}}"
+        ]
+       },
+       {
+        "id": "gulf",
+        "title": "Gulf Freight",
+        "subtitle": "Southeast",
+        "status_label": "Stable",
+        "status_tone": "positive",
+        "primary_fields": {
+         "Q3 revenue": "$299.3K",
+         "vs Q2": "+1.9%"
+        },
+        "detail_fields": {
+         "Q2 revenue": "$293.6K",
+         "Full year": "$1.18M"
+        },
+        "source_ids": [
+         "{{ds:sample_sales}}"
+        ]
+       },
+       {
+        "id": "pacific",
+        "title": "Pacific Cargo",
+        "subtitle": "West",
+        "status_label": "Stable",
+        "status_tone": "positive",
+        "primary_fields": {
+         "Q3 revenue": "$409.5K",
+         "vs Q2": "+1.9%"
+        },
+        "detail_fields": {
+         "Q2 revenue": "$401.7K",
+         "Full year": "$1.61M"
+        },
+        "source_ids": [
+         "{{ds:sample_sales}}"
+        ]
+       }
+      ]
+     }
+    }
+   },
+   {
+    "name": "create_view",
+    "arguments": {
+     "kind": "comparison_matrix",
+     "title": "Acme vs a secondary carrier",
+     "source_ids": [
+      "{{ds:sample_sales}}",
+      "{{doc:Port strike}}"
+     ],
+     "params": {
+      "entities": [
+       "Acme Logistics",
+       "Gulf Freight"
+      ],
+      "groups": [
+       {
+        "group": "Performance",
+        "rows": [
+         {
+          "label": "Q3 revenue carried",
+          "values": [
+           "$279.7K",
+           "$299.3K"
+          ],
+          "winner_idx": 1
+         },
+         {
+          "label": "Q3 vs Q2",
+          "values": [
+           "-24.6%",
+           "+1.9%"
+          ],
+          "winner_idx": 1
+         }
+        ]
+       },
+       {
+        "group": "Risk",
+        "rows": [
+         {
+          "label": "Exposed to port strike",
+          "values": [
+           "Yes",
+           "No"
+          ],
+          "winner_idx": 1
+         },
+         {
+          "label": "Northeast coverage today",
+          "values": [
+           "Full",
+           "None"
+          ],
+          "winner_idx": 0
+         }
+        ]
+       }
+      ]
+     }
+    }
+   },
+   {
+    "name": "create_view",
+    "arguments": {
+     "kind": "ego_explorer",
+     "title": "Acme Logistics at a glance",
+     "source_ids": [
+      "{{ds:sample_sales}}",
+      "{{doc:Port strike}}"
+     ],
+     "params": {
+      "focal_entity_id": "acme",
+      "focal_name": "Acme Logistics",
+      "focal_type": "supplier",
+      "focal_summary": "Sole Northeast carrier; hit by the July port strike.",
+      "neighbors": [
+       {
+        "entity_id": "ne",
+        "name": "Northeast",
+        "entity_type": "region",
+        "relation": "ships to"
+       },
+       {
+        "entity_id": "strike",
+        "name": "Port strike",
+        "entity_type": "event",
+        "relation": "disrupted by",
+        "direction": "inbound",
+        "evidence_doc_ids": [
+         "{{doc:Port strike}}"
+        ]
+       },
+       {
+        "entity_id": "widgets",
+        "name": "Widgets",
+        "entity_type": "product",
+        "relation": "carries"
+       },
+       {
+        "entity_id": "gadgets",
+        "name": "Gadgets",
+        "entity_type": "product",
+        "relation": "carries"
+       }
+      ]
+     }
+    }
+   }
+  ]
+ },
+ {
+  "tool_calls": [
+   {
+    "name": "record_decision",
+    "arguments": {
+     "title": "Add a secondary Northeast carrier",
+     "recommendation": "Move 30% of Northeast volume to Gulf Freight for Q4.",
+     "rationale": "Measured: Northeast net revenue fell 24.6% in Q3 while other regions grew. Explanation (hypothesis): the Acme Logistics port strike delayed deliveries.",
+     "confidence": "medium",
+     "assumptions": [
+      "Gulf Freight can absorb the extra volume"
+     ],
+     "options": [
+      {
+       "label": "Secondary carrier",
+       "pros": [
+        "Resilience"
+       ],
+       "cons": [
+        "Higher cost"
+       ]
+      }
+     ],
+     "evidence_ids": [
+      "{{ds:sample_sales}}",
+      "{{doc:Port strike}}",
+      "{{viz:last}}"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "tool_calls": [
+   {
+    "name": "export_report",
+    "arguments": {
+     "decision_id": "{{dec:last}}",
+     "format": "md"
+    }
+   }
+  ]
+ },
+ {
+  "content": "Northeast net revenue fell 24.6% in Q3 while every other region grew [{{ds:sample_sales}}]. The timing matches the Acme Logistics port strike [{{doc:Port strike}}]. I recommend adding Gulf Freight as a secondary Northeast carrier; the decision is recorded and exported."
+ }
+]

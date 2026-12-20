@@ -45,6 +45,8 @@ describe('timeline reducer', () => {
     expect(done.decisions[0].evidenceIds.length).toBeGreaterThan(0)
     expect(new Set(done.citations.map((c) => c.kind))).toEqual(new Set(['dataset', 'document']))
     expect(done.unverifiedIds).toEqual([])
+    expect(done.provenance?.sql_queries.length).toBe(1)
+    expect(done.provenance?.passages.map((p) => p.source_id)).toEqual(done.citations.map((c) => c.id))
   })
 
   it('ignores replayed events so reconnects are idempotent', () => {

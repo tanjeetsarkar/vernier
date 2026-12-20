@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { api } from '../api/client'
 import type { Thread } from '../api/types'
+import { EmptyThreadHome } from './EmptyThreadHome'
 import { RunCard, type RunSummary } from './RunCard'
 
 export interface RunEntry {
@@ -11,21 +12,29 @@ export interface RunEntry {
 
 interface Props {
   runs: RunEntry[]
+  /** Changes when sources change, so the empty-thread digest refreshes. */
+  sourcesKey: string
   selectedRun: string | null
   onSelect: (runId: string) => void
   onStarted: (run: RunEntry) => void
   onUpdate: (runId: string, summary: RunSummary) => void
+  /** Prefills the prompt box (e.g. an anomaly card's follow-up); a new nonce re-applies it. */
+  draft?: { text: string; nonce: number }
 }
 
-const EXAMPLES = [
-  'Why did Q3 revenue dip in the Northeast region, visualize the monthly trend, and recommend whether to shift supplier allocation?',
-  'Which region had the highest revenue in 2024? Show a table.',
-]
-
 /** Ask questions; each question becomes a run with its own live activity timeline. */
-export function ThreadChat({ runs, selectedRun, onSelect, onStarted, onUpdate }: Props) {
+export function ThreadChat({ runs, sourcesKey, selectedRun, onSelect, onStarted, onUpdate, draft }: Props) {
   const [thread, setThread] = useState<Thread | null>(null)
-  const [prompt, setPrompt] = useState('')
+  const [prompt, setPrompt] = useState(draft?.text ?? '')
+  const [draftNonce, setDraftNonce] = useState(draft?.nonce)
+  const input = useRef<HTMLTextAreaElement>(null)
+  if (draft && draft.nonce !== draftNonce) {
+    setDraftNonce(draft.nonce)
+    setPrompt(draft.text)
+  }
+  useEffect(() => {
+    if (draftNonce !== undefined) input.current?.focus()
+  }, [draftNonce])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -50,22 +59,7 @@ export function ThreadChat({ runs, selectedRun, onSelect, onStarted, onUpdate }:
   return (
     <section className="flex h-full flex-col" data-testid="thread-chat">
       <div className="flex-1 space-y-4 overflow-y-auto pb-4">
-        {!runs.length && (
-          <div className="rounded-xl border border-dashed border-slate-300 p-6 text-sm text-slate-500">
-            <p className="font-medium text-slate-700">Ask a business question.</p>
-            <p className="mt-1">
-              The app decides where to look — your datasets, ingested documents, or (if you allow it) the public
-              web — and shows every step it takes, live.
-            </p>
-            <div className="mt-3 space-y-1">
-              {EXAMPLES.map((example) => (
-                <button key={example} type="button" className="block text-left text-sky-700 hover:underline" onClick={() => setPrompt(example)}>
-                  → {example}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+        {!runs.length && <EmptyThreadHome refreshKey={sourcesKey} busy={busy} onAsk={(text) => void ask(text)} />}
         {runs.map((run) => (
           <RunCard
             key={run.id}
@@ -85,6 +79,7 @@ export function ThreadChat({ runs, selectedRun, onSelect, onStarted, onUpdate }:
         }}
       >
         <textarea
+          ref={input}
           className="min-h-[3rem] flex-1 resize-y rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-400 focus:outline-none"
           placeholder="Ask about your data, documents, or the market…"
           value={prompt}

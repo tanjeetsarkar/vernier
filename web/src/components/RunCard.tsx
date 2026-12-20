@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react'
 
+import { api } from '../api/client'
 import type { Citation, ViewSpec } from '../api/types'
 import { activeStep } from '../lib/timeline'
 import { useRun } from '../lib/useRun'
 import { ActivityTimeline } from './ActivityTimeline'
 import { CitedMarkdown } from './CitedMarkdown'
+import { FreshnessStrip } from './FreshnessStrip'
+import { SEMANTIC_CHANGED } from './SemanticPanel'
+import { TrustDrawer } from './TrustDrawer'
 
 const STATUS_STYLE: Record<string, string> = {
   queued: 'bg-slate-100 text-slate-600',
@@ -19,6 +23,7 @@ export interface RunSummary {
   views: ViewSpec[]
   citations: Citation[]
   decisions: number
+  pendingApproval: boolean
 }
 
 interface CardProps {
@@ -34,10 +39,29 @@ export function RunCard({ runId, prompt, selected, onSelect, onUpdate }: CardPro
   const { state, decide, cancel } = useRun(runId)
   const now = activeStep(state)
   const [showSteps, setShowSteps] = useState(true)
+  const [endorsed, setEndorsed] = useState<{ ok: boolean; text: string } | null>(null)
+  const canEndorse =
+    state.status === 'completed' &&
+    state.items.some((i) => i.type === 'step' && i.tool === 'duckdb_sql' && i.status === 'ok')
+
+  const endorse = async () => {
+    try {
+      const entry = await api.endorseRun(runId)
+      setEndorsed({ ok: true, text: `Saved as endorsed query “${entry.name}”` })
+      window.dispatchEvent(new Event(SEMANTIC_CHANGED))
+    } catch (e) {
+      setEndorsed({ ok: false, text: e instanceof Error ? e.message : String(e) })
+    }
+  }
 
   useEffect(() => {
-    onUpdate(runId, { views: state.views, citations: state.citations, decisions: state.decisions.length })
-  }, [runId, state.views, state.citations, state.decisions.length, onUpdate])
+    onUpdate(runId, {
+      views: state.views,
+      citations: state.citations,
+      decisions: state.decisions.length,
+      pendingApproval: state.pendingApprovalId !== null,
+    })
+  }, [runId, state.views, state.citations, state.decisions.length, state.pendingApprovalId, onUpdate])
 
   const live = state.status === 'running' || state.status === 'queued'
   return (
@@ -85,7 +109,44 @@ export function RunCard({ runId, prompt, selected, onSelect, onUpdate }: CardPro
       {state.answer !== null && (
         <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50/50 p-3" data-testid="final-answer">
           <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-emerald-700">Answer</div>
-          <CitedMarkdown text={state.answer} citations={state.citations} unverified={state.unverifiedIds} />
+          {state.provenance && (
+            <div className="mb-1.5">
+              <FreshnessStrip provenance={state.provenance} />
+            </div>
+          )}
+          <CitedMarkdown
+            text={state.answer}
+            citations={state.citations}
+            unverified={state.unverifiedIds}
+            provenance={state.provenance}
+          />
+          {state.provenance && (
+            <div className="mt-2">
+              <TrustDrawer provenance={state.provenance} title="How this answer was calculated" />
+            </div>
+          )}
+          {canEndorse && (
+            <div className="mt-2 flex items-center gap-2 border-t border-emerald-100 pt-2">
+              <button
+                type="button"
+                className="rounded border border-emerald-300 bg-white px-2 py-0.5 text-xs text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                disabled={endorsed?.ok === true}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  void endorse()
+                }}
+                data-testid="endorse-query"
+                title="Save this run's SQL as a trusted query the assistant will reuse"
+              >
+                ✓ Endorse Query
+              </button>
+              {endorsed && (
+                <span className={`text-xs ${endorsed.ok ? 'text-emerald-700' : 'text-rose-600'}`} data-testid="endorse-message">
+                  {endorsed.text}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       )}
       {state.error && state.status !== 'completed' && (

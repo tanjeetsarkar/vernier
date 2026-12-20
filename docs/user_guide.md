@@ -79,7 +79,7 @@ LLM_PROVIDER=mock OMNI_MOCK_SCRIPT=tests/fixtures/mock_script_northeast.json OMN
   uv run omni-bi serve
 ```
 
-Then ask the first example question shown in the chat panel. The demo script plays once per server start. Restart the server to replay it.
+Then type the scripted question: *Why did Q3 revenue dip in the Northeast region, visualize the monthly trend, and recommend whether to shift supplier allocation?* (any question, including a starter chip, plays the same scripted run). The demo script plays once per server start. Restart the server to replay it.
 
 ## 3. A tour of the workbench
 
@@ -90,13 +90,21 @@ The screen has a header and three panes:
 | Area | What it is for |
 | :--- | :--- |
 | **Header** | The model in use, the *Allow public web search* switch, and the API key (top right). |
-| **Left: Add data** | Upload files, add a web page or RSS feed, and browse datasets and documents. |
+| **Left: Sources / Glossary & Metrics** | Upload files, add a web page or RSS feed, and browse datasets and documents. The second tab holds your business definitions (see [§4](#teach-the-app-your-business-terms)). |
 | **Centre: investigation** | Ask questions. Each question becomes a *run card* with a live timeline and the final answer. |
 | **Right: Views / Decisions** | The charts, tables, graphs and briefs from your runs, and the audit log of recorded decisions. |
 
 ![Header with model, web-search switch and API key](images/workspace-bar.png)
 
 The text next to the web-search switch always explains the current policy, for example "No search provider configured…" or "Off: the app only looks at your workspace data and documents."
+
+### On a phone or narrow window
+Below 768px wide the three panes become tabs in a bar at the bottom of the screen: **Sources**, **Research** (the investigation), **Canvas** (views) and **Decisions**. A red badge on **Research** counts runs waiting for your approval, and one on **Canvas** counts views you have not looked at yet. Switching tabs never interrupts a run: the timeline keeps streaming in the background.
+
+![The Research tab on a phone, showing the auto-digest and starter questions](images/mobile-digest-home.png)
+![The Canvas tab on a phone, with a KPI strip and a chart readout](images/mobile-canvas.png)
+
+On the left, the **Research** tab before your first question shows the auto-digest and its starter questions. On the right, the **Canvas** tab after a run shows a KPI strip two-per-row and a chart. Tapping the chart puts the values for that month in the bar above it.
 
 ## 4. Adding data
 
@@ -110,10 +118,22 @@ Click **Upload CSV, Parquet, JSON, or RSS/Atom XML** and pick a file:
 | `.csv`, `.parquet`, `.json` | A **dataset** (a SQL table named after the file) | DuckDB (`data/analytics.duckdb`) |
 | `.xml`, `.rss`, `.atom` | One **document** per feed entry | SQLite with keyword and semantic search (`data/omni.db`) |
 
-The confirmation line under the box reports what was added, e.g. "Added 1 dataset(s)" or "Added 4 document(s), 2 duplicate(s) skipped". Re-uploading the same content never creates duplicates. Files larger than `UPLOAD_MAX_BYTES` (200 MB by default) are refused.
+The confirmation line under the box reports what was added, e.g. "Added 1 dataset(s)" or "Added 4 document(s), 2 duplicate(s) skipped". It also shows data-quality warnings, such as a column that is more than 10% empty. Re-uploading the same content never creates duplicates. Files larger than `UPLOAD_MAX_BYTES` (200 MB by default) are refused.
 
 ### Add a web page or RSS feed by URL
 Choose **Page** or **RSS** in the drop-down, paste a public `http(s)` URL and click **Add**. Pages are reduced to their main article text. Private and loopback addresses (for example `127.0.0.1`, `192.168.x.x` and cloud metadata IPs) are always blocked.
+
+### The auto-digest home
+
+![Auto-digest home with a KPI strip and starter questions](images/auto-digest-home.png)
+
+As soon as a source arrives, the empty thread stops being blank. The centre pane shows an **auto-digest** of your newest source and a row of **starter questions**:
+
+- **Dataset digest:** row and column counts, the date span, the main metric's total and average, the top category, and any columns that are more than 10% empty. Underneath is a **KPI strip** with the headline numbers (row count, total of the main metric with its last-month change, date span and completeness).
+- **Document digest:** length, publication date, source and two key sentences.
+- **Starter questions:** up to five one-click questions built from your actual column names and headlines. Each chip shows what it will use (*data*, *documents*, *data + documents* or *decision*). When you have both datasets and documents, cross-source questions such as "Did the news explain changes in revenue?" come first.
+
+Click a chip to ask it straight away; it starts a normal run. The digest is computed instantly with no model call. Set `OMNI_AUTO_DIGEST_LLM=true` to let the model reword the digest (it falls back to the plain version after 8 seconds or on any error). Re-ingesting a source replaces its digest.
 
 ### Inspect what you have
 - Click a **dataset** to see its column profile: name, type and value range. The app uses this profile to decide whether the dataset can answer a question.
@@ -121,16 +141,36 @@ Choose **Page** or **RSS** in the drop-down, paste a public `http(s)` URL and cl
 
 Every document and dataset keeps its provenance (source URI, ingestion time and content hash), so later answers can cite them.
 
+### Teach the app your business terms
+
+![Glossary & Metrics tab with a metric and an endorsed query](images/semantic-panel.png)
+
+Open the **Glossary & Metrics** tab in the left pane to record what your organisation means by its terms. Each entry has:
+
+| Field | Meaning |
+| :--- | :--- |
+| **Kind** | `Metric` (a formula such as `SUM(revenue)`), `Glossary` (a plain definition) or `Endorsed query` (a full, trusted SQL query). |
+| **Name** | A unique identifier, e.g. `net_revenue`. |
+| **What it means** | The definition in plain words. |
+| **Dataset**, **SQL expression or query** | Optional: where and how the metric is computed. |
+| **Synonyms** | Other words people use, e.g. `net sales, sales`. |
+| **endorsed** | Only endorsed entries are used by the assistant. Untick to keep an entry as a draft. |
+
+Click **+ New** to add an entry, **Edit** to change one, or **Delete** to remove it. Every question you ask includes the endorsed entries (sorted by name, up to about 4 KB). The assistant is told to prefer them over its own definitions. If you have more than fits, it searches the rest with the `lookup_semantic` tool.
+
+You can also save a good answer's SQL with one click: see **Endorse Query** in [§9](#9-answers-and-citations). To share definitions between workspaces, use `omni-bi semantic export` and `omni-bi semantic import` ([§14](#14-command-line-reference)).
+
 ## 5. Asking a question
 
 ![Typing a question](images/ask-question.png)
 
-Type into the box at the bottom of the centre pane and press **Enter** or click **Ask**. Use **Shift+Enter** for a new line. Click an example question to fill it in.
+Type into the box at the bottom of the centre pane and press **Enter** or click **Ask**. Use **Shift+Enter** for a new line. In a new thread you can also click a starter question (see [§4](#the-auto-digest-home)).
 
 **Tips for good questions**
 - **Name the measure and the slice:** "Q3 revenue in the Northeast" routes better than "how are we doing".
 - **Ask for the visual you want:** "…visualize the monthly trend" or "…show a table".
 - **Ask for a recommendation** if you want a recorded decision: "recommend whether to…".
+- **Ask follow-ups in the same conversation.** The assistant sees the last 3 completed answers of the conversation, so "now break that down by product" works.
 - **Ask about the outside world** ("latest news on…", "competitor…", "market…") only if you want public web search. It is used only when it is enabled (see [§11](#11-public-web-search-and-privacy)).
 
 ## 6. Watching the app work
@@ -190,16 +230,36 @@ Secrets and long values are redacted before they reach the timeline.
 
 ![A chart produced by a run](images/chart-view.png)
 
-Visuals appear in the **Views** tab as soon as they are created:
+Visuals appear in the **Views** tab (**Canvas** on a phone) as soon as they are created:
 
-| Kind | Rendered with | Typical use |
-| :--- | :--- | :--- |
-| `chart` | ECharts (bar, line, area, pie, scatter) | Trends and comparisons. |
-| `table` | Sortable data grid | Exact figures and rankings. |
-| `graph` | Interactive node-link diagram | Relationships, e.g. supplier → region → incident. |
-| `brief` | Markdown with citation badges | A short written summary with sources. |
+| Kind | Rendered with | Typical use | On a phone |
+| :--- | :--- | :--- | :--- |
+| `kpi_strip` | Up to 6 headline numbers with a change pill and a small trend line | "At a glance" figures. | Two per row. |
+| `chart` | ECharts (bar, line, area, pie, scatter) | Trends and comparisons. | Shorter chart; tap or drag across it and the bar above the chart shows that point's values. |
+| `anomaly_card` | Coloured edge by severity, observed vs expected, trend line | One flagged deviation and why it matters. | Same; tap **Ask: …** to put its follow-up question in the prompt box. |
+| `table` | Data grid with the first column pinned | Exact figures and rankings. | One card per row; tap a card to see every column. **Table view** switches to the grid (4 columns, pick others under **Columns**). |
+| `card_list` | One card per entity with a status pill and up to 3 key fields | Suppliers, customers, accounts. | Same; tap a card for all its fields and sources. |
+| `comparison_matrix` | Side-by-side table, best value per row highlighted green | Comparing 2–6 options. | Pick two options to compare; each group of rows folds open. |
+| `graph` | Interactive node-link diagram | Relationships, e.g. supplier → region → incident. | Opens as an ego explorer (below); **Open full canvas** shows the diagram. |
+| `ego_explorer` | One entity, its connections grouped by relation | "What is connected to X?" | Tap a connection to move to it; the trail at the top takes you back. |
+| `brief` | Markdown with citation badges | A short written summary with sources. | Same. |
 
 The "from N source(s)" note tells you how many pieces of evidence the view is built on. Views persist, and each one is linked from the decision it supports.
+
+![A table rendered as one card per row on a phone](images/mobile-table-cards.png)
+![An ego explorer centred on one entity on a phone](images/mobile-ego-explorer.png)
+
+On a phone a table becomes a list of cards (left), and a graph opens as an ego explorer centred on one entity (right).
+
+**Ego explorer.** Instead of a tangle of nodes, you see one entity in a dark-bordered card with its connections listed underneath, grouped by relation: "ships to →" for links going out and "← disrupts" for links coming in. A connection backed by documents shows how many. On a desktop, the **Ego view** button above a graph switches to this layout too.
+
+On a desktop the same run fills the canvas pane with every view kind side by side:
+
+![The desktop canvas with a KPI strip, a chart with legend chips and an anomaly card](images/v02-desktop-canvas.png)
+
+A comparison matrix puts the options in columns and highlights the best value in each row:
+
+![A comparison matrix of two carriers](images/comparison-matrix.png)
 
 ## 8. Approving actions
 
@@ -218,13 +278,42 @@ Exported briefs (`export_report`) are written to `data/exports/`.
 
 ## 9. Answers and citations
 
-![Final answer with citation badges](images/final-answer.png)
+![Final answer with numbered citations](images/final-answer.png)
 
-The answer cites its evidence inline:
-- 🗂️ badges link to datasets.
-- 📄 badges link to documents (articles and pages).
+The answer cites its evidence with numbered pills such as **[1]** and **[2]**. The row of badges above the answer lists the same sources in the same order: 🗂️ for datasets and 📄 for documents (articles and pages).
 
-If the answer mentions an ID that no tool returned during this run, an **unverified** warning lists it. Treat that claim with caution.
+**See the exact evidence.** Click a pill or a badge to see the passage the app actually retrieved for that source: the first result rows of a dataset query, or the matching text of a document. On a desktop it opens as a small popover (close it with ✕ or Escape). On a phone it opens as a sheet from the bottom of the screen (close it with ✕ or your browser's Back button). If the app cited a source without retrieving a passage from it, the popover says so instead of guessing.
+
+![A citation popover with the retrieved passage](images/citation-popover.png)
+
+**Freshness strip.** The line under **Answer** names the cited sources, the number of source rows behind the figures, and when the newest source was ingested ("Updated 5m ago"). Charts and other views show the same strip for their own sources.
+
+**How was this calculated?** Click this link under an answer or a view to open the trust drawer. It shows:
+- the exact read-only SQL that ran, with a **Copy** button
+- coverage: result rows and source rows, and whether the result was cut off by the row limit
+- the filters that were applied (`WHERE` conditions)
+- each cited source with its passage and ingestion time
+- any caveats
+
+![The trust drawer](images/trust-drawer.png)
+
+On a phone the trust drawer opens as a sheet from the bottom of the screen:
+
+![The trust drawer as a bottom sheet on a phone](images/mobile-trust-drawer.png)
+
+Caveats also appear as coloured pills on the freshness strip:
+
+| Pill | Meaning |
+| :--- | :--- |
+| **Partial coverage** (amber) | A query hit the row limit, so the figures only cover part of the data. |
+| **Stale source** (amber) | A source was ingested more than 30 days ago. Re-ingest it if it changes often. |
+| **Low confidence** (amber) | A document search found nothing, so the answer leans on less evidence. |
+| **Source blocked** (rose) | A web page could not be fetched or had no readable text. |
+| **Unverified claim** (rose) | The answer mentions an ID that no tool returned during this run. |
+
+If the answer mentions an ID that no tool returned during this run, an **unverified** warning also lists it under the answer. Treat that claim with caution.
+
+**Endorse Query.** When a completed run used SQL successfully, an **✓ Endorse Query** button appears under the answer. Click it to save that run's SQL to **Glossary & Metrics** as an endorsed query, named after your question. Later questions will reuse it instead of writing the SQL from scratch. You can rename or edit it in the Glossary & Metrics tab.
 
 Here is the whole run after completion, with the timeline, the approval and the answer in the centre and the chart on the right:
 
@@ -277,9 +366,11 @@ When web search is off or not configured, the source plan says so with a "Skippe
 | `doc_search` | tool | Keyword and semantic search over your documents. | no |
 | `web_fetch` | tool | Fetches a public page, stores it with provenance and returns a citeable excerpt. | no |
 | `web_search` | tool | Searches the public web (only when configured and enabled). | no |
-| `create_view` | tool | Builds a chart, table, graph or brief. | no |
+| `lookup_semantic` | tool | Searches your endorsed metrics, glossary terms and queries by name, synonym or description. | no |
+| `create_view` | tool | Builds any of the nine view kinds in [§7](#7-views-charts-tables-graphs-briefs). | no |
 | `record_decision` | tool | Records a recommendation with options, confidence and evidence. | no |
-| `chart_spec`, `table_spec`, `graph_spec`, `brief_spec` | visualizer | Turn data into the four view kinds used by `create_view`. | — |
+| `chart_spec`, `table_spec`, `graph_spec`, `brief_spec` | visualizer | Turn data into charts, tables, graphs and briefs for `create_view`. | — |
+| `kpi_strip_spec`, `card_list_spec`, `ego_explorer_spec`, `anomaly_card_spec`, `comparison_matrix_spec` | visualizer | Phone-friendly view kinds: headline numbers, entity cards, one entity's connections, a flagged anomaly, and a side-by-side comparison. | — |
 | `export_report` | action | Writes a Markdown or HTML decision brief to `data/exports/`. | **yes** |
 | `webhook` | action | Sends a decision summary to `WEBHOOK_URL`. | **yes** |
 | `mcp_<server>_<tool>` | tool | Read-only tools from MCP servers your administrator allowlisted (off by default). | no |
@@ -291,8 +382,24 @@ When web search is off or not configured, the source plan says so with a "Skippe
 | `uv run omni-bi serve [--host H] [--port P]` | Runs the API and the workbench on one port (default `127.0.0.1:8000`). |
 | `uv run omni-bi ingest <plugin> --params '<json>'` | Runs an ingestor, e.g. `ingest local_dataset --params '{"path": "sales.csv"}'`. Local file paths are allowed only here, not over HTTP. |
 | `uv run omni-bi plugins` | Lists plugins, availability and approval requirements. |
+| `uv run omni-bi semantic export <path.yaml>` | Writes every Glossary & Metrics entry to a YAML file. |
+| `uv run omni-bi semantic import <path.yaml>` | Loads entries from YAML. Entries are matched by `name`: existing ones are updated, new ones are created. |
 | `uv run omni-bi schema [--out openapi.json]` | Exports the OpenAPI description of the HTTP API. |
 | `uv run omni-bi version` | Prints the version. |
+
+The semantic YAML file looks like this (only `kind`, `name` and `description` are required):
+
+```yaml
+version: 1
+entries:
+  - kind: metric
+    name: net_revenue
+    description: Revenue after refunds; the headline sales figure.
+    dataset_name: sample_sales
+    sql_expression: SUM(revenue)
+    synonyms: [net sales, sales]
+    endorsed: true
+```
 
 ## 15. Configuration reference
 
@@ -317,6 +424,7 @@ All settings are read from environment variables or `.env`. See `.env.example` f
 | `DEFAULT_MAX_TOOL_CALLS` | `24` | Tool calls per run. |
 | `TOOL_TIMEOUT_SECONDS` | `30` | Per-tool timeout. |
 | `SQL_ROW_LIMIT` / `SQL_TIMEOUT_SECONDS` | `500` / `10` | Read-only SQL result cap and timeout. |
+| `OMNI_AUTO_DIGEST_LLM` | `false` | Let the LLM polish each new source's digest and starter questions (8 s limit; otherwise the instant deterministic digest is used). |
 | `ROUTE_SEMANTIC_MAX_DISTANCE` | `0.55` | How close a meaning-only document match must be to count as relevant. Lower is stricter. |
 | `WEB_SEARCH_PROVIDER` | `none` | `none` or `searxng`. |
 | `WEB_SEARCH_URL` | *(unset)* | SearXNG base URL. |

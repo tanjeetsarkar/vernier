@@ -1,6 +1,6 @@
 [project]
 name = "omni-bi"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local-first hybrid BI: ingest data and news, investigate with a bounded LLM harness, visualize, and decide with audit trails."
 readme = "readme.md"
 requires-python = ">=3.12"
@@ -17,6 +17,7 @@ dependencies = [
     "trafilatura>=2.0",
     "typer>=0.13",
     "python-multipart>=0.0.17",
+    "pyyaml>=6.0",
 ]
 
 [project.scripts]
@@ -28,6 +29,7 @@ dev = [
     "pytest-asyncio>=0.24",
     "ruff>=0.8",
     "pyright>=1.1.390",
+    "types-pyyaml>=6.0.12.20261217",
 ]
 
 [build-system]

@@ -13,7 +13,7 @@ import sqlite_vec
 
 T = TypeVar("T")
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 DDL = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -84,7 +84,8 @@ CREATE TABLE IF NOT EXISTS runs (
     final_answer TEXT,
     error TEXT,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    provenance_json TEXT NOT NULL DEFAULT '{}'
 );
 
 CREATE TABLE IF NOT EXISTS run_events (
@@ -103,7 +104,8 @@ CREATE TABLE IF NOT EXISTS view_specs (
     title TEXT NOT NULL,
     spec_json TEXT NOT NULL,
     source_ids_json TEXT NOT NULL DEFAULT '[]',
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    provenance_json TEXT NOT NULL DEFAULT '{}'
 );
 
 CREATE TABLE IF NOT EXISTS decisions (
@@ -135,11 +137,41 @@ CREATE TABLE IF NOT EXISTS approvals (
 );
 
 CREATE TABLE IF NOT EXISTS workspace_settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS semantic_entries (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL,
+    dataset_name TEXT,
+    sql_expression TEXT,
+    synonyms_json TEXT NOT NULL DEFAULT '[]',
+    endorsed INTEGER NOT NULL DEFAULT 1,
+    source_run_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS source_digests (
+    id TEXT PRIMARY KEY,
+    source_id TEXT NOT NULL UNIQUE,
+    source_kind TEXT NOT NULL,
+    digest_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 
 class EmbeddingDimMismatchError(RuntimeError):
     """The database was created with a different EMBEDDING_DIM than configured."""
+
+
+# Columns added after v0.1. `CREATE TABLE IF NOT EXISTS` never alters an existing table, so
+# older databases get them via ALTER TABLE (appended last, matching the fresh-DDL order).
+COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
+    ("runs", "provenance_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ("view_specs", "provenance_json", "TEXT NOT NULL DEFAULT '{}'"),
+)
 
 
 class SQLiteBase:
@@ -163,6 +195,7 @@ class SQLiteBase:
     def _init_schema(self) -> None:
         with self._lock:
             self._conn.executescript(DDL)
+            self._migrate()
             row = self._conn.execute("SELECT value FROM meta WHERE key='embedding_dim'").fetchone()
             if row is None:
                 self._conn.execute(
@@ -182,6 +215,16 @@ class SQLiteBase:
                 "chunk_id TEXT PRIMARY KEY, doc_id TEXT, +chunk_text TEXT, "
                 f"embedding FLOAT[{int(self.embedding_dim)}] distance_metric=cosine)"
             )
+
+    def _migrate(self) -> None:
+        for table, column, decl in COLUMN_MIGRATIONS:
+            existing = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({table})")}
+            if column not in existing:
+                self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+        self._conn.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
+            (str(SCHEMA_VERSION),),
+        )
 
     async def _call(self, fn: Callable[..., T], *args: Any) -> T:
         def locked() -> T:

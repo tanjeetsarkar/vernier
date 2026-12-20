@@ -111,6 +111,37 @@ class Thread(BaseModel):
     updated_at: datetime
 
 
+UncertaintyFlag = Literal[
+    "partial_coverage",
+    "source_blocked",
+    "stale_source",
+    "low_confidence",
+    "unverified_claim",
+]
+
+
+class CitedPassage(BaseModel):
+    """Verbatim evidence behind one [N] citation, captured from tool results (never the LLM)."""
+
+    citation_index: int = Field(ge=1, description="1-based [N], by first mention in the answer")
+    source_id: str
+    source_title: str
+    source_uri: str
+    ingested_at: datetime
+    excerpt: str = Field(description="Exact retrieved passage or SQL result snippet (redacted)")
+
+
+class ExecutionProvenance(BaseModel):
+    sql_queries: list[str] = Field(default_factory=list)
+    rows_analyzed: int | None = None
+    total_rows: int | None = None
+    sampled: bool = False
+    filters_applied: list[str] = Field(default_factory=list)
+    passages: list[CitedPassage] = Field(default_factory=list)
+    uncertainty_flags: list[UncertaintyFlag] = Field(default_factory=list)
+    data_freshness: dict[str, datetime] = Field(default_factory=dict)
+
+
 class Run(BaseModel):
     id: str
     thread_id: str
@@ -123,6 +154,7 @@ class Run(BaseModel):
     active_ms: int = 0
     final_answer: str | None = None
     error: str | None = None
+    provenance: ExecutionProvenance | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -235,7 +267,17 @@ class Citation(BaseModel):
 # --- Stage 4: Declarative Visualizations ---
 
 
-ViewKind = Literal["chart", "table", "graph", "brief"]
+ViewKind = Literal[
+    "chart",
+    "table",
+    "graph",
+    "brief",
+    "kpi_strip",
+    "card_list",
+    "ego_explorer",
+    "anomaly_card",
+    "comparison_matrix",
+]
 
 
 class ViewSpec(BaseModel):
@@ -245,7 +287,36 @@ class ViewSpec(BaseModel):
     title: str
     spec: dict[str, Any]
     source_ids: list[str] = Field(default_factory=list)
+    provenance: ExecutionProvenance | None = None
     created_at: datetime
+
+
+# --- v0.2: Auto-digest & starter questions ---
+
+
+class StarterQuestion(BaseModel):
+    label: str = Field(max_length=65)
+    prompt: str
+    intent_hint: Literal["analytics", "research", "hybrid", "decision"] = "hybrid"
+
+
+class SourceDigest(BaseModel):
+    id: str
+    source_id: str
+    source_kind: Literal["dataset", "document"]
+    headline: str
+    bullets: list[str] = Field(min_length=1, max_length=4)
+    headline_view: ViewSpec | None = None
+    starter_questions: list[StarterQuestion] = Field(min_length=3, max_length=5)
+    generated_by: Literal["deterministic", "llm"] = "deterministic"
+    created_at: datetime
+
+
+class StarterState(BaseModel):
+    """What an empty thread shows: recent digests plus the best cross-source starter chips."""
+
+    digests: list[SourceDigest] = Field(default_factory=list)
+    starter_questions: list[StarterQuestion] = Field(default_factory=list)
 
 
 # --- Stage 5: Decisions & HITL Approvals ---
@@ -305,6 +376,7 @@ class IngestResponse(BaseModel):
     datasets: list[Dataset] = Field(default_factory=list)
     skipped_duplicates: int = 0
     warnings: list[str] = Field(default_factory=list)
+    digests: list[SourceDigest] = Field(default_factory=list)
 
 
 class CreateThreadRequest(BaseModel):
@@ -325,6 +397,57 @@ class ApprovalDecisionRequest(BaseModel):
 
     decision: Literal["approved", "rejected"]
     note: str = Field(default="", max_length=2_000)
+
+
+# --- v0.2: Semantic layer (metrics, glossary, endorsed queries) ---
+
+
+SemanticKind = Literal["metric", "glossary", "endorsed_query"]
+
+
+class SemanticEntry(BaseModel):
+    id: str
+    kind: SemanticKind
+    name: str
+    description: str
+    dataset_name: str | None = None
+    sql_expression: str | None = None
+    synonyms: list[str] = Field(default_factory=list)
+    endorsed: bool = True
+    source_run_id: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class SemanticEntryCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: SemanticKind
+    name: str = Field(min_length=1, max_length=120, pattern=r"\S")
+    description: str = Field(min_length=1, max_length=2_000)
+    dataset_name: str | None = Field(default=None, max_length=200)
+    sql_expression: str | None = Field(default=None, max_length=8_000)
+    synonyms: list[str] = Field(default_factory=list, max_length=20)
+    endorsed: bool = True
+
+
+class SemanticEntryPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: SemanticKind | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=120, pattern=r"\S")
+    description: str | None = Field(default=None, min_length=1, max_length=2_000)
+    dataset_name: str | None = Field(default=None, max_length=200)
+    sql_expression: str | None = Field(default=None, max_length=8_000)
+    synonyms: list[str] | None = Field(default=None, max_length=20)
+    endorsed: bool | None = None
+
+
+class EndorseRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=120, pattern=r"\S")
+    description: str | None = Field(default=None, min_length=1, max_length=2_000)
 
 
 class WorkspaceSettings(BaseModel):

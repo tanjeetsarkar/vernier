@@ -15,6 +15,8 @@ Execute these milestones strictly in order. Do not begin the next milestone unti
 
 The documentation itself is checked by `tests/unit/test_docs.py`, which verifies that links resolve and that every event type, setting, and route is documented. The [user guide](user_guide.md) and [developer guide](developer_guide.md) are held in sync with the code by the same tests (settings, plugins, CLI, step vocabulary, module map, npm scripts, screenshots, runnable examples) and by `.githooks/commit-msg`; screenshots are regenerated with `cd web && npm run screenshots`. Contract changes made during implementation are recorded in `core_schemas_and_plugins_spec.md` §6.
 
+These milestones shipped as v0.1.0. The v0.2 milestones (M6–M10: semantic layer, auto-digest, provenance and trust drawer, mobile-first view kinds, end-to-end verification) continue in [v0_2_implementation_roadmap.md](v0_2_implementation_roadmap.md); their contract changes are in `core_schemas_and_plugins_spec.md` §7.
+
 ## Milestone 0: Project Skeleton & Config Foundation
 
 **Goal:** Bootable Python package, configuration loader, and test harness with zero external dependencies.

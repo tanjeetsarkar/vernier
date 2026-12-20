@@ -11,6 +11,7 @@ from omni_bi.models import (
     Decision,
     DecisionOption,
     EventType,
+    ExecutionProvenance,
     Run,
     RunBudget,
     RunEvent,
@@ -26,6 +27,10 @@ _RUN_COLUMNS = frozenset(
 )
 
 
+def _provenance(raw: str) -> ExecutionProvenance | None:
+    return ExecutionProvenance.model_validate_json(raw) if raw and raw != "{}" else None
+
+
 def _run(row: sqlite3.Row) -> Run:
     return Run(
         id=row["id"],
@@ -39,6 +44,7 @@ def _run(row: sqlite3.Row) -> Run:
         active_ms=row["active_ms"],
         final_answer=row["final_answer"],
         error=row["error"],
+        provenance=_provenance(row["provenance_json"]),
         created_at=datetime.fromisoformat(row["created_at"]),
         updated_at=datetime.fromisoformat(row["updated_at"]),
     )
@@ -62,6 +68,7 @@ def _view(row: sqlite3.Row) -> ViewSpec:
         title=row["title"],
         spec=json.loads(row["spec_json"]),
         source_ids=json.loads(row["source_ids_json"]),
+        provenance=_provenance(row["provenance_json"]),
         created_at=datetime.fromisoformat(row["created_at"]),
     )
 
@@ -146,9 +153,12 @@ class RunStateMixin(SQLiteBase):
         return [_run(r) for r in rows]
 
     async def update_run(self, run_id: str, **fields: Any) -> Run:
-        unknown = set(fields) - _RUN_COLUMNS
+        unknown = set(fields) - _RUN_COLUMNS - {"provenance"}
         if unknown:
             raise ValueError(f"unknown run fields: {sorted(unknown)}")
+        if "provenance" in fields:
+            prov: ExecutionProvenance | None = fields.pop("provenance")
+            fields["provenance_json"] = prov.model_dump_json() if prov else "{}"
         fields["updated_at"] = utcnow().isoformat()
         assignments = ", ".join(f"{k}=?" for k in fields)
 
@@ -232,7 +242,8 @@ class RunStateMixin(SQLiteBase):
     async def add_view(self, view: ViewSpec) -> None:
         await self._call(
             lambda: self._conn.execute(
-                "INSERT INTO view_specs VALUES (?,?,?,?,?,?,?)",
+                "INSERT INTO view_specs (id, run_id, kind, title, spec_json, source_ids_json,"
+                " created_at, provenance_json) VALUES (?,?,?,?,?,?,?,?)",
                 (
                     view.id,
                     view.run_id,
@@ -241,6 +252,7 @@ class RunStateMixin(SQLiteBase):
                     json.dumps(view.spec, default=str),
                     json.dumps(view.source_ids),
                     view.created_at.isoformat(),
+                    view.provenance.model_dump_json() if view.provenance else "{}",
                 ),
             )
         )

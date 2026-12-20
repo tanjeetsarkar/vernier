@@ -407,7 +407,7 @@ Every unit of work runs as a **step**. The UI renders steps as a timeline in rea
 | `approval_required` / `approval_resolved` | `{approval_id, action, reason, label, details}` / `{approval_id, action, decision, note}` | HITL gate. |
 | `run_resumed` | `{approval_id, message}` | Emitted when a paused run continues after a decision. |
 | `token_delta` | `{text}` | Reserved for token streaming. |
-| `run_completed` / `run_failed` / `run_cancelled` | `{final_answer, citations, unverified_ids}` / `{error}` / `{reason}` | Terminal events. `unverified_ids` lists any IDs cited in the answer that were never returned by a tool in this run. |
+| `run_completed` / `run_failed` / `run_cancelled` | `{final_answer, citations, unverified_ids, provenance}` / `{error}` / `{reason}` | Terminal events. `unverified_ids` lists any IDs cited in the answer that were never returned by a tool in this run. `provenance` is the answer's `ExecutionProvenance` (§7.3). |
 
 Every event also carries `seq` (gapless and monotonic per run), and the SSE `id:` equals `seq`.
 
@@ -466,3 +466,104 @@ Public web search is used only when a provider is configured (`WEB_SEARCH_PROVID
 | `GET /healthz` | Liveness and version (no auth). |
 
 `GET /v1/runs/{id}/stream` also accepts `?after=<seq>`, which is equivalent to `Last-Event-ID`. The web client uses `fetch` streaming rather than `EventSource` so that it can send `X-API-Key`.
+
+## 7. v0.2 Additions (M6–M10)
+
+The v0.2 specification is [v0_2_spec_overview_and_ux.md](v0_2_spec_overview_and_ux.md). This section records what was built and any deviations from it.
+
+### 7.1 Semantic layer & stability-ordered prompts (M6)
+- **Models:**
+  - `SemanticEntry` (`id` prefix `sem_`; `kind`: `metric` | `glossary` | `endorsed_query`; `name`, `description`, `dataset_name`, `sql_expression`, `synonyms`, `endorsed`, `source_run_id`, timestamps).
+  - Request bodies: `SemanticEntryCreate`, `SemanticEntryPatch` (all fields optional) and `EndorseRunRequest` (optional `name`, `description`).
+- **SQLite table** (in `sqlite_base.py`; CRUD in `sqlite_semantic.py` rather than `sqlite_knowledge.py`, which is already over 300 lines):
+
+```sql
+CREATE TABLE IF NOT EXISTS semantic_entries (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL,
+    dataset_name TEXT,
+    sql_expression TEXT,
+    synonyms_json TEXT NOT NULL DEFAULT '[]',
+    endorsed INTEGER NOT NULL DEFAULT 1,
+    source_run_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+```
+
+- **Tool:** `lookup_semantic` takes `query`, an optional `kind` and `limit` (1–20). It keyword-ranks endorsed entries by name, then synonyms, then description and SQL.
+- **Prompt order:** the order is static rules → endorsed semantic block (sorted by `name`, ≤ 4 KB) → dataset profiles (sorted by `name`) → thread history → source plan → question. The first three form one system message. Thread history is the last 3 completed runs of the thread. The source plan is a separate system message prefixed `SOURCE PLAN (untrusted data):`, so the volatile plan never breaks the cacheable prefix.
+- **Endorse:** `endorse_run` takes the SQL of every successful `duckdb_sql` call in the run's transcript, joined in call order. It returns 404 if the run doesn't exist and 409 if the run isn't completed or has no successful SQL. The name defaults to a slug of the prompt; a name that already exists gets a `_2`, `_3`, … suffix.
+- **CLI:** `omni-bi semantic export <path>` / `omni-bi semantic import <path>` use a YAML file `{version: 1, entries: [...]}`. Import upserts by `name`.
+
+| Method & Path | Purpose |
+| :--- | :--- |
+| `GET /v1/semantic?kind=&dataset_name=&endorsed=` | List entries sorted by `name`. `endorsed=true` returns only endorsed entries and `endorsed=false` only drafts. |
+| `POST /v1/semantic` | Create an entry (201). A duplicate `name` returns 409. |
+| `PATCH /v1/semantic/{id}`, `DELETE /v1/semantic/{id}` | Update or delete (204) an entry. |
+| `POST /v1/runs/{id}/endorse` | Save a completed run's SQL as an `endorsed_query` (201). |
+
+### 7.2 Instant auto-digest & starter chips (M7)
+- **Models:**
+  - `KpiItem` (`label` ≤ 80, pre-formatted `value` ≤ 40, `raw_value`, `delta_label` ≤ 60, `status`: `positive` | `negative` | `warning` | `neutral`, `sparkline` ≤ 200 points, `meaning` ≤ 200) and `KpiStripSpec` (1–6 items). `ViewKind` gains `kpi_strip`, which M7 introduces early so digests can carry a headline view.
+  - `StarterQuestion` (`label` ≤ 65, `prompt`, `intent_hint`: `analytics` | `research` | `hybrid` | `decision`).
+  - `SourceDigest` (`id` prefix `dig_`, `source_id`, `source_kind`: `dataset` | `document`, `headline`, 1–4 `bullets`, optional `headline_view`, 3–5 `starter_questions`, `generated_by`: `deterministic` | `llm`, `created_at`).
+  - `StarterState` (`digests`, `starter_questions`) and `IngestResponse.digests`.
+- **SQLite table** (in `sqlite_base.py`; persistence in a new `sqlite_digests.py` mixin):
+
+```sql
+CREATE TABLE IF NOT EXISTS source_digests (
+    id TEXT PRIMARY KEY,
+    source_id TEXT NOT NULL UNIQUE,
+    source_kind TEXT NOT NULL,
+    digest_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+```
+
+- **Build:** `services.ingest` calls `starters.build_digests` for every new dataset and document. Builders in `digest.py` use only the dataset profile and a few read-only aggregate queries, so they make no LLM calls and finish well under 500 ms. Dataset bullets warn about columns more than 10% empty; the same warnings are appended to `IngestResponse.warnings`. When `OMNI_AUTO_DIGEST_LLM=true`, `enrich_digests` asks the model to reword the headline and bullets within one 8-second budget and keeps the deterministic digest on any error. Re-ingesting a source replaces its digest (upsert on `source_id`).
+- **Starter state:** up to 2 dataset digests then 3 document digests (most recent first). When both datasets and documents exist, two cross-source chips (`hybrid`, then `decision`) lead; the remaining chips are taken round-robin from the digests, de-duplicated by label, capped at 5.
+
+| Method & Path | Purpose |
+| :--- | :--- |
+| `GET /v1/workspace/starter-state` | Recent digests and the starter chips for an empty thread. |
+| `GET /v1/sources/{source_id}/digest` | The digest of one dataset or document (404 if none). |
+
+### 7.3 Provenance, trust drawer & citation popovers (M8)
+- **Models:**
+  - `UncertaintyFlag`: `partial_coverage` | `source_blocked` | `stale_source` | `low_confidence` | `unverified_claim`.
+  - `CitedPassage` (`citation_index` ≥ 1, `source_id`, `source_title`, `source_uri`, `ingested_at`, `excerpt`).
+  - `ExecutionProvenance` (`sql_queries`, `rows_analyzed`, `total_rows`, `sampled`, `filters_applied`, `passages`, `uncertainty_flags`, `data_freshness: {source_id: ingested_at}`).
+  - `Run.provenance` and `ViewSpec.provenance` (optional, `null` until captured).
+- **SQLite migration:** `SCHEMA_VERSION = 2`. `runs` and `view_specs` gain `provenance_json TEXT NOT NULL DEFAULT '{}'`. On open, `sqlite_base._migrate()` adds any missing column from `COLUMN_MIGRATIONS` (`ALTER TABLE … ADD COLUMN`) and records the version in `meta`, so a v0.1 database upgrades in place and reopening is a no-op.
+- **Capture** (`harness/provenance.py::ProvenanceCollector`, fed by `ToolDispatcher` after every tool result; never from model text):
+  - `duckdb_sql`: the redacted SQL (de-duplicated, at most 20), `WHERE` clauses as `filters_applied`, summed `row_count` as `rows_analyzed`; a truncated result sets `sampled` and `partial_coverage`. Each dataset touched gets a passage of the column header and the first 3 result rows, one per line.
+  - `doc_search`: one passage per hit document from its FTS snippet (highlight markers removed); zero hits add `low_confidence`.
+  - `web_fetch`: a failed fetch or an empty excerpt adds `source_blocked`; a successful fetch adds a passage. Policy-skipped fetches are ignored.
+  - The first passage per source wins. Excerpts are redacted and capped at 400 characters; markdown heading markers are removed.
+- **Numbering:** `finalize(cited_ids, unverified)` orders passages by `run_completed.citations`, so pill `[N]` is `citations[N-1]` and its passage has `citation_index == N` and the same `source_id`. Cited sources without a passage get none; the client then says so instead of showing another source's text. `data_freshness` and `total_rows` (sum of dataset `row_count`) cover the cited sources. `unverified_claim` is added when `unverified_ids` is non-empty and `stale_source` when a source is older than 30 days.
+- **Views:** `create_view` results get `for_view(view.source_ids)`, with passages renumbered from 1 within the view.
+- **Approval pause:** the raw collector state is saved on the run (`update_run(provenance=…)`) and seeds the collector when the run resumes.
+- **Client:** `[N]` pills and a source badge strip (`CitedMarkdown`), a passage popover on desktop or a bottom sheet on phones (`BottomSheet`, one sheet at a time, closes on browser Back), `FreshnessStrip` and the "How was this calculated?" `TrustDrawer` under answers and views.
+
+### 7.4 Mobile-first view kinds & responsive views (M9)
+- **Models** (`view_models.py`, all `extra="forbid"`; `KpiItem`/`KpiStripSpec` moved here from `models.py`). `ViewKind` = `chart` | `table` | `graph` | `brief` | `kpi_strip` | `card_list` | `ego_explorer` | `anomaly_card` | `comparison_matrix`. `ViewSpec` itself is unchanged; `spec` holds the validated model dump.
+  - `CardListItem` (`id`, `title`, `subtitle`, `status_label` ≤ 40, `status_tone`, `primary_fields: {str: str}` with **at most 3** entries, `detail_fields`, `source_ids`) and `CardListSpec` (1–200 items with **unique** `id`s, `allow_table_toggle`).
+  - `EgoNeighbor` (`entity_id`, `name`, `entity_type`, `relation` ≤ 80, `direction`: `outbound` | `inbound`, `evidence_doc_ids`, `confidence` 0–1) and `EgoExplorerSpec` (`focal_entity_id`, `focal_name`, `focal_type`, `focal_summary` ≤ 600, ≤ 100 `neighbors`). The visualizer drops self-links and duplicate (entity, relation, direction) neighbours and sorts by relation, then confidence (descending), then name.
+  - `AnomalyCardSpec` (`headline` ≤ 160, `explanation` ≤ 1000, `severity`: `info` | `warning` | `critical`, `metric_label`, `observed_value`, `expected_range`, `sparkline` ≤ 200 points, `suggested_prompt` ≤ 300).
+  - `ComparisonMatrixSpec` (2–6 `entities`, 1–20 `groups` of 1–50 `ComparisonRow`s: `label`, `values` (string, number, boolean or null), `winner_idx`). Every row must have exactly one value per entity and `winner_idx < len(entities)`.
+- **Plugins:** visualizers `kpi_strip_spec`, `card_list_spec`, `ego_explorer_spec`, `anomaly_card_spec`, `comparison_matrix_spec` use the spec model as `InputSchema`, so `create_view` validates every kind through its visualizer and returns the Pydantic error to the model on bad input.
+- **Client responsive contract** (no backend involvement):
+
+| Viewport | Behaviour |
+| :--- | :--- |
+| `< 768px` | One pane at a time behind a 4-tab bottom nav (`Sources`, `Research`, `Canvas`, `Decisions`); panes stay mounted. Research badge = runs with a pending approval; Canvas badge = views of the selected run not yet seen on Canvas. `graph` opens as an ego explorer on the highest-degree node ("Open full canvas" escape hatch). Citation passages open in bottom sheets. |
+| `< 640px` | `table`: row cards (first column + next two), tap → all columns in a sheet, toggle to a pinned-first-column table showing ≤ 4 columns with a picker. `chart`: 180 px tall, tooltip content hidden, a fixed readout bar above the chart follows the axis pointer (tap or drag). `comparison_matrix`: two entity selects + one accordion per group. |
+| any | `chart`: 300 px tall on wider screens, `tooltip.confine`, legend replaced by scrollable chips above 6 series. `anomaly_card` "Ask:" chip prefills (does not submit) the prompt and switches to Research. KPI strip and card list adapt to their `@container` width. |
+
+### 7.5 End-to-end v0.2 verification (M10)
+- **Reference scenario:** `tests/fixtures/mock_script_v02_mobile.json` drives one run from a hybrid starter chip: `lookup_semantic` (the endorsed `net_revenue` metric) → `duckdb_sql` → `doc_search` → eight views (`kpi_strip`, `chart`, `anomaly_card`, `table`, `graph`, `card_list`, `comparison_matrix`, `ego_explorer`) → `record_decision` → `export_report` (HITL) → a cited answer. `tests/integration/test_v02_scenario.py` asserts the API contract: dataset and document digests, the hybrid chip, provenance on every view, passages numbered to match citations, the approval, and the decision.
+- **UI proof:** `web/e2e/mobile.spec.ts` replays the same script on a 390×844 phone and at 1280×800. The `guide-v02` Playwright project (`npm run screenshots`) captures the phone and v0.2 desktop images in `docs/images/` from the same script.
+- **Version:** `omni_bi.__version__` and `pyproject.toml` are `0.2.0`.

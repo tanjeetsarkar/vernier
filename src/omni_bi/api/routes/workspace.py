@@ -1,11 +1,12 @@
-"""Workspace status and policy (`/v1/workspace`), including the public-web opt-in."""
+"""Workspace status, policy (incl. the public-web opt-in), auto-digests, and starter chips."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
 from omni_bi.api.deps import ServicesDep
-from omni_bi.models import WorkspaceSettings, WorkspaceStatus
+from omni_bi.models import SourceDigest, StarterState, WorkspaceSettings, WorkspaceStatus
+from omni_bi.starters import starter_state
 
 router = APIRouter(tags=["workspace"])
 
@@ -20,3 +21,17 @@ async def update_settings(body: WorkspaceSettings, services: ServicesDep) -> Wor
     """Toggle workspace policy. Web search takes effect only if a provider is also configured."""
     await services.store.set_workspace_settings(body)
     return await services.workspace_status()
+
+
+@router.get("/workspace/starter-state", response_model=StarterState)
+async def get_starter_state(services: ServicesDep) -> StarterState:
+    """Recent source digests and starter questions for an empty thread."""
+    return await starter_state(services.store)
+
+
+@router.get("/sources/{source_id}/digest", response_model=SourceDigest)
+async def get_source_digest(source_id: str, services: ServicesDep) -> SourceDigest:
+    digest = await services.store.get_digest(source_id)
+    if digest is None:
+        raise HTTPException(404, "no digest for this source")
+    return digest

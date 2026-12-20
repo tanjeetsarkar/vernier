@@ -46,6 +46,7 @@ export interface IngestResponse {
   datasets: Dataset[]
   skipped_duplicates: number
   warnings: string[]
+  digests: SourceDigest[]
 }
 
 export interface RunBudget {
@@ -128,7 +129,18 @@ export interface Citation {
   source_uri: string | null
 }
 
-export type ViewKind = 'chart' | 'table' | 'graph' | 'brief'
+export type ViewKind =
+  | 'chart'
+  | 'table'
+  | 'graph'
+  | 'brief'
+  | 'kpi_strip'
+  | 'card_list'
+  | 'ego_explorer'
+  | 'anomaly_card'
+  | 'comparison_matrix'
+
+export type Tone = 'positive' | 'negative' | 'warning' | 'neutral'
 
 export interface ViewSpec {
   id: string
@@ -137,6 +149,7 @@ export interface ViewSpec {
   title: string
   spec: Record<string, unknown>
   source_ids: string[]
+  provenance?: ExecutionProvenance | null
   created_at: string
 }
 
@@ -198,4 +211,152 @@ export interface PluginInfo {
   available: boolean
   unavailable_reason: string | null
   origin: 'builtin' | 'plugin_dir' | 'entry_point' | 'mcp'
+}
+
+export type SemanticKind = 'metric' | 'glossary' | 'endorsed_query'
+
+export interface SemanticEntry {
+  id: string
+  kind: SemanticKind
+  name: string
+  description: string
+  dataset_name: string | null
+  sql_expression: string | null
+  synonyms: string[]
+  endorsed: boolean
+  source_run_id: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface SemanticEntryInput {
+  kind: SemanticKind
+  name: string
+  description: string
+  dataset_name?: string | null
+  sql_expression?: string | null
+  synonyms?: string[]
+  endorsed?: boolean
+}
+
+export interface KpiItem {
+  label: string
+  value: string
+  raw_value: number | null
+  delta_label: string | null
+  status: Tone
+  sparkline: number[]
+  meaning: string | null
+}
+
+export interface KpiStripSpec {
+  items: KpiItem[]
+}
+
+export interface CardListItem {
+  id: string
+  title: string
+  subtitle: string | null
+  status_label: string | null
+  status_tone: Tone
+  primary_fields: Record<string, string>
+  detail_fields: Record<string, unknown>
+  source_ids: string[]
+}
+
+export interface CardListSpec {
+  items: CardListItem[]
+  allow_table_toggle: boolean
+}
+
+export interface EgoNeighbor {
+  entity_id: string
+  name: string
+  entity_type: string
+  relation: string
+  direction: 'outbound' | 'inbound'
+  evidence_doc_ids: string[]
+  confidence: number
+}
+
+export interface EgoExplorerSpec {
+  focal_entity_id: string
+  focal_name: string
+  focal_type: string
+  focal_summary: string | null
+  neighbors: EgoNeighbor[]
+}
+
+export interface AnomalyCardSpec {
+  headline: string
+  explanation: string
+  severity: 'info' | 'warning' | 'critical'
+  metric_label: string | null
+  observed_value: string | null
+  expected_range: string | null
+  sparkline: number[]
+  suggested_prompt: string | null
+}
+
+export type MatrixValue = string | number | boolean | null
+
+export interface ComparisonRow {
+  label: string
+  values: MatrixValue[]
+  winner_idx: number | null
+}
+
+export interface ComparisonMatrixSpec {
+  entities: string[]
+  groups: { group: string; rows: ComparisonRow[] }[]
+}
+
+export interface StarterQuestion {
+  label: string
+  prompt: string
+  intent_hint: 'analytics' | 'research' | 'hybrid' | 'decision'
+}
+
+export interface SourceDigest {
+  id: string
+  source_id: string
+  source_kind: 'dataset' | 'document'
+  headline: string
+  bullets: string[]
+  headline_view: ViewSpec | null
+  starter_questions: StarterQuestion[]
+  generated_by: 'deterministic' | 'llm'
+  created_at: string
+}
+
+export interface StarterState {
+  digests: SourceDigest[]
+  starter_questions: StarterQuestion[]
+}
+
+export type UncertaintyFlag =
+  | 'partial_coverage'
+  | 'source_blocked'
+  | 'stale_source'
+  | 'low_confidence'
+  | 'unverified_claim'
+
+export interface CitedPassage {
+  citation_index: number
+  source_id: string
+  source_title: string
+  source_uri: string
+  ingested_at: string
+  excerpt: string
+}
+
+export interface ExecutionProvenance {
+  sql_queries: string[]
+  rows_analyzed: number | null
+  total_rows: number | null
+  sampled: boolean
+  filters_applied: string[]
+  passages: CitedPassage[]
+  uncertainty_flags: UncertaintyFlag[]
+  data_freshness: Record<string, string>
 }

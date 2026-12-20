@@ -10,7 +10,8 @@
     "lint": "oxlint src e2e",
     "test": "vitest run",
     "e2e": "playwright test --project=e2e",
-    "screenshots": "E2E_MOCK_DELAY_MS=900 playwright test --project=guide",
+    "e2e:mobile": "E2E_MOCK_SCRIPT=tests/fixtures/mock_script_v02_mobile.json playwright test --project=mobile",
+    "screenshots": "E2E_MOCK_DELAY_MS=900 playwright test --project=guide && E2E_MOCK_SCRIPT=tests/fixtures/mock_script_v02_mobile.json playwright test --project=guide-v02",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -24,10 +25,13 @@
   "devDependencies": {
     "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.3.5",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "jsdom": "^31.3.0",
     "oxlint": "^1.97.0",
     "tailwindcss": "^4.3.5",
     "typescript": "~7.0.2",
