@@ -20,6 +20,7 @@ from omni_bi.api.routes import (
     ingest,
     plugins,
     runs,
+    semantic,
     threads,
     workspace,
 )
@@ -63,6 +64,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         decisions,
         plugins,
         workspace,
+        semantic,
     ):
         app.include_router(module.router, prefix="/v1", dependencies=guarded)
 

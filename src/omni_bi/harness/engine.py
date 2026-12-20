@@ -22,7 +22,7 @@ from omni_bi.harness.prompts import (
     FINAL_STEP_NOTE,
     assistant_message,
     error_message,
-    initial_messages,
+    opening_messages,
 )
 from omni_bi.harness.routing import SourceRouter
 from omni_bi.models import ActivityDetail, ApprovalRequest, Citation, Run, new_id, utcnow
@@ -123,7 +123,7 @@ class RunEngine:
                 },
             )
             plan = await self.router.plan(run.id, run.prompt, ctx, policy.reason)
-            messages = initial_messages(run.prompt, plan.plan_text)
+            messages = await opening_messages(self.store, run, plan.plan_text)
             await self.store.set_run_messages(run.id, messages)
         else:
             messages = await self.store.get_run_messages(run.id)

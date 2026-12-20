@@ -19,6 +19,8 @@ from omni_bi.models import (
     Run,
     RunEvent,
     SearchHit,
+    SemanticEntry,
+    SemanticKind,
     Thread,
     ViewSpec,
     WorkspaceSettings,
@@ -35,6 +37,10 @@ class SqlQueryError(ValueError):
 
 class SqlTimeoutError(TimeoutError):
     """Raised when analytical SQL exceeds its time limit and was interrupted."""
+
+
+class DuplicateNameError(ValueError):
+    """Raised when a uniquely named record (e.g. a semantic entry) already uses that name."""
 
 
 class SqlResult(BaseModel):
@@ -110,6 +116,19 @@ class MetadataStore(Protocol):
     # Workspace policy
     async def get_workspace_settings(self) -> WorkspaceSettings: ...
     async def set_workspace_settings(self, settings: WorkspaceSettings) -> None: ...
+
+    # Semantic layer (names are unique; lists are sorted by name for prompt stability)
+    async def add_semantic_entry(self, entry: SemanticEntry) -> None: ...
+    async def get_semantic_entry(self, entry_id: str) -> SemanticEntry | None: ...
+    async def get_semantic_entry_by_name(self, name: str) -> SemanticEntry | None: ...
+    async def list_semantic_entries(
+        self,
+        kind: SemanticKind | None = None,
+        dataset_name: str | None = None,
+        endorsed_only: bool = False,
+    ) -> list[SemanticEntry]: ...
+    async def update_semantic_entry(self, entry_id: str, **fields: Any) -> SemanticEntry | None: ...
+    async def delete_semantic_entry(self, entry_id: str) -> bool: ...
 
 
 class AnalyticsStore(Protocol):

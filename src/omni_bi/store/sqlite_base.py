@@ -135,6 +135,20 @@ CREATE TABLE IF NOT EXISTS approvals (
 );
 
 CREATE TABLE IF NOT EXISTS workspace_settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS semantic_entries (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL,
+    dataset_name TEXT,
+    sql_expression TEXT,
+    synonyms_json TEXT NOT NULL DEFAULT '[]',
+    endorsed INTEGER NOT NULL DEFAULT 1,
+    source_run_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 

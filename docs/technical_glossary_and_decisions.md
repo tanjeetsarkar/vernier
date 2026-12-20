@@ -74,3 +74,16 @@ This document defines every technical term and architectural concept used across
 - The UI uses `fetch` streaming instead of `EventSource` so it can send `X-API-Key`.
 
 See `core_schemas_and_plugins_spec.md` §6 for the exact contract changes.
+
+## 8. v0.2 Additions
+
+| Term | Plain-English Definition | Previous State (v0.1) | Current State (v0.2) | Future State | Upgrade Trigger |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Semantic Layer** | The workspace's agreed business definitions: metric formulas, glossary terms, and trusted ("endorsed") SQL queries. | None: the model guessed what "revenue" or "churn" meant on every run. | `semantic_entries` table in SQLite, edited in the **Glossary & Metrics** tab, imported and exported as YAML. Endorsed entries are injected into every prompt (≤ 4 KB, name-sorted), and the rest are reachable via the `lookup_semantic` keyword tool. **Endorse Query** saves a completed run's SQL with one click. | Typed metric definitions compiled to SQL (dbt/MetricFlow-style), embedding-based lookup, and per-entry usage analytics. | The glossary outgrows keyword search, or teams need governed metric versions. |
+| **Prompt Stability Order** | Building the model input from least-changing to most-changing content, so provider prefix caches can reuse it. | Plan hint embedded in the single system prompt; no history. | Static rules → endorsed semantic block → dataset profiles → thread history (last 3 completed runs) → source plan (a separate system message) → question. No timestamps or run IDs in the cacheable prefix. | Explicit cache-control markers for providers that support them. | Token cost from repeated prefixes becomes material. |
+
+**Recorded v0.2 deviations:**
+- *(M6)* Semantic CRUD lives in a new `store/sqlite_semantic.py` mixin, and the service logic lives in `omni_bi/semantic.py`, instead of `sqlite_knowledge.py`. That file was already over the 300-line target.
+- *(M6)* The source plan moved out of the static system prompt into its own `SOURCE PLAN (untrusted data):` system message after the history, so it never invalidates the cached prefix.
+- *(M6)* Thread history (up to 3 earlier completed runs, answers capped at 1,500 characters) was added to make follow-up questions work. The roadmap's stability order already reserved this slot.
+- *(M6)* Endorsing a run that used several distinct SQL statements stores them joined with `;` in one entry. Endorsing is refused (409) when the run has no successful `duckdb_sql` call.

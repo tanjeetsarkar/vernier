@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { api } from '../api/client'
 import type { Dataset, DocumentSummary } from '../api/types'
+import { SEMANTIC_CHANGED, SemanticPanel } from './SemanticPanel'
 
 interface Props {
   datasets: Dataset[]
@@ -16,6 +17,14 @@ export function SourcesPanel({ datasets, documents, onChanged }: Props) {
   const [url, setUrl] = useState('')
   const [urlKind, setUrlKind] = useState<'web_url' | 'rss_news'>('web_url')
   const [open, setOpen] = useState<string | null>(null)
+  const [tab, setTab] = useState<'sources' | 'semantic'>('sources')
+  const [semanticKey, setSemanticKey] = useState(0)
+
+  useEffect(() => {
+    const bump = () => setSemanticKey((k) => k + 1)
+    window.addEventListener(SEMANTIC_CHANGED, bump)
+    return () => window.removeEventListener(SEMANTIC_CHANGED, bump)
+  }, [])
 
   const run = async (work: () => Promise<{ documents: unknown[]; datasets: unknown[]; skipped_duplicates: number; warnings: string[] }>) => {
     setBusy(true)
@@ -41,8 +50,41 @@ export function SourcesPanel({ datasets, documents, onChanged }: Props) {
     void run(() => api.upload(file, feed ? 'rss_news' : 'local_dataset'))
   }
 
+  const tabs = (
+    <nav className="flex gap-3 border-b border-slate-200 text-xs" role="tablist">
+      {(
+        [
+          ['sources', 'Sources'],
+          ['semantic', 'Glossary & Metrics'],
+        ] as const
+      ).map(([key, label]) => (
+        <button
+          key={key}
+          type="button"
+          role="tab"
+          aria-selected={tab === key}
+          className={`-mb-px border-b-2 pb-1 ${tab === key ? 'border-sky-600 font-semibold text-sky-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}
+          onClick={() => setTab(key)}
+          data-testid={`sources-tab-${key}`}
+        >
+          {label}
+        </button>
+      ))}
+    </nav>
+  )
+
+  if (tab === 'semantic') {
+    return (
+      <div className="space-y-3">
+        {tabs}
+        <SemanticPanel refreshKey={semanticKey} />
+      </div>
+    )
+  }
+
   return (
     <section className="space-y-4" data-testid="sources-panel">
+      {tabs}
       <div>
         <h2 className="text-sm font-semibold text-slate-700">Add data</h2>
         <label className="mt-2 flex cursor-pointer flex-col items-center rounded-lg border-2 border-dashed border-slate-300 p-3 text-center text-xs text-slate-500 hover:border-sky-400">

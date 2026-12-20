@@ -466,3 +466,41 @@ Public web search is used only when a provider is configured (`WEB_SEARCH_PROVID
 | `GET /healthz` | Liveness and version (no auth). |
 
 `GET /v1/runs/{id}/stream` also accepts `?after=<seq>`, which is equivalent to `Last-Event-ID`. The web client uses `fetch` streaming rather than `EventSource` so that it can send `X-API-Key`.
+
+## 7. v0.2 Additions (M6–M10)
+
+The v0.2 specification is [v0_2_spec_overview_and_ux.md](v0_2_spec_overview_and_ux.md). This section records what was built and any deviations from it.
+
+### 7.1 Semantic layer & stability-ordered prompts (M6)
+- **Models:**
+  - `SemanticEntry` (`id` prefix `sem_`; `kind`: `metric` | `glossary` | `endorsed_query`; `name`, `description`, `dataset_name`, `sql_expression`, `synonyms`, `endorsed`, `source_run_id`, timestamps).
+  - Request bodies: `SemanticEntryCreate`, `SemanticEntryPatch` (all fields optional) and `EndorseRunRequest` (optional `name`, `description`).
+- **SQLite table** (in `sqlite_base.py`; CRUD in `sqlite_semantic.py` rather than `sqlite_knowledge.py`, which is already over 300 lines):
+
+```sql
+CREATE TABLE IF NOT EXISTS semantic_entries (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL,
+    dataset_name TEXT,
+    sql_expression TEXT,
+    synonyms_json TEXT NOT NULL DEFAULT '[]',
+    endorsed INTEGER NOT NULL DEFAULT 1,
+    source_run_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+```
+
+- **Tool:** `lookup_semantic` takes `query`, an optional `kind` and `limit` (1–20). It keyword-ranks endorsed entries by name, then synonyms, then description and SQL.
+- **Prompt order:** the order is static rules → endorsed semantic block (sorted by `name`, ≤ 4 KB) → dataset profiles (sorted by `name`) → thread history → source plan → question. The first three form one system message. Thread history is the last 3 completed runs of the thread. The source plan is a separate system message prefixed `SOURCE PLAN (untrusted data):`, so the volatile plan never breaks the cacheable prefix.
+- **Endorse:** `endorse_run` takes the SQL of every successful `duckdb_sql` call in the run's transcript, joined in call order. It returns 404 if the run doesn't exist and 409 if the run isn't completed or has no successful SQL. The name defaults to a slug of the prompt; a name that already exists gets a `_2`, `_3`, … suffix.
+- **CLI:** `omni-bi semantic export <path>` / `omni-bi semantic import <path>` use a YAML file `{version: 1, entries: [...]}`. Import upserts by `name`.
+
+| Method & Path | Purpose |
+| :--- | :--- |
+| `GET /v1/semantic?kind=&dataset_name=&endorsed=` | List entries sorted by `name`. `endorsed=true` returns only endorsed entries and `endorsed=false` only drafts. |
+| `POST /v1/semantic` | Create an entry (201). A duplicate `name` returns 409. |
+| `PATCH /v1/semantic/{id}`, `DELETE /v1/semantic/{id}` | Update or delete (204) an entry. |
+| `POST /v1/runs/{id}/endorse` | Save a completed run's SQL as an `endorsed_query` (201). |

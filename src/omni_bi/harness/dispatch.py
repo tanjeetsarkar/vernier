@@ -15,7 +15,7 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from omni_bi.harness.events import EventBus, StepRecorder
-from omni_bi.harness.prompts import tool_message
+from omni_bi.harness.prompts import PLAN_HEADER, tool_message
 from omni_bi.models import ActivityDetail, StepKind, ToolCallPayload, ToolResultPayload
 from omni_bi.plugins.protocols import Action, PluginContext, Tool, ToolResult
 from omni_bi.plugins.registry import PluginRegistry
@@ -183,7 +183,7 @@ def rebuild_observed(ctx: PluginContext, messages: list[dict[str, Any]]) -> None
             ctx.observed_urls |= set(_URL_RE.findall(content))
         if role == "tool" and content.startswith("{"):
             ctx.observed_urls |= set(json.loads(content).get("leads") or [])
-        if role == "system" and "```json\n" in content:
+        if role == "system" and content.startswith(PLAN_HEADER) and "```json\n" in content:
             plan = json.loads(content.split("```json\n", 1)[1].rsplit("\n```", 1)[0])
             ctx.observed_urls |= {
                 lead["url"] for lead in plan.get("web_leads", []) if lead.get("url")

@@ -75,11 +75,12 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | Module | Responsibility |
 | :--- | :--- |
 | `omni_bi/__init__.py` | Package version. |
-| `omni_bi/cli.py` | Typer CLI: `serve`, `ingest`, `plugins`, `schema`, `version`. |
+| `omni_bi/cli.py` | Typer CLI: `serve`, `ingest`, `plugins`, `semantic import/export`, `schema`, `version`. |
 | `omni_bi/config.py` | `Settings` (pydantic-settings), `McpServerConfig`, data-dir paths. |
 | `omni_bi/models.py` | Canonical Pydantic models, event types and payload models. This is the single source of truth. |
 | `omni_bi/services.py` | Composition root: builds stores, LLM, fetcher, search and the plugin registry; `context()` builds a `PluginContext`; `ingest()`. |
 | `omni_bi/knowledge.py` | Document normalization, chunking, embedding and persistence. |
+| `omni_bi/semantic.py` | Semantic-layer service: create/patch, keyword search, YAML import/export, and `endorse_run` (a run's successful SQL → `endorsed_query`). |
 | `omni_bi/redact.py` | Redaction for anything shown in the timeline, replay or logs. |
 | `omni_bi/net/__init__.py` | Network egress boundary package. |
 | `omni_bi/net/egress.py` | `SafeFetcher`: SSRF-safe HTTP. Every hop, including redirects, must resolve to a public IP. |
@@ -90,6 +91,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/store/sqlite_base.py` | Connection, DDL and migrations (`meta` version), plus the `asyncio.to_thread` helper. |
 | `omni_bi/store/sqlite_knowledge.py` | Documents, hybrid FTS5 + sqlite-vec search (RRF), datasets, entities/edges. |
 | `omni_bi/store/sqlite_runs.py` | Threads, runs, ordered events, views and decisions. |
+| `omni_bi/store/sqlite_semantic.py` | `semantic_entries` CRUD (unique `name`, name-sorted lists). |
 | `omni_bi/store/sqlite_approvals.py` | Approvals (digest-bound, exactly-once) and workspace settings. |
 | `omni_bi/store/duckdb_store.py` | Dataset registration, profiling and guarded read-only SQL. |
 | `omni_bi/store/sql_guard.py` | Static SQL validator (single `SELECT`/`WITH`; no DDL/DML/`COPY`/`ATTACH`/…). |
@@ -100,7 +102,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/harness/intents.py` | Tokenization and keyword intent detection. |
 | `omni_bi/harness/probes.py` | Dataset, document and web probes used by routing. |
 | `omni_bi/harness/routing.py` | `plan_sources`: builds and emits the source plan. |
-| `omni_bi/harness/prompts.py` | System prompt (including the plan hint) and message builders. |
+| `omni_bi/harness/prompts.py` | Stability-ordered prompt assembly: static rules → endorsed semantic block → dataset profiles → thread history → source plan → question (§5.1). |
 | `omni_bi/harness/engine.py` | `HarnessEngine`: the bounded loop, budgets and final synthesis. |
 | `omni_bi/harness/dispatch.py` | Runs one tool or action call as a visible, timed step; creates approval requests. |
 | `omni_bi/harness/runner.py` | `RunManager`: start, cancel, decide (exactly-once), and crash recovery. |
@@ -118,6 +120,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/plugins/tools/doc_search.py` | Hybrid document search. |
 | `omni_bi/plugins/tools/web_fetch.py` | Fetches a URL seen in this run and stores it as a citeable document. |
 | `omni_bi/plugins/tools/web_search.py` | Opt-in public search with a minimized query; returns leads only. |
+| `omni_bi/plugins/tools/lookup_semantic.py` | Keyword search over endorsed semantic entries. |
 | `omni_bi/plugins/tools/create_view.py` | Dispatches to a visualizer and persists the `ViewSpec`. |
 | `omni_bi/plugins/tools/record_decision.py` | Persists a `Decision`. Evidence must have been observed in this run. |
 | `omni_bi/plugins/visualizers/__init__.py` | Built-in visualizers package. |
@@ -140,6 +143,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/api/routes/approvals.py` | List approvals and decide on them. |
 | `omni_bi/api/routes/decisions.py` | Decision log, decision detail and view lookup. |
 | `omni_bi/api/routes/plugins.py` | Plugin catalogue with schemas and availability. |
+| `omni_bi/api/routes/semantic.py` | Semantic CRUD (`/v1/semantic`) and `POST /v1/runs/{id}/endorse`. |
 | `omni_bi/api/routes/workspace.py` | Workspace status and web-search opt-in. |
 
 ### Frontend (`web/src/`)
@@ -154,9 +158,10 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `web/src/lib/useRun.ts` | Hook: follows a run's stream and exposes `decide` and `cancel`. |
 | `web/src/lib/citations.ts` | `linkCitations`: evidence IDs → `#cite-<id>` links. |
 | `web/src/components/WorkspaceBar.tsx` | Header: model, web-search opt-in and API key. |
-| `web/src/components/SourcesPanel.tsx` | Upload, URL/RSS ingest, dataset profiles and documents. |
+| `web/src/components/SourcesPanel.tsx` | Sources / Glossary & Metrics tabs; upload, URL/RSS ingest, dataset profiles and documents. |
+| `web/src/components/SemanticPanel.tsx` | Glossary & Metrics CRUD and endorse toggle; refreshes on the `SEMANTIC_CHANGED` window event. |
 | `web/src/components/ThreadChat.tsx` | Prompt box, example questions and the run list. |
-| `web/src/components/RunCard.tsx` | One run: status, the "Now:" banner, timeline and answer. |
+| `web/src/components/RunCard.tsx` | One run: status, the "Now:" banner, timeline, answer and the **Endorse Query** button. |
 | `web/src/components/ActivityTimeline.tsx` | Step rows, source plan and expandable request/result/evidence. |
 | `web/src/components/ApprovalCard.tsx` | Approve or reject, with an optional note. |
 | `web/src/components/CitedMarkdown.tsx` | Markdown with citation badges and the unverified-ID warning. |
@@ -238,6 +243,19 @@ Every `reason` string is user-facing, so write it in plain English. Skipped reas
 - **Recovery:** on startup, `RunManager.recover()` marks runs that were `running` as `failed`. Runs that are `awaiting_approval` stay resumable.
 - **Cancellation:** `POST /v1/runs/{id}/cancel` cancels the task. The open step is closed with status `cancelled` and the run emits `run_cancelled`.
 - **Tool isolation:** each tool call runs under the `TOOL_TIMEOUT_SECONDS` setting. Exceptions become `ToolResult(ok=False)` and an `error` step, and the model sees the error and can adapt.
+
+### 5.1 Prompt assembly (stability order)
+
+`prompts.opening_messages()` builds every new segment's messages from the most stable content to the least stable, so OpenAI-compatible prefix caches hit across runs:
+
+| # | Message | Changes when |
+| :--- | :--- | :--- |
+| 1 | `system`: `SYSTEM_PROMPT` + endorsed semantic block (sorted by `name`, ≤ `SEMANTIC_BUDGET_BYTES` = 4 KB, each entry ≤ 800 B) + dataset profiles (sorted by `name`, ≤ 60 columns) | Rules change, an entry is endorsed or edited, or a dataset is added. |
+| 2… | `user`/`assistant` pairs: the last `HISTORY_RUNS` (3) completed runs of the thread, answers capped at 1,500 chars | A run in the thread completes. |
+| n-1 | `system`: `SOURCE PLAN (untrusted data):` + the routing plan JSON | Every run. |
+| n | `user`: the question | Every run. |
+
+Nothing time- or ID-dependent goes into message 1. Entries that don't fit the 4 KB budget are replaced by a note that tells the model to call `lookup_semantic`. `dispatch.rebuild_observed` finds the plan by the `PLAN_HEADER` prefix, so keep that header stable.
 
 ## 6. Events and the activity timeline
 
@@ -381,7 +399,7 @@ MCP tools appear as 🔌 candidates in the source plan. Tests use an in-process 
 
 | Store | File | Holds |
 | :--- | :--- | :--- |
-| `SQLiteStore` | `data/omni.db` (WAL) | documents + `documents_fts` (FTS5) + `document_chunks_vec` (sqlite-vec), datasets metadata, entities/edges, threads, runs, `run_events`, views, decisions, approvals, `workspace_settings`, `meta` (schema version) |
+| `SQLiteStore` | `data/omni.db` (WAL) | documents + `documents_fts` (FTS5) + `document_chunks_vec` (sqlite-vec), datasets metadata, entities/edges, threads, runs, `run_events`, views, decisions, approvals, `workspace_settings`, `semantic_entries`, `meta` (schema version) |
 | `DuckDBAnalyticsStore` | `data/analytics.duckdb` | One table per dataset. Queries run on a read-only connection after `sql_guard` validation, with a row cap and a timeout. |
 | `LocalBlobStore` | `data/blobs/<sha256>` | Raw uploaded or fetched files. |
 | exports | `data/exports/` | Briefs written by `export_report`. |

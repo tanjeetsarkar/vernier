@@ -81,5 +81,56 @@ def schema(
     typer.echo(f"wrote {out}")
 
 
+semantic_app = typer.Typer(
+    help="Sync the semantic layer (metrics, glossary, endorsed queries) with a YAML file.",
+    no_args_is_help=True,
+)
+app.add_typer(semantic_app, name="semantic")
+
+
+@semantic_app.command("import")
+def semantic_import(
+    path: Annotated[Path, typer.Argument(help="YAML file to read", exists=True, dir_okay=False)],
+) -> None:
+    """Upsert semantic entries from YAML (matched by name)."""
+    from omni_bi.semantic import import_entries, parse_yaml
+    from omni_bi.services import build_services
+
+    try:
+        entries = parse_yaml(path.read_text())
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+
+    async def _run() -> tuple[int, int]:
+        services = await build_services(get_settings())
+        try:
+            return await import_entries(services.store, entries)
+        finally:
+            await services.close()
+
+    created, updated = asyncio.run(_run())
+    typer.echo(f"imported {path}: {created} created, {updated} updated")
+
+
+@semantic_app.command("export")
+def semantic_export(
+    path: Annotated[Path, typer.Argument(help="YAML file to write", dir_okay=False)],
+) -> None:
+    """Write every semantic entry to YAML, sorted by name."""
+    from omni_bi.semantic import dump_yaml
+    from omni_bi.services import build_services
+
+    async def _run() -> str:
+        services = await build_services(get_settings())
+        try:
+            return dump_yaml(await services.store.list_semantic_entries())
+        finally:
+            await services.close()
+
+    path.write_text(asyncio.run(_run()))
+    typer.echo(f"wrote {path}")
+
+
 if __name__ == "__main__":
     app()

@@ -90,7 +90,7 @@ The screen has a header and three panes:
 | Area | What it is for |
 | :--- | :--- |
 | **Header** | The model in use, the *Allow public web search* switch, and the API key (top right). |
-| **Left: Add data** | Upload files, add a web page or RSS feed, and browse datasets and documents. |
+| **Left: Sources / Glossary & Metrics** | Upload files, add a web page or RSS feed, and browse datasets and documents. The second tab holds your business definitions (see [§4](#teach-the-app-your-business-terms)). |
 | **Centre: investigation** | Ask questions. Each question becomes a *run card* with a live timeline and the final answer. |
 | **Right: Views / Decisions** | The charts, tables, graphs and briefs from your runs, and the audit log of recorded decisions. |
 
@@ -121,6 +121,25 @@ Choose **Page** or **RSS** in the drop-down, paste a public `http(s)` URL and cl
 
 Every document and dataset keeps its provenance (source URI, ingestion time and content hash), so later answers can cite them.
 
+### Teach the app your business terms
+
+![Glossary & Metrics tab with a metric and an endorsed query](images/semantic-panel.png)
+
+Open the **Glossary & Metrics** tab in the left pane to record what your organisation means by its terms. Each entry has:
+
+| Field | Meaning |
+| :--- | :--- |
+| **Kind** | `Metric` (a formula such as `SUM(revenue)`), `Glossary` (a plain definition) or `Endorsed query` (a full, trusted SQL query). |
+| **Name** | A unique identifier, e.g. `net_revenue`. |
+| **What it means** | The definition in plain words. |
+| **Dataset**, **SQL expression or query** | Optional: where and how the metric is computed. |
+| **Synonyms** | Other words people use, e.g. `net sales, sales`. |
+| **endorsed** | Only endorsed entries are used by the assistant. Untick to keep an entry as a draft. |
+
+Click **+ New** to add an entry, **Edit** to change one, or **Delete** to remove it. Every question you ask includes the endorsed entries (sorted by name, up to about 4 KB). The assistant is told to prefer them over its own definitions. If you have more than fits, it searches the rest with the `lookup_semantic` tool.
+
+You can also save a good answer's SQL with one click: see **Endorse Query** in [§9](#9-answers-and-citations). To share definitions between workspaces, use `omni-bi semantic export` and `omni-bi semantic import` ([§14](#14-command-line-reference)).
+
 ## 5. Asking a question
 
 ![Typing a question](images/ask-question.png)
@@ -131,6 +150,7 @@ Type into the box at the bottom of the centre pane and press **Enter** or click 
 - **Name the measure and the slice:** "Q3 revenue in the Northeast" routes better than "how are we doing".
 - **Ask for the visual you want:** "…visualize the monthly trend" or "…show a table".
 - **Ask for a recommendation** if you want a recorded decision: "recommend whether to…".
+- **Ask follow-ups in the same conversation.** The assistant sees the last 3 completed answers of the conversation, so "now break that down by product" works.
 - **Ask about the outside world** ("latest news on…", "competitor…", "market…") only if you want public web search. It is used only when it is enabled (see [§11](#11-public-web-search-and-privacy)).
 
 ## 6. Watching the app work
@@ -226,6 +246,8 @@ The answer cites its evidence inline:
 
 If the answer mentions an ID that no tool returned during this run, an **unverified** warning lists it. Treat that claim with caution.
 
+**Endorse Query.** When a completed run used SQL successfully, an **✓ Endorse Query** button appears under the answer. Click it to save that run's SQL to **Glossary & Metrics** as an endorsed query, named after your question. Later questions will reuse it instead of writing the SQL from scratch. You can rename or edit it in the Glossary & Metrics tab.
+
 Here is the whole run after completion, with the timeline, the approval and the answer in the centre and the chart on the right:
 
 ![A completed run](images/run-completed.png)
@@ -277,6 +299,7 @@ When web search is off or not configured, the source plan says so with a "Skippe
 | `doc_search` | tool | Keyword and semantic search over your documents. | no |
 | `web_fetch` | tool | Fetches a public page, stores it with provenance and returns a citeable excerpt. | no |
 | `web_search` | tool | Searches the public web (only when configured and enabled). | no |
+| `lookup_semantic` | tool | Searches your endorsed metrics, glossary terms and queries by name, synonym or description. | no |
 | `create_view` | tool | Builds a chart, table, graph or brief. | no |
 | `record_decision` | tool | Records a recommendation with options, confidence and evidence. | no |
 | `chart_spec`, `table_spec`, `graph_spec`, `brief_spec` | visualizer | Turn data into the four view kinds used by `create_view`. | — |
@@ -291,8 +314,24 @@ When web search is off or not configured, the source plan says so with a "Skippe
 | `uv run omni-bi serve [--host H] [--port P]` | Runs the API and the workbench on one port (default `127.0.0.1:8000`). |
 | `uv run omni-bi ingest <plugin> --params '<json>'` | Runs an ingestor, e.g. `ingest local_dataset --params '{"path": "sales.csv"}'`. Local file paths are allowed only here, not over HTTP. |
 | `uv run omni-bi plugins` | Lists plugins, availability and approval requirements. |
+| `uv run omni-bi semantic export <path.yaml>` | Writes every Glossary & Metrics entry to a YAML file. |
+| `uv run omni-bi semantic import <path.yaml>` | Loads entries from YAML. Entries are matched by `name`: existing ones are updated, new ones are created. |
 | `uv run omni-bi schema [--out openapi.json]` | Exports the OpenAPI description of the HTTP API. |
 | `uv run omni-bi version` | Prints the version. |
+
+The semantic YAML file looks like this (only `kind`, `name` and `description` are required):
+
+```yaml
+version: 1
+entries:
+  - kind: metric
+    name: net_revenue
+    description: Revenue after refunds; the headline sales figure.
+    dataset_name: sample_sales
+    sql_expression: SUM(revenue)
+    synonyms: [net sales, sales]
+    endorsed: true
+```
 
 ## 15. Configuration reference
 

@@ -199,3 +199,29 @@ export interface PluginInfo {
   unavailable_reason: string | null
   origin: 'builtin' | 'plugin_dir' | 'entry_point' | 'mcp'
 }
+
+export type SemanticKind = 'metric' | 'glossary' | 'endorsed_query'
+
+export interface SemanticEntry {
+  id: string
+  kind: SemanticKind
+  name: string
+  description: string
+  dataset_name: string | null
+  sql_expression: string | null
+  synonyms: string[]
+  endorsed: boolean
+  source_run_id: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface SemanticEntryInput {
+  kind: SemanticKind
+  name: string
+  description: string
+  dataset_name?: string | null
+  sql_expression?: string | null
+  synonyms?: string[]
+  endorsed?: boolean
+}

@@ -10,6 +10,8 @@ import type {
   PluginInfo,
   Run,
   RunEvent,
+  SemanticEntry,
+  SemanticEntryInput,
   Thread,
   ViewSpec,
   WorkspaceStatus,
@@ -55,6 +57,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     }
     throw new ApiError(response.status, detail)
   }
+  if (response.status === 204) return undefined as T
   return (await response.json()) as T
 }
 
@@ -83,6 +86,13 @@ export const api = {
     request<ApprovalRequest>('POST', `/v1/approvals/${approvalId}/decide`, { decision, note }),
   decisions: () => request<Decision[]>('GET', '/v1/decisions'),
   decision: (id: string) => request<DecisionDetail>('GET', `/v1/decisions/${id}`),
+  semantic: () => request<SemanticEntry[]>('GET', '/v1/semantic'),
+  createSemantic: (entry: SemanticEntryInput) => request<SemanticEntry>('POST', '/v1/semantic', entry),
+  updateSemantic: (id: string, patch: Partial<SemanticEntryInput>) =>
+    request<SemanticEntry>('PATCH', `/v1/semantic/${id}`, patch),
+  deleteSemantic: (id: string) => request<void>('DELETE', `/v1/semantic/${id}`),
+  endorseRun: (runId: string, name?: string) =>
+    request<SemanticEntry>('POST', `/v1/runs/${runId}/endorse`, name ? { name } : {}),
 }
 
 /** Split an SSE byte stream into complete `data:` payloads; returns the unconsumed remainder. */

@@ -327,6 +327,57 @@ class ApprovalDecisionRequest(BaseModel):
     note: str = Field(default="", max_length=2_000)
 
 
+# --- v0.2: Semantic layer (metrics, glossary, endorsed queries) ---
+
+
+SemanticKind = Literal["metric", "glossary", "endorsed_query"]
+
+
+class SemanticEntry(BaseModel):
+    id: str
+    kind: SemanticKind
+    name: str
+    description: str
+    dataset_name: str | None = None
+    sql_expression: str | None = None
+    synonyms: list[str] = Field(default_factory=list)
+    endorsed: bool = True
+    source_run_id: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class SemanticEntryCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: SemanticKind
+    name: str = Field(min_length=1, max_length=120, pattern=r"\S")
+    description: str = Field(min_length=1, max_length=2_000)
+    dataset_name: str | None = Field(default=None, max_length=200)
+    sql_expression: str | None = Field(default=None, max_length=8_000)
+    synonyms: list[str] = Field(default_factory=list, max_length=20)
+    endorsed: bool = True
+
+
+class SemanticEntryPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: SemanticKind | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=120, pattern=r"\S")
+    description: str | None = Field(default=None, min_length=1, max_length=2_000)
+    dataset_name: str | None = Field(default=None, max_length=200)
+    sql_expression: str | None = Field(default=None, max_length=8_000)
+    synonyms: list[str] | None = Field(default=None, max_length=20)
+    endorsed: bool | None = None
+
+
+class EndorseRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=120, pattern=r"\S")
+    description: str | None = Field(default=None, min_length=1, max_length=2_000)
+
+
 class WorkspaceSettings(BaseModel):
     """User-controlled workspace policy (persisted in SQLite)."""
 

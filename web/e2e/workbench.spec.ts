@@ -48,4 +48,30 @@ test('upload data, watch a live investigation, approve the export', async ({ pag
   await page.getByText('Diversify Northeast logistics away from Acme').click()
   await expect(page.getByTestId('decision-evidence')).toContainText('dataset')
   await expect(page.getByTestId('decision-evidence')).toContainText('document')
+
+  // 6. Endorse the run's SQL; it lands in the workspace glossary for future questions.
+  await run.getByTestId('endorse-query').click()
+  await expect(run.getByTestId('endorse-message')).toContainText('Saved as endorsed query')
+  await page.getByTestId('sources-tab-semantic').click()
+  await expect(page.getByTestId('semantic-list')).toContainText('Endorsed query')
+})
+
+test('define, endorse, and remove a glossary metric', async ({ page }) => {
+  await page.goto('/')
+  await page.getByTestId('sources-tab-semantic').click()
+  await page.getByRole('button', { name: '+ New' }).click()
+  const form = page.getByTestId('semantic-form')
+  await form.getByLabel('Name (e.g. net_revenue)').fill('net_revenue_e2e')
+  await form.getByLabel('What it means').fill('Gross revenue minus refunds.')
+  await form.getByLabel('Synonyms, comma-separated').fill('net sales, takings')
+  await form.getByRole('button', { name: 'Save' }).click()
+
+  const entry = page.getByTestId('semantic-entry').filter({ hasText: 'net_revenue_e2e' })
+  await expect(entry).toContainText('Gross revenue minus refunds.')
+  const toggle = entry.getByLabel('Endorse net_revenue_e2e')
+  await expect(toggle).toBeChecked()
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  await entry.getByRole('button', { name: 'Delete' }).click()
+  await expect(entry).toHaveCount(0)
 })
