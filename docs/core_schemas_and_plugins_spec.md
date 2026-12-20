@@ -504,3 +504,29 @@ CREATE TABLE IF NOT EXISTS semantic_entries (
 | `POST /v1/semantic` | Create an entry (201). A duplicate `name` returns 409. |
 | `PATCH /v1/semantic/{id}`, `DELETE /v1/semantic/{id}` | Update or delete (204) an entry. |
 | `POST /v1/runs/{id}/endorse` | Save a completed run's SQL as an `endorsed_query` (201). |
+
+### 7.2 Instant auto-digest & starter chips (M7)
+- **Models:**
+  - `KpiItem` (`label` ≤ 80, pre-formatted `value` ≤ 40, `raw_value`, `delta_label` ≤ 60, `status`: `positive` | `negative` | `warning` | `neutral`, `sparkline` ≤ 200 points, `meaning` ≤ 200) and `KpiStripSpec` (1–6 items). `ViewKind` gains `kpi_strip`, which M7 introduces early so digests can carry a headline view.
+  - `StarterQuestion` (`label` ≤ 65, `prompt`, `intent_hint`: `analytics` | `research` | `hybrid` | `decision`).
+  - `SourceDigest` (`id` prefix `dig_`, `source_id`, `source_kind`: `dataset` | `document`, `headline`, 1–4 `bullets`, optional `headline_view`, 3–5 `starter_questions`, `generated_by`: `deterministic` | `llm`, `created_at`).
+  - `StarterState` (`digests`, `starter_questions`) and `IngestResponse.digests`.
+- **SQLite table** (in `sqlite_base.py`; persistence in a new `sqlite_digests.py` mixin):
+
+```sql
+CREATE TABLE IF NOT EXISTS source_digests (
+    id TEXT PRIMARY KEY,
+    source_id TEXT NOT NULL UNIQUE,
+    source_kind TEXT NOT NULL,
+    digest_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+```
+
+- **Build:** `services.ingest` calls `starters.build_digests` for every new dataset and document. Builders in `digest.py` use only the dataset profile and a few read-only aggregate queries, so they make no LLM calls and finish well under 500 ms. Dataset bullets warn about columns more than 10% empty; the same warnings are appended to `IngestResponse.warnings`. When `OMNI_AUTO_DIGEST_LLM=true`, `enrich_digests` asks the model to reword the headline and bullets within one 8-second budget and keeps the deterministic digest on any error. Re-ingesting a source replaces its digest (upsert on `source_id`).
+- **Starter state:** up to 2 dataset digests then 3 document digests (most recent first). When both datasets and documents exist, two cross-source chips (`hybrid`, then `decision`) lead; the remaining chips are taken round-robin from the digests, de-duplicated by label, capped at 5.
+
+| Method & Path | Purpose |
+| :--- | :--- |
+| `GET /v1/workspace/starter-state` | Recent digests and the starter chips for an empty thread. |
+| `GET /v1/sources/{source_id}/digest` | The digest of one dataset or document (404 if none). |

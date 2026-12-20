@@ -12,6 +12,8 @@ import type {
   RunEvent,
   SemanticEntry,
   SemanticEntryInput,
+  SourceDigest,
+  StarterState,
   Thread,
   ViewSpec,
   WorkspaceStatus,
@@ -91,6 +93,8 @@ export const api = {
   updateSemantic: (id: string, patch: Partial<SemanticEntryInput>) =>
     request<SemanticEntry>('PATCH', `/v1/semantic/${id}`, patch),
   deleteSemantic: (id: string) => request<void>('DELETE', `/v1/semantic/${id}`),
+  starterState: () => request<StarterState>('GET', '/v1/workspace/starter-state'),
+  digest: (sourceId: string) => request<SourceDigest>('GET', `/v1/sources/${sourceId}/digest`),
   endorseRun: (runId: string, name?: string) =>
     request<SemanticEntry>('POST', `/v1/runs/${runId}/endorse`, name ? { name } : {}),
 }

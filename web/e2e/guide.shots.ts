@@ -24,6 +24,8 @@ test('guide screenshots', async ({ page }) => {
   await expect(page.getByTestId('ingest-message')).toContainText('dataset')
   await page.getByTestId('upload-input').setInputFiles(fixture('sample_news.xml'))
   await expect(page.getByTestId('ingest-message')).toContainText('document')
+  await expect(page.getByTestId('starter-chip').first()).toBeVisible()
+  await shot(page.getByTestId('thread-chat'), 'auto-digest-home.png')
   await page.getByTestId('dataset-list').getByRole('button').first().click()
   await shot(page.getByTestId('sources-panel'), 'sources-panel.png')
   await page.getByTestId('dataset-list').getByRole('button').first().click()

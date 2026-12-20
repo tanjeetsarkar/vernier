@@ -7,10 +7,10 @@ This roadmap picks up directly after Vernier's completed **M0–M5** (`v0.1.0`).
 | Milestone | Status | Verified by |
 | :--- | :--- | :--- |
 | M6 Semantic layer & stability-ordered prompts | Done | `tests/unit/test_semantic_store.py`, `tests/unit/test_prompts.py`, `tests/integration/test_semantic_api.py`, `web/e2e/workbench.spec.ts` |
-| M7 Daily Brief digest | Planned | |
-| M8 Provenance drawer | Planned | |
-| M9 Mobile & KPI strip | Planned | |
-| M10 Release | Planned | |
+| M7 Instant auto-digest & starter chips | Done | `tests/unit/test_auto_digest.py`, `tests/integration/test_ingest_digest.py`, `web/e2e/workbench.spec.ts` |
+| M8 Trust drawer, provenance & citation popovers | Planned | |
+| M9 Mobile-first ViewSpecs & responsive views | Planned | |
+| M10 End-to-end v0.2 verification & docs sync | Planned | |
 
 As-built contract changes are recorded in [core_schemas_and_plugins_spec.md §7](core_schemas_and_plugins_spec.md#7-v02-additions-m6m10).
 

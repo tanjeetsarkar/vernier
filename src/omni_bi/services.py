@@ -15,6 +15,7 @@ from omni_bi.net.egress import SafeFetcher
 from omni_bi.net.search import SearchProvider, SearxngProvider
 from omni_bi.plugins.protocols import PluginContext
 from omni_bi.plugins.registry import PluginRegistry
+from omni_bi.starters import build_digests, enrich_digests
 from omni_bi.store.blob_store import LocalBlobStore
 from omni_bi.store.duckdb_store import DuckDBAnalyticsStore
 from omni_bi.store.sqlite_store import SQLiteStore
@@ -93,7 +94,16 @@ class Services:
         except ValidationError as exc:
             raise PluginInputError(str(exc)) from exc
         result = await plugin.ingest(self.context(), validated)
-        return IngestResponse(plugin=plugin_name, **result.model_dump())
+        digests, warnings = await build_digests(
+            self.store, self.analytics, result.datasets, result.documents
+        )
+        if digests and self.settings.omni_auto_digest_llm:
+            digests = await enrich_digests(self.llm, digests)
+        for digest in digests:
+            await self.store.upsert_digest(digest)
+        response = IngestResponse(plugin=plugin_name, **result.model_dump(), digests=digests)
+        response.warnings.extend(warnings)
+        return response
 
     async def close(self) -> None:
         await self.store.close()

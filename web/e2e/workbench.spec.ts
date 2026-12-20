@@ -16,6 +16,11 @@ test('upload data, watch a live investigation, approve the export', async ({ pag
   await expect(page.getByTestId('ingest-message')).toContainText('document(s)')
   await expect(page.getByTestId('dataset-list')).toContainText('sample_sales')
 
+  // The empty thread is never blank: an instant digest and data-aware starter questions.
+  await expect(page.getByTestId('digest-card')).toContainText('sample_sales: 96 rows')
+  await expect(page.getByTestId('digest-card').getByTestId('kpi-item')).toHaveCount(4)
+  await expect(page.locator('[data-testid="starter-chip"][data-intent="hybrid"]').first()).toContainText('revenue')
+
   // 2. Ask; progress is visible while the run is still working.
   await page.getByTestId('prompt-input').fill(QUESTION)
   await page.getByRole('button', { name: 'Ask' }).click()

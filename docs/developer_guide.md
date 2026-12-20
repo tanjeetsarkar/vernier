@@ -81,6 +81,8 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/services.py` | Composition root: builds stores, LLM, fetcher, search and the plugin registry; `context()` builds a `PluginContext`; `ingest()`. |
 | `omni_bi/knowledge.py` | Document normalization, chunking, embedding and persistence. |
 | `omni_bi/semantic.py` | Semantic-layer service: create/patch, keyword search, YAML import/export, and `endorse_run` (a run's successful SQL → `endorsed_query`). |
+| `omni_bi/digest.py` | Deterministic, LLM-free digest builders: dataset shape detection, KPI strip, column-aware and document starter questions. |
+| `omni_bi/starters.py` | `build_digests` at ingest time, optional `enrich_digests` LLM polish (8 s budget, falls back), and `starter_state` for the empty thread. |
 | `omni_bi/redact.py` | Redaction for anything shown in the timeline, replay or logs. |
 | `omni_bi/net/__init__.py` | Network egress boundary package. |
 | `omni_bi/net/egress.py` | `SafeFetcher`: SSRF-safe HTTP. Every hop, including redirects, must resolve to a public IP. |
@@ -92,6 +94,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/store/sqlite_knowledge.py` | Documents, hybrid FTS5 + sqlite-vec search (RRF), datasets, entities/edges. |
 | `omni_bi/store/sqlite_runs.py` | Threads, runs, ordered events, views and decisions. |
 | `omni_bi/store/sqlite_semantic.py` | `semantic_entries` CRUD (unique `name`, name-sorted lists). |
+| `omni_bi/store/sqlite_digests.py` | `source_digests` upsert (one digest per source) and recent-digest listing. |
 | `omni_bi/store/sqlite_approvals.py` | Approvals (digest-bound, exactly-once) and workspace settings. |
 | `omni_bi/store/duckdb_store.py` | Dataset registration, profiling and guarded read-only SQL. |
 | `omni_bi/store/sql_guard.py` | Static SQL validator (single `SELECT`/`WITH`; no DDL/DML/`COPY`/`ATTACH`/…). |
@@ -160,7 +163,8 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `web/src/components/WorkspaceBar.tsx` | Header: model, web-search opt-in and API key. |
 | `web/src/components/SourcesPanel.tsx` | Sources / Glossary & Metrics tabs; upload, URL/RSS ingest, dataset profiles and documents. |
 | `web/src/components/SemanticPanel.tsx` | Glossary & Metrics CRUD and endorse toggle; refreshes on the `SEMANTIC_CHANGED` window event. |
-| `web/src/components/ThreadChat.tsx` | Prompt box, example questions and the run list. |
+| `web/src/components/ThreadChat.tsx` | Prompt box and the run list; shows `EmptyThreadHome` while the thread is empty. |
+| `web/src/components/EmptyThreadHome.tsx` | Auto-digest card, KPI strip and starter chips from `GET /v1/workspace/starter-state`; refetches when source counts change. |
 | `web/src/components/RunCard.tsx` | One run: status, the "Now:" banner, timeline, answer and the **Endorse Query** button. |
 | `web/src/components/ActivityTimeline.tsx` | Step rows, source plan and expandable request/result/evidence. |
 | `web/src/components/ApprovalCard.tsx` | Approve or reject, with an optional note. |
@@ -169,6 +173,8 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `web/src/components/views/ChartView.tsx` | ECharts renderer. |
 | `web/src/components/views/TableView.tsx` | TanStack Table renderer. |
 | `web/src/components/views/GraphView.tsx` | React Flow renderer. |
+| `web/src/components/views/KpiStripView.tsx` | KPI strip: value, delta pill and tone. |
+| `web/src/lib/tone.ts` | `TONE_CLASSES`: the only place status colours are defined. |
 | `web/src/components/DecisionsLog.tsx` | Filterable decisions with evidence and linked views. |
 
 ## 3. How a question flows through the system

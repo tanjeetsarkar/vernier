@@ -21,6 +21,7 @@ from omni_bi.models import (
     SearchHit,
     SemanticEntry,
     SemanticKind,
+    SourceDigest,
     Thread,
     ViewSpec,
     WorkspaceSettings,
@@ -129,6 +130,11 @@ class MetadataStore(Protocol):
     ) -> list[SemanticEntry]: ...
     async def update_semantic_entry(self, entry_id: str, **fields: Any) -> SemanticEntry | None: ...
     async def delete_semantic_entry(self, entry_id: str) -> bool: ...
+
+    # Auto-digests (one per source; newest first)
+    async def upsert_digest(self, digest: SourceDigest) -> None: ...
+    async def get_digest(self, source_id: str) -> SourceDigest | None: ...
+    async def list_recent_digests(self, limit: int = 5) -> list[SourceDigest]: ...
 
 
 class AnalyticsStore(Protocol):

@@ -235,7 +235,9 @@ class Citation(BaseModel):
 # --- Stage 4: Declarative Visualizations ---
 
 
-ViewKind = Literal["chart", "table", "graph", "brief"]
+ViewKind = Literal["chart", "table", "graph", "brief", "kpi_strip"]
+
+Tone = Literal["positive", "negative", "warning", "neutral"]
 
 
 class ViewSpec(BaseModel):
@@ -246,6 +248,52 @@ class ViewSpec(BaseModel):
     spec: dict[str, Any]
     source_ids: list[str] = Field(default_factory=list)
     created_at: datetime
+
+
+class KpiItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(max_length=80)
+    value: str = Field(max_length=40, description='Pre-formatted display string, e.g. "$1.42M"')
+    raw_value: float | None = None
+    delta_label: str | None = Field(default=None, max_length=60)
+    status: Tone = "neutral"
+    sparkline: list[float] = Field(default_factory=list, max_length=200)
+    meaning: str | None = Field(default=None, max_length=200)
+
+
+class KpiStripSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[KpiItem] = Field(min_length=1, max_length=6)
+
+
+# --- v0.2: Auto-digest & starter questions ---
+
+
+class StarterQuestion(BaseModel):
+    label: str = Field(max_length=65)
+    prompt: str
+    intent_hint: Literal["analytics", "research", "hybrid", "decision"] = "hybrid"
+
+
+class SourceDigest(BaseModel):
+    id: str
+    source_id: str
+    source_kind: Literal["dataset", "document"]
+    headline: str
+    bullets: list[str] = Field(min_length=1, max_length=4)
+    headline_view: ViewSpec | None = None
+    starter_questions: list[StarterQuestion] = Field(min_length=3, max_length=5)
+    generated_by: Literal["deterministic", "llm"] = "deterministic"
+    created_at: datetime
+
+
+class StarterState(BaseModel):
+    """What an empty thread shows: recent digests plus the best cross-source starter chips."""
+
+    digests: list[SourceDigest] = Field(default_factory=list)
+    starter_questions: list[StarterQuestion] = Field(default_factory=list)
 
 
 # --- Stage 5: Decisions & HITL Approvals ---
@@ -305,6 +353,7 @@ class IngestResponse(BaseModel):
     datasets: list[Dataset] = Field(default_factory=list)
     skipped_duplicates: int = 0
     warnings: list[str] = Field(default_factory=list)
+    digests: list[SourceDigest] = Field(default_factory=list)
 
 
 class CreateThreadRequest(BaseModel):

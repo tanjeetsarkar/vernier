@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     route_semantic_max_distance: float = 0.55
     sql_row_limit: int = 500
     sql_timeout_seconds: float = 10.0
+    omni_auto_digest_llm: bool = False
 
     web_search_provider: Literal["none", "searxng"] = "none"
     web_search_url: str | None = None

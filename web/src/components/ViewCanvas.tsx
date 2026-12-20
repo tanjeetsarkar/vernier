@@ -1,9 +1,10 @@
 import type { Edge, Node } from '@xyflow/react'
 
-import type { Citation, ViewSpec } from '../api/types'
+import type { Citation, KpiItem, ViewSpec } from '../api/types'
 import { CitedMarkdown } from './CitedMarkdown'
 import { ChartView } from './views/ChartView'
 import { GraphView } from './views/GraphView'
+import { KpiStripView } from './views/KpiStripView'
 import { TableView } from './views/TableView'
 
 /** Dispatches each backend `ViewSpec` to its renderer; unknown kinds degrade to JSON. */
@@ -20,6 +21,9 @@ export function ViewCard({ view, citations }: { view: ViewSpec; citations?: Cita
     case 'graph':
       body = <GraphView nodes={spec.nodes as Node[]} edges={spec.edges as Edge[]} />
       break
+    case 'kpi_strip':
+      body = <KpiStripView items={(spec.items as KpiItem[] | undefined) ?? []} />
+      break
     case 'brief':
       body = <CitedMarkdown text={String(spec.markdown ?? '')} citations={citations} />
       break
@@ -27,7 +31,7 @@ export function ViewCard({ view, citations }: { view: ViewSpec; citations?: Cita
       body = <pre className="overflow-auto text-xs">{JSON.stringify(spec, null, 2)}</pre>
   }
   return (
-    <figure className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm" data-testid="view-card" data-kind={view.kind}>
+    <figure className="@container rounded-lg border border-slate-200 bg-white p-3 shadow-sm" data-testid="view-card" data-kind={view.kind}>
       <figcaption className="mb-2 flex items-center gap-2">
         <span className="font-semibold text-slate-800">{view.title || view.kind}</span>
         <span className="rounded bg-slate-100 px-1.5 text-[11px] uppercase text-slate-500">{view.kind}</span>

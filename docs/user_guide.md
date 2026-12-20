@@ -79,7 +79,7 @@ LLM_PROVIDER=mock OMNI_MOCK_SCRIPT=tests/fixtures/mock_script_northeast.json OMN
   uv run omni-bi serve
 ```
 
-Then ask the first example question shown in the chat panel. The demo script plays once per server start. Restart the server to replay it.
+Then type the scripted question: *Why did Q3 revenue dip in the Northeast region, visualize the monthly trend, and recommend whether to shift supplier allocation?* (any question, including a starter chip, plays the same scripted run). The demo script plays once per server start. Restart the server to replay it.
 
 ## 3. A tour of the workbench
 
@@ -110,10 +110,22 @@ Click **Upload CSV, Parquet, JSON, or RSS/Atom XML** and pick a file:
 | `.csv`, `.parquet`, `.json` | A **dataset** (a SQL table named after the file) | DuckDB (`data/analytics.duckdb`) |
 | `.xml`, `.rss`, `.atom` | One **document** per feed entry | SQLite with keyword and semantic search (`data/omni.db`) |
 
-The confirmation line under the box reports what was added, e.g. "Added 1 dataset(s)" or "Added 4 document(s), 2 duplicate(s) skipped". Re-uploading the same content never creates duplicates. Files larger than `UPLOAD_MAX_BYTES` (200 MB by default) are refused.
+The confirmation line under the box reports what was added, e.g. "Added 1 dataset(s)" or "Added 4 document(s), 2 duplicate(s) skipped". It also shows data-quality warnings, such as a column that is more than 10% empty. Re-uploading the same content never creates duplicates. Files larger than `UPLOAD_MAX_BYTES` (200 MB by default) are refused.
 
 ### Add a web page or RSS feed by URL
 Choose **Page** or **RSS** in the drop-down, paste a public `http(s)` URL and click **Add**. Pages are reduced to their main article text. Private and loopback addresses (for example `127.0.0.1`, `192.168.x.x` and cloud metadata IPs) are always blocked.
+
+### The auto-digest home
+
+![Auto-digest home with a KPI strip and starter questions](images/auto-digest-home.png)
+
+As soon as a source arrives, the empty thread stops being blank. The centre pane shows an **auto-digest** of your newest source and a row of **starter questions**:
+
+- **Dataset digest:** row and column counts, the date span, the main metric's total and average, the top category, and any columns that are more than 10% empty. Underneath is a **KPI strip** with the headline numbers (row count, total of the main metric with its last-month change, date span and completeness).
+- **Document digest:** length, publication date, source and two key sentences.
+- **Starter questions:** up to five one-click questions built from your actual column names and headlines. Each chip shows what it will use (*data*, *documents*, *data + documents* or *decision*). When you have both datasets and documents, cross-source questions such as "Did the news explain changes in revenue?" come first.
+
+Click a chip to ask it straight away; it starts a normal run. The digest is computed instantly with no model call. Set `OMNI_AUTO_DIGEST_LLM=true` to let the model reword the digest (it falls back to the plain version after 8 seconds or on any error). Re-ingesting a source replaces its digest.
 
 ### Inspect what you have
 - Click a **dataset** to see its column profile: name, type and value range. The app uses this profile to decide whether the dataset can answer a question.
@@ -144,7 +156,7 @@ You can also save a good answer's SQL with one click: see **Endorse Query** in [
 
 ![Typing a question](images/ask-question.png)
 
-Type into the box at the bottom of the centre pane and press **Enter** or click **Ask**. Use **Shift+Enter** for a new line. Click an example question to fill it in.
+Type into the box at the bottom of the centre pane and press **Enter** or click **Ask**. Use **Shift+Enter** for a new line. In a new thread you can also click a starter question (see [§4](#the-auto-digest-home)).
 
 **Tips for good questions**
 - **Name the measure and the slice:** "Q3 revenue in the Northeast" routes better than "how are we doing".
@@ -356,6 +368,7 @@ All settings are read from environment variables or `.env`. See `.env.example` f
 | `DEFAULT_MAX_TOOL_CALLS` | `24` | Tool calls per run. |
 | `TOOL_TIMEOUT_SECONDS` | `30` | Per-tool timeout. |
 | `SQL_ROW_LIMIT` / `SQL_TIMEOUT_SECONDS` | `500` / `10` | Read-only SQL result cap and timeout. |
+| `OMNI_AUTO_DIGEST_LLM` | `false` | Let the LLM polish each new source's digest and starter questions (8 s limit; otherwise the instant deterministic digest is used). |
 | `ROUTE_SEMANTIC_MAX_DISTANCE` | `0.55` | How close a meaning-only document match must be to count as relevant. Lower is stricter. |
 | `WEB_SEARCH_PROVIDER` | `none` | `none` or `searxng`. |
 | `WEB_SEARCH_URL` | *(unset)* | SearXNG base URL. |

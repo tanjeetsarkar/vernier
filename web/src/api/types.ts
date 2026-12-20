@@ -46,6 +46,7 @@ export interface IngestResponse {
   datasets: Dataset[]
   skipped_duplicates: number
   warnings: string[]
+  digests: SourceDigest[]
 }
 
 export interface RunBudget {
@@ -128,7 +129,9 @@ export interface Citation {
   source_uri: string | null
 }
 
-export type ViewKind = 'chart' | 'table' | 'graph' | 'brief'
+export type ViewKind = 'chart' | 'table' | 'graph' | 'brief' | 'kpi_strip'
+
+export type Tone = 'positive' | 'negative' | 'warning' | 'neutral'
 
 export interface ViewSpec {
   id: string
@@ -224,4 +227,41 @@ export interface SemanticEntryInput {
   sql_expression?: string | null
   synonyms?: string[]
   endorsed?: boolean
+}
+
+export interface KpiItem {
+  label: string
+  value: string
+  raw_value: number | null
+  delta_label: string | null
+  status: Tone
+  sparkline: number[]
+  meaning: string | null
+}
+
+export interface KpiStripSpec {
+  items: KpiItem[]
+}
+
+export interface StarterQuestion {
+  label: string
+  prompt: string
+  intent_hint: 'analytics' | 'research' | 'hybrid' | 'decision'
+}
+
+export interface SourceDigest {
+  id: string
+  source_id: string
+  source_kind: 'dataset' | 'document'
+  headline: string
+  bullets: string[]
+  headline_view: ViewSpec | null
+  starter_questions: StarterQuestion[]
+  generated_by: 'deterministic' | 'llm'
+  created_at: string
+}
+
+export interface StarterState {
+  digests: SourceDigest[]
+  starter_questions: StarterQuestion[]
 }

@@ -62,6 +62,7 @@ export default function App() {
         <div className="min-h-0">
           <ThreadChat
             runs={runs}
+            sourcesKey={`${datasets.length}:${documents.length}`}
             selectedRun={selected}
             onSelect={setSelected}
             onStarted={(run) => {
