@@ -32,6 +32,7 @@ from omni_bi.models import (
     SearchHit,
     SourceCandidate,
     SourcesPlannedPayload,
+    utcnow,
 )
 from omni_bi.net.search import ranked_search_providers
 from omni_bi.plugins.protocols import PluginContext
@@ -218,11 +219,13 @@ class SourceRouter:
         candidates: list[SourceCandidate],
     ) -> str:
         plan: dict[str, Any] = {
+            "current_date_utc": utcnow().date().isoformat(),
             "intents": intents,
             "datasets": [
                 {
                     "id": m.dataset.id,
                     "table": m.dataset.name,
+                    "row_count": m.dataset.row_count,
                     "columns": [f"{c.name} ({c.dtype})" for c in m.dataset.columns],
                     "matched_values": m.values,
                 }

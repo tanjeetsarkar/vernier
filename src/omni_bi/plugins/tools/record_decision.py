@@ -60,15 +60,20 @@ class RecordDecisionInput(BaseModel):
     assumptions: list[str] = Field(default_factory=list)
     options: list[DecisionOption] = Field(default_factory=list)
     evidence_ids: list[str] = Field(
-        min_length=1, description="doc_*/ds_*/viz_* IDs observed in this run"
+        min_length=1,
+        description="Exact full doc_*/ds_*/viz_* IDs returned/observed in this run (non-empty)",
     )
 
 
 class RecordDecisionTool(ToolBase):
     name = "record_decision"
     description = (
-        "Record a structured decision (recommendation, options, confidence, assumptions) linked "
-        "to evidence IDs returned by earlier tools in this run."
+        "Record a structured recommendation when the user asks for a decision or next steps "
+        "(recommendation, options, confidence, assumptions) linked to exact `doc_*`/`ds_*`/`viz_*` "
+        "IDs observed in this run. Separate measured facts from hypotheses in `rationale`. "
+        "Calibrate `confidence` honestly: `high` when direct, complete evidence agrees; "
+        "`medium` when evidence supports it with notable gaps or assumptions; "
+        "`low` when evidence is incomplete, indirect, or conflicting."
     )
     InputSchema = RecordDecisionInput
     activity_label = "Recording the decision"

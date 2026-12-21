@@ -170,3 +170,39 @@ async def test_shared_dataset_scope_is_enforced_for_sql(services: Services) -> N
     assert (await services.context().analytics.execute_readonly_sql(sql)).rows == [
         [dataset.row_count]
     ]
+
+
+async def test_enrich_name_strips_fences_and_falls_back_on_invalid_json(
+    services: Services,
+) -> None:
+    from omni_bi.harness.llm import ChatResponse
+
+    fallback = ProjectNameDraft(name="Fallback Project Name", goal_summary="Fallback brief")
+
+    class FencedNamingLLM:
+        model = "fake"
+
+        def __init__(self, reply: str) -> None:
+            self.reply = reply
+
+        async def chat(self, messages: object, tools: object) -> ChatResponse:
+            return ChatResponse(content=self.reply)
+
+        async def embed(self, texts: list[str]) -> list[list[float]]:
+            return [[0.0] for _ in texts]
+
+    services.llm = FencedNamingLLM(
+        "<think>pick a title</think>\n"
+        '```json\n{"name": "Northeast Sales Drop Review", '
+        '"goal_summary": "Investigate Q3 revenue decline.", '
+        '"domain_tags": ["sales", "logistics"]}\n```'
+    )
+    enriched = await services._enrich_name(fallback, ["Northeast revenue drop"])
+    assert enriched.name == "Northeast Sales Drop Review"
+    assert enriched.domain_tags == ["sales", "logistics"]
+
+    services.llm = FencedNamingLLM('```json\n{"name": "Too short"}\n```')
+    assert await services._enrich_name(fallback, ["short"]) == fallback
+
+    services.llm = FencedNamingLLM('{"name": "Valid Three Words", "extra": true}')
+    assert await services._enrich_name(fallback, ["extra"]) == fallback

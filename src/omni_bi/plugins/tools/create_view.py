@@ -20,9 +20,12 @@ class CreateViewInput(BaseModel):
         )
     )
     title: str = Field(max_length=200)
-    params: dict[str, Any] = Field(description="Visualizer input (see the kind's schema)")
+    params: dict[str, Any] = Field(
+        description="Object containing only the selected kind's exact schema fields (no extra keys)"
+    )
     source_ids: list[str] = Field(
-        default_factory=list, description="ds_*/doc_* IDs the view is built from"
+        default_factory=list,
+        description="Exact full ds_*/doc_* IDs observed in this run that support the view",
     )
 
 
@@ -38,12 +41,16 @@ class CreateViewTool(ToolBase):
     def bind(self, visualizers: dict[str, Visualizer]) -> None:
         """Called by the registry so newly discovered visualizers become available."""
         self.visualizers = {v.kind: v for v in visualizers.values()}
-        kinds = "; ".join(f"{v.kind}: {v.description}" for v in self.visualizers.values())
+        ordered = sorted(self.visualizers.values(), key=lambda v: v.kind)
+        kinds = "; ".join(f"{v.kind}: {v.description}" for v in ordered)
         type(self).description = (
-            "Create a visual for the user from evidence already gathered. Prefer kpi_strip for "
-            "headline numbers, card_list for records, anomaly_card for an outlier, "
-            "comparison_matrix to compare 2-6 options and ego_explorer for one entity's links. "
-            f"Kinds — {kinds}. Pass the kind's fields in `params` and cite source_ids."
+            "Create a visual from evidence already gathered (never invent values; run SQL/search "
+            "first). Pass the kind's exact keys inside `params` (no extra keys) and exact "
+            "observed `ds_*`/`doc_*` IDs in `source_ids`. Choose: kpi_strip (1-6 headlines), "
+            "chart (trends/comparisons), table (ranked/raw rows), card_list (records), "
+            "anomaly_card (outlier alert), comparison_matrix (2-6 options), ego_explorer "
+            "(one entity's links), graph (network), or brief (cited narrative). "
+            f"Schemas — {kinds}."
         )
 
     def describe_call(self, params: CreateViewInput) -> list[ActivityDetail]:

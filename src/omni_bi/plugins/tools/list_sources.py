@@ -18,8 +18,9 @@ class ListSourcesInput(BaseModel):
 class ListSourcesTool(ToolBase):
     name = "list_sources"
     description = (
-        "List registered datasets (table names, columns, types, sample values) and recent "
-        "documents. Use first when unsure which source can answer the question."
+        "List registered datasets (ids, table names, row counts, columns, types, min/max, up to 3 "
+        "sample values) and recent document titles/IDs. Use when unsure what sources exist or to "
+        "check column ranges before querying."
     )
     InputSchema = ListSourcesInput
     activity_label = "Listing workspace sources"

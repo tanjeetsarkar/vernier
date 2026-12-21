@@ -144,3 +144,33 @@ async def test_provider_demotion_affects_only_automatic_consented_search(
     await services.store.set_workspace_settings(WorkspaceSettings(web_search_enabled=False))
     assert (await tool.execute(services.context(web=await services.web_policy()), request)).skipped
     assert len(limited.queries) == 6 and fake_search.queries == [request.query]
+
+
+async def test_source_plan_includes_current_date_utc_and_row_count(seeded: Services) -> None:
+    import json
+    from datetime import UTC, datetime
+
+    bus = EventBus(seeded.store)
+    thread = await seeded.store.create_thread("t")
+    run_id = new_id("run")
+    from omni_bi.models import Run, utcnow
+
+    await seeded.store.create_run(
+        Run(
+            id=run_id,
+            thread_id=thread.id,
+            prompt="Total revenue in sample_sales",
+            budget=RunBudget(),
+            created_at=utcnow(),
+            updated_at=utcnow(),
+        )
+    )
+    policy = await seeded.web_policy()
+    ctx = seeded.context(run_id, web=policy)
+    routing_plan = await SourceRouter(seeded.registry, bus).plan(
+        run_id, "Total revenue in sample_sales", ctx, policy.reason
+    )
+    parsed = json.loads(routing_plan.plan_text)
+    assert parsed["current_date_utc"] == datetime.now(UTC).date().isoformat()
+    assert parsed["datasets"][0]["table"] == "sample_sales"
+    assert parsed["datasets"][0]["row_count"] == 96

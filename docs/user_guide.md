@@ -67,6 +67,17 @@ EMBEDDING_DIM=1536
 
 Restart `uv run omni-bi serve`. You don't need Ollama for this setup: chat and embeddings both use `https://openrouter.ai/api/v1`, regardless of `LLM_BASE_URL`. You can choose a different [tool-capable chat model](https://openrouter.ai/models?supported_parameters=tools) or [embedding model](https://openrouter.ai/api/v1/embeddings/models); match `EMBEDDING_DIM` to the embedding model's output size.
 
+To keep OpenRouter for chat while running embeddings locally with Ollama, set `EMBEDDING_BASE_URL` (and optionally `EMBEDDING_API_KEY`; your `LLM_API_KEY` is never sent to a different host):
+
+```dotenv
+LLM_PROVIDER=openrouter
+LLM_API_KEY=<your OpenRouter API key>
+LLM_MODEL=openai/gpt-4.1-mini
+EMBEDDING_BASE_URL=http://localhost:11434/v1
+EMBEDDING_MODEL=nomic-embed-text
+EMBEDDING_DIM=768
+```
+
 If you're switching embedding models, set `OMNI_DATA_DIR` to a new directory and re-ingest your sources there. Existing document vectors aren't compatible with a different model, even if the dimensions match. OpenRouter receives prompts, relevant context (including tool results), and text being embedded. Use a local model if this data must stay on your machine.
 
 ### Try it without a model (demo mode)
@@ -461,11 +472,13 @@ All settings are read from environment variables or `.env`. See `.env.example` f
 | `OMNI_API_KEY` | *(unset)* | If set, every API call must send it in `X-API-Key`. |
 | `OMNI_HOST` / `OMNI_PORT` | `127.0.0.1` / `8000` | Bind address for `serve`. |
 | `LLM_PROVIDER` | `openai` | `openai` (configurable OpenAI-compatible endpoint), `openrouter` (hosted OpenRouter API), or `mock` (scripted demo model). |
-| `LLM_BASE_URL` | `http://localhost:11434/v1` | Endpoint for `openai` mode. OpenRouter uses `https://openrouter.ai/api/v1` instead. |
+| `LLM_BASE_URL` | `http://localhost:11434/v1` | Chat endpoint for `openai` mode (and default for embeddings). OpenRouter uses `https://openrouter.ai/api/v1` for chat instead. |
 | `LLM_API_KEY` | `ollama` | Model API key. Required when selecting `openrouter`. |
 | `LLM_MODEL` | `qwen2.5:3b` | Chat model with tool calling. |
 | `LLM_TIMEOUT_SECONDS` | `120` | Per-call model timeout. |
 | `EMBEDDING_MODEL` / `EMBEDDING_DIM` | `nomic-embed-text` / `768` | Embedding model for semantic search; the dimension must match the model. |
+| `EMBEDDING_BASE_URL` | *(unset)* | Optional separate OpenAI-compatible endpoint for embeddings (e.g. local Ollama while chat uses OpenRouter). Defaults to the chat endpoint. |
+| `EMBEDDING_API_KEY` | *(unset)* | Optional API key for `EMBEDDING_BASE_URL`. Reuses `LLM_API_KEY` only on the same origin; otherwise defaults to `ollama`. |
 | `OMNI_MOCK_SCRIPT` | *(unset)* | Mock mode: JSON script of model turns to replay. |
 | `OMNI_MOCK_DELAY_MS` | `0` | Mock mode: delay per model turn (for demos). |
 | `DEFAULT_MAX_STEPS` | `12` | Model calls per run. |

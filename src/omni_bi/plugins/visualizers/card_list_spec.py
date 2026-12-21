@@ -10,9 +10,10 @@ class CardListVisualizer:
     name = "card_list_spec"
     kind = "card_list"
     description = (
-        "{items: [{id, title, subtitle?, status_label?, status_tone?, "
-        "primary_fields: {label: value} (max 3), detail_fields?: {label: value}, "
-        "source_ids?}], allow_table_toggle?: bool} (max 200 items)"
+        "{items: [{id (unique), title, subtitle?, status_label?, "
+        "status_tone?: positive|negative|warning|neutral, "
+        "primary_fields?: {label: str} (max 3), detail_fields?: {label: value}, "
+        "source_ids?: [str]}], allow_table_toggle?: bool} (1-200 items)"
     )
     InputSchema = CardListSpec
 

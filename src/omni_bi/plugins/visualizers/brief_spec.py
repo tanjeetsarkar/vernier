@@ -17,7 +17,7 @@ class BriefInput(BaseModel):
 class BriefVisualizer:
     name = "brief_spec"
     kind = "brief"
-    description = "{markdown: str, citations: [doc_*/ds_* IDs]}"
+    description = "{markdown: str, citations?: [doc_*/ds_* IDs]}"
     InputSchema = BriefInput
 
     def build_spec(self, run_id: str, params: BriefInput) -> ViewSpec:

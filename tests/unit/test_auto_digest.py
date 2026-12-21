@@ -31,6 +31,9 @@ async def test_dataset_digest_is_instant_deterministic_and_column_aware(services
 
     labels = " ".join(q.label for q in digest.starter_questions)
     assert "revenue" in labels and "region" in labels
+    assert "drives" not in labels.lower()
+    decision_chip = next(q for q in digest.starter_questions if q.intent_hint == "decision")
+    assert "associated with" in decision_chip.label.lower()
     assert all(len(q.label) <= 65 for q in digest.starter_questions)
     assert all("`sample_sales`" in q.prompt for q in digest.starter_questions)
 
@@ -105,3 +108,26 @@ async def test_llm_enrichment_falls_back_on_bad_output(services: Services) -> No
     assert polished.generated_by == "llm"
     assert polished.bullets == ["Sales cover all of 2024."]
     assert polished.headline_view == response.digests[0].headline_view
+
+    class FencedPolisher(Polisher):
+        async def chat(self, messages: object, tools: object) -> ChatResponse:
+            import json
+
+            return ChatResponse(
+                content=(
+                    "<think>Check numbers first.</think>\n"
+                    f"```JSON\n{json.dumps(good_reply)}\n```\nDone."
+                )
+            )
+
+    [fenced] = await enrich_digests(FencedPolisher(), response.digests)
+    assert fenced.generated_by == "llm"
+    assert fenced.bullets == ["Sales cover all of 2024."]
+
+
+async def test_document_digest_prompts_reference_document_title(seeded: Services) -> None:
+    digests = await seeded.store.list_recent_digests(30)
+    doc = next(d for d in digests if d.source_kind == "document")
+    doc_only = [q for q in doc.starter_questions if q.intent_hint != "hybrid"]
+    assert len(doc_only) == 3
+    assert all(doc.headline[:40] in q.prompt for q in doc_only)

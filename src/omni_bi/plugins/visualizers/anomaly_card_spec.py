@@ -10,8 +10,8 @@ class AnomalyCardVisualizer:
     name = "anomaly_card_spec"
     kind = "anomaly_card"
     description = (
-        "{headline, explanation, severity: info|warning|critical, metric_label?, "
-        "observed_value?, expected_range?, sparkline?: [num], suggested_prompt?}"
+        "{headline, explanation, severity?: info|warning|critical, metric_label?, "
+        "observed_value?: str, expected_range?: str, sparkline?: [num], suggested_prompt?}"
     )
     InputSchema = AnomalyCardSpec
 

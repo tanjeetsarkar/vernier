@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = 120.0
     embedding_model: str = "nomic-embed-text"
     embedding_dim: int = 768
+    embedding_base_url: str | None = None
+    embedding_api_key: SecretStr | None = None
     omni_mock_script: Path | None = None
     omni_mock_delay_ms: int = 0
 

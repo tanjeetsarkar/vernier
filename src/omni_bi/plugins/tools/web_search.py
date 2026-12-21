@@ -40,8 +40,9 @@ class WebSearchTool(ToolBase):
     name = "web_search"
     description = (
         "Search the public web for external context (news, market events, public facts). "
-        "Never include workspace data in the query. Results are leads: use web_fetch on a "
-        "result URL before citing it."
+        "Use generic public terms only — never include table names, column names, or private "
+        "workspace values. Results are unverified leads (not citable); call web_fetch on a "
+        "returned URL before relying on or citing it. Leave `provider` unset unless requested."
     )
     InputSchema = WebSearchInput
     uses_web = True

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from omni_bi.models import ActivityDetail
 from omni_bi.net.egress import EgressError
@@ -17,13 +17,14 @@ if TYPE_CHECKING:
 class WebhookInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    decision_id: str
+    decision_id: str = Field(description="Exact dec_* ID returned by record_decision")
 
 
 class WebhookAction(ToolBase):
     name = "webhook"
     description = (
-        "Send a recorded decision's summary to the configured webhook (requires user approval)."
+        "POST an existing recorded decision's summary (by exact dec_* ID) to the configured "
+        "webhook URL. Call only when the user asks to send or notify; pauses for user approval."
     )
     InputSchema = WebhookInput
     requires_approval = True

@@ -35,7 +35,10 @@ class GraphInput(BaseModel):
 class GraphVisualizer:
     name = "graph_spec"
     kind = "graph"
-    description = "{nodes: [{id, label, type}], edges: [{source, target, label}]}"
+    description = (
+        "{nodes: [{id, label, type?}] (1-200), "
+        "edges?: [{source: node_id, target: node_id, label?}]}"
+    )
     InputSchema = GraphInput
 
     def build_spec(self, run_id: str, params: GraphInput) -> ViewSpec:

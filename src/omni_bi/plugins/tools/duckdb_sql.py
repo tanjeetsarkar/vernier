@@ -15,15 +15,22 @@ from omni_bi.store.base import SqlQueryError, SqlSecurityError, SqlTimeoutError
 class DuckdbSqlInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    sql: str = Field(description="One read-only SELECT over registered dataset tables")
+    sql: str = Field(
+        description=(
+            "One read-only DuckDB SELECT using exact dataset table names "
+            "(no file reads or semicolons between statements)"
+        )
+    )
     purpose: str = Field(default="", max_length=200, description="What this query measures")
 
 
 class DuckdbSqlTool(ToolBase):
     name = "duckdb_sql"
     description = (
-        "Run one read-only SELECT (DuckDB dialect) over registered datasets for measured, "
-        "quantitative answers. Results are capped; cite the returned dataset IDs."
+        "Run one read-only DuckDB SELECT (no DDL/DML, file functions, or multiple statements) "
+        "against registered dataset table names (not ds_* IDs) for exact numbers, totals, trends, "
+        "and rankings. Aggregate in SQL because rows are capped (check `truncated`). Prefer "
+        "TRY_CAST for uncertain types; cite the returned `datasets[].id` values."
     )
     InputSchema = DuckdbSqlInput
     activity_label = "Querying datasets with read-only SQL"

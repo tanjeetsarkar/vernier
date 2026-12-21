@@ -26,8 +26,8 @@ class LookupSemanticTool(ToolBase):
     name = "lookup_semantic"
     description = (
         "Look up user-endorsed business definitions: metric formulas, glossary terms, and "
-        "verified SQL queries, matched by name, synonym, or description. Use when a term is not "
-        "in the ENDORSED SEMANTIC LAYER block or you need an entry's full SQL."
+        "verified SQL queries, matched by name, synonym, or description. Use before inventing a "
+        "formula when a term is missing or truncated in ENDORSED SEMANTIC LAYER."
     )
     InputSchema = LookupSemanticInput
     activity_label = "Looking up business definitions"

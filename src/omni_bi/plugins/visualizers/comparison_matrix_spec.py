@@ -10,8 +10,8 @@ class ComparisonMatrixVisualizer:
     name = "comparison_matrix_spec"
     kind = "comparison_matrix"
     description = (
-        "{entities: [str] (2-6), groups: [{group, rows: [{label, values: [one per entity], "
-        "winner_idx?}]}]}"
+        "{entities: [str] (2-6), groups: [{group: str, rows: [{label: str, "
+        "values: [str|num|bool|null] (len == entities), winner_idx?: 0-based int}]}]}"
     )
     InputSchema = ComparisonMatrixSpec
 

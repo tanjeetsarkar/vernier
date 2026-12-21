@@ -6,7 +6,7 @@ import asyncio
 import html
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from omni_bi.models import ActivityDetail, Decision
 from omni_bi.plugins.protocols import PluginContext, ToolBase, ToolResult
@@ -15,7 +15,7 @@ from omni_bi.plugins.protocols import PluginContext, ToolBase, ToolResult
 class ExportReportInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    decision_id: str
+    decision_id: str = Field(description="Exact dec_* ID returned by record_decision")
     format: Literal["md", "html"] = "md"
 
 
@@ -68,7 +68,8 @@ async def render_decision_markdown(ctx: PluginContext, decision: Decision) -> st
 class ExportReportAction(ToolBase):
     name = "export_report"
     description = (
-        "Export a recorded decision as a Markdown or HTML brief file (requires user approval)."
+        "Export an existing recorded decision (by exact dec_* ID) as a local Markdown or HTML "
+        "brief file. Call only when the user asks to export; pauses for user approval."
     )
     InputSchema = ExportReportInput
     requires_approval = True

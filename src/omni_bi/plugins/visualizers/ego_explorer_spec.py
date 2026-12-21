@@ -10,9 +10,9 @@ class EgoExplorerVisualizer:
     name = "ego_explorer_spec"
     kind = "ego_explorer"
     description = (
-        "{focal_entity_id, focal_name, focal_type?, focal_summary?, neighbors: [{entity_id, "
-        "name, entity_type?, relation, direction: outbound|inbound, evidence_doc_ids?, "
-        "confidence?}]}"
+        "{focal_entity_id, focal_name, focal_type?, focal_summary?, neighbors?: [{entity_id, "
+        "name, entity_type?, relation, direction?: outbound|inbound, evidence_doc_ids?: [str], "
+        "confidence?: 0..1}]}"
     )
     InputSchema = EgoExplorerSpec
 

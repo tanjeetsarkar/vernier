@@ -10,8 +10,8 @@ class KpiStripVisualizer:
     name = "kpi_strip_spec"
     kind = "kpi_strip"
     description = (
-        "{items: [{label, value (pre-formatted, e.g. '$1.42M'), delta_label?, "
-        "status: positive|negative|warning|neutral, sparkline?: [num], meaning?}]} (1-6 items)"
+        "{items: [{label, value: str (e.g. '$1.42M'), raw_value?: num, delta_label?, "
+        "status?: positive|negative|warning|neutral, sparkline?: [num], meaning?}]} (1-6 items)"
     )
     InputSchema = KpiStripSpec
 

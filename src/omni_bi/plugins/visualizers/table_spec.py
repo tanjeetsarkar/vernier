@@ -19,7 +19,9 @@ class TableInput(BaseModel):
 class TableVisualizer:
     name = "table_spec"
     kind = "table"
-    description = "{columns: [str], rows: [[value]]} (max 500 rows)"
+    description = (
+        "{columns: [str], rows: [[value]] (each row matches columns length)} (max 500 rows)"
+    )
     InputSchema = TableInput
 
     def build_spec(self, run_id: str, params: TableInput) -> ViewSpec:

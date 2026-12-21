@@ -274,9 +274,9 @@ def dataset_questions(ds: Dataset, shape: DatasetShape) -> list[StarterQuestion]
     if m:
         chips.append(
             chip(
-                f"What drives {m}, and what should we do?",
-                f"Using `{n}`, find what drives changes in `{m}`{by} and recommend "
-                "what to do next.",
+                f"What is associated with {m}, and what next?",
+                f"Using `{n}`, analyze what is associated with changes in `{m}`{by} and "
+                "recommend next steps (distinguishing measured facts from hypotheses).",
                 "decision",
             )
         )
@@ -307,10 +307,10 @@ def with_document_comparison(digest: SourceDigest, dataset: Dataset | None) -> S
     shape = dataset_shape(dataset)
     about = f" about `{shape.metric_col}`" if shape.metric_col else ""
     question = chip(
-        f"Compare this article against {dataset.name}",
+        f"Compare this document against {dataset.name}",
         f'Compare the document "{clip(digest.headline, 120)}" against the dataset '
-        f"`{dataset.name}`: does the data{about} show the effect it describes? "
-        "Visualize it and cite both.",
+        f"`{dataset.name}`: does the data{about} align with the claims it describes? "
+        "Visualize it, separate measured facts from hypotheses, and cite both.",
         "hybrid",
     )
     return digest.model_copy(
@@ -329,18 +329,21 @@ def document_digest(doc: Document) -> SourceDigest:
     chips: list[StarterQuestion] = []
     chips += [
         chip(
-            "Summarize the key points of this article",
-            f'Summarize the key points and claims in the document "{title}", with citations.',
+            "Summarize the key points of this document",
+            f'Summarize the key points, dates, and claims in the document "{title}", '
+            "with citations.",
             "research",
         ),
         chip(
-            "Who and what does this article mention?",
-            f'List the companies, people and places mentioned in "{title}" and how they relate.',
+            "Who and what does this document mention?",
+            f'List the organizations, people, and places mentioned in "{title}" and how they '
+            "relate, citing the document.",
             "research",
         ),
         chip(
             "What does this mean for our business?",
-            f'What business risks or opportunities does "{title}" imply? Recommend next steps.',
+            f'What business risks or opportunities does the document "{title}" imply? Cite its '
+            "claims, separate facts from hypotheses, and recommend next steps.",
             "decision",
         ),
     ]

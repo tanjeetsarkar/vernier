@@ -104,3 +104,41 @@ async def test_consecutive_turns_share_prefix_and_include_history(store: SQLiteS
         ("assistant", "Answer one"),
     ]
     assert turn2[3]["content"].startswith(PLAN_HEADER) and turn2[-1]["content"] == "Q2?"
+
+
+def test_create_view_description_is_order_independent() -> None:
+    from omni_bi.config import Settings
+    from omni_bi.plugins.registry import PluginRegistry
+    from omni_bi.plugins.tools.create_view import CreateViewTool
+    from omni_bi.plugins.visualizers.brief_spec import BriefVisualizer
+    from omni_bi.plugins.visualizers.table_spec import TableVisualizer
+
+    settings = Settings(_env_file=None)  # pyright: ignore[reportCallIssue]
+    first_reg = PluginRegistry(settings)
+    first_reg.register(TableVisualizer(), "builtin", "visualizer")
+    first_reg.register(BriefVisualizer(), "builtin", "visualizer")
+    second_reg = PluginRegistry(settings)
+    second_reg.register(BriefVisualizer(), "builtin", "visualizer")
+    second_reg.register(TableVisualizer(), "builtin", "visualizer")
+
+    tool = CreateViewTool()
+    tool.bind(first_reg.visualizers)
+    first = tool.description
+    tool.bind(second_reg.visualizers)
+    assert tool.description == first
+    assert first.index("brief:") < first.index("table:")
+
+
+def test_prompt_and_tool_descriptions_cover_supporting_guidance() -> None:
+    from omni_bi.plugins.tools.doc_search import DocSearchTool
+    from omni_bi.plugins.tools.record_decision import RecordDecisionTool
+    from omni_bi.plugins.visualizers.table_spec import TableVisualizer
+
+    prompt_text = " ".join(SYSTEM_PROMPT.split())
+    assert "asks for a recommendation or decision" in prompt_text
+    assert "asks for or decision" not in prompt_text
+    assert "short excerpt" in DocSearchTool.description
+    assert "not full documents" in DocSearchTool.description
+    for level in ("`high`", "`medium`", "`low`"):
+        assert level in RecordDecisionTool.description
+    assert "columns length" in TableVisualizer.description

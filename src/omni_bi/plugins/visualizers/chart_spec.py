@@ -29,7 +29,11 @@ class ChartInput(BaseModel):
 class ChartVisualizer:
     name = "chart_spec"
     kind = "chart"
-    description = "{chart_type: bar|line|area|pie|scatter, categories: [str], series: [{name, values: [number]}], x_label, y_label}"
+    description = (
+        "{chart_type?: bar|line|area|pie|scatter, categories: [str], "
+        "series: [{name: str, values: [num|null]}], x_label?: str, y_label?: str} "
+        "(pie uses series[0])"
+    )
     InputSchema = ChartInput
 
     def build_spec(self, run_id: str, params: ChartInput) -> ViewSpec:
