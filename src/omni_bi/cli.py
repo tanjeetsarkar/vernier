@@ -53,7 +53,7 @@ def worker(
     import logging
 
     from omni_bi.store.sqlite_store import SQLiteStore
-    from omni_bi.worker import SQLiteJobQueue, WorkerRunner, build_default_tasks
+    from omni_bi.worker import SQLiteJobQueue, WorkerRunner, build_pipeline_tasks
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     settings = get_settings()
@@ -65,7 +65,7 @@ def worker(
         runner = WorkerRunner(
             queue=queue,
             store=store,
-            tasks=build_default_tasks(),
+            tasks=build_pipeline_tasks(settings),
             poll_interval=poll_interval
             if poll_interval is not None
             else settings.worker_poll_interval_seconds,

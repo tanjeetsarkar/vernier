@@ -63,9 +63,14 @@ class AcquisitionPipeline:
         return await self.http.send(url, headers, delay=delay or 0)
 
     async def _fetch_page(
-        self, url: str, *, same_origin: str | None = None
+        self,
+        url: str,
+        *,
+        same_origin: str | None = None,
+        extra_headers: dict[str, str] | None = None,
     ) -> tuple[FetchResult, BlockReason | None]:
         redirects: list[str] = []
+        req_headers = {"user-agent": self.http.user_agent, **(extra_headers or {})}
         for _ in range(MAX_REDIRECTS + 1):
             target = (await self.fetcher.validate(url)).copy_with(fragment=None)
             url = str(target)
@@ -75,7 +80,7 @@ class AcquisitionPipeline:
             if not rules.allows(url, self.http.user_agent):
                 denied = FetchResult(url, rules.status, "", b"", redirects)
                 return denied, "rate_limited" if rules.status == 429 else "robots_denied"
-            fetched = await self._cache.fetch(url, {"user-agent": self.http.user_agent})
+            fetched = await self._cache.fetch(url, req_headers)
             fetched.redirects = redirects
             location = redirect_url(fetched)
             path = httpx.URL(location).path if location else target.path
@@ -87,16 +92,28 @@ class AcquisitionPipeline:
             url = location
         raise EgressError(f"too many redirects (>{MAX_REDIRECTS})")
 
-    async def acquire(self, url: str, *, kind: AcquisitionKind = "page") -> Acquired:
+    async def acquire(
+        self,
+        url: str,
+        *,
+        kind: AcquisitionKind = "page",
+        extra_headers: dict[str, str] | None = None,
+    ) -> Acquired:
         try:
             async with asyncio.timeout(self.fetcher.timeout_seconds):
-                return await self._acquire(url, kind)
+                return await self._acquire(url, kind, extra_headers=extra_headers)
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise AcquisitionError("public acquisition timed out") from exc
         except httpx.RequestError as exc:
             raise AcquisitionError(f"public acquisition failed ({type(exc).__name__})") from exc
 
-    async def _acquire(self, url: str, kind: AcquisitionKind) -> Acquired:
+    async def _acquire(
+        self,
+        url: str,
+        kind: AcquisitionKind,
+        *,
+        extra_headers: dict[str, str] | None = None,
+    ) -> Acquired:
         target = await self.fetcher.validate(url)
         api = self.api_routes.get(target.host) if kind == "page" else None
         if api is not None:
@@ -104,7 +121,7 @@ class AcquisitionPipeline:
             result = await asyncio.to_thread(_extract, fetched, response_block(fetched), False)
             result.method = "api"
             return result
-        fetched, block = await self._fetch_page(str(target))
+        fetched, block = await self._fetch_page(str(target), extra_headers=extra_headers)
         result = await asyncio.to_thread(_extract, fetched, block, kind == "page")
         result.method = "feed" if kind == "feed" else "api" if kind == "api" else "http"
         if not (

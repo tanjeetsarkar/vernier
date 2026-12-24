@@ -2,7 +2,12 @@
 
 from omni_bi.worker.queue import Job, JobStatus, SQLiteJobQueue
 from omni_bi.worker.runner import WorkerRunner
-from omni_bi.worker.tasks import TaskHandler, TaskRegistry, build_default_tasks
+from omni_bi.worker.tasks import (
+    TaskHandler,
+    TaskRegistry,
+    build_default_tasks,
+    build_pipeline_tasks,
+)
 
 __all__ = [
     "Job",
@@ -12,4 +17,5 @@ __all__ = [
     "TaskRegistry",
     "WorkerRunner",
     "build_default_tasks",
+    "build_pipeline_tasks",
 ]

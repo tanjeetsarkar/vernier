@@ -463,6 +463,11 @@ Public web search is used only when a provider is configured (`WEB_SEARCH_PROVID
 | `GET /v1/decisions/{id}` | One decision with its evidence and views. |
 | `GET /v1/views/{id}` | One persisted `ViewSpec`. |
 | `GET /v1/workspace`, `PUT /v1/workspace/settings` | Model and web-search status; web-search opt-in. |
+| `POST /v1/pipelines/{source_id}/sync` | Enqueues an async `pipeline_sync` job on `SQLiteJobQueue` and returns `202` (`pipeline_run_id`, `job_id`, `status`). |
+| `GET /v1/pipelines/runs` | Lists Medallion `PipelineRun` records filtered by optional `project_id` and `source_id`. |
+| `GET /v1/pipelines/runs/{run_id}` | Fetches one `PipelineRun` with quality checks and snapshot metadata. |
+| `GET /v1/pipelines/dlq` | Lists quarantined `DlqRecord` items filtered by optional `source_id`, `pipeline_run_id`, and `replayed`. |
+| `POST /v1/pipelines/dlq/{dlq_id}/replay` | Enqueues an async `dlq_replay` job on `SQLiteJobQueue` and returns `202` (`404` unknown, `409` already replayed). |
 | `GET /healthz` | Liveness and version (no auth, `api/routes/health.py`). |
 | `GET /readyz` | Readiness check: database ping, optional worker heartbeat, and optional LLM `/models` probe (no auth, `200` or `503`). |
 

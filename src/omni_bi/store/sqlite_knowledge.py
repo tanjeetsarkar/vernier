@@ -10,7 +10,7 @@ from typing import Any
 
 import sqlite_vec
 
-from omni_bi.models import ColumnProfile, Dataset, Document, Edge, Entity, SearchHit
+from omni_bi.models import ColumnProfile, Dataset, Document, Edge, Entity, SearchHit, utcnow
 from omni_bi.project_models import DEFAULT_PROJECT_ID
 from omni_bi.store.base import Chunk
 from omni_bi.store.sqlite_base import SQLiteBase
@@ -94,6 +94,7 @@ def row_to_dataset(row: sqlite3.Row) -> Dataset:
         row_count=row["row_count"],
         columns=[ColumnProfile.model_validate(c) for c in json.loads(row["profile_json"])],
         ingested_at=datetime.fromisoformat(row["ingested_at"]),
+        active_snapshot_path=row["active_snapshot_path"],
         metadata=json.loads(row["metadata_json"]),
     )
 
@@ -276,7 +277,9 @@ class KnowledgeMixin(SQLiteBase):
     async def add_dataset(self, ds: Dataset, *, project_id: str = DEFAULT_PROJECT_ID) -> None:
         def work(conn: sqlite3.Connection) -> None:
             conn.execute(
-                "INSERT INTO datasets VALUES (?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO datasets (id, name, source_plugin, source_uri, blob_hash, row_count,"
+                " profile_json, ingested_at, metadata_json, active_snapshot_path)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (
                     ds.id,
                     ds.name,
@@ -287,11 +290,49 @@ class KnowledgeMixin(SQLiteBase):
                     json.dumps([c.model_dump(mode="json") for c in ds.columns]),
                     ds.ingested_at.isoformat(),
                     json.dumps(ds.metadata, default=str),
+                    ds.active_snapshot_path,
                 ),
             )
             link_source(conn, project_id, ds.id, "dataset")
 
         await self._call_tx(work)
+
+    async def update_dataset_snapshot(
+        self,
+        ds_id: str,
+        *,
+        active_snapshot_path: str,
+        blob_hash: str,
+        row_count: int,
+        columns: list[ColumnProfile],
+        metadata: dict[str, Any] | None = None,
+    ) -> Dataset | None:
+        def work(conn: sqlite3.Connection) -> sqlite3.Row | None:
+            current = conn.execute(
+                "SELECT metadata_json FROM datasets WHERE id=?", (ds_id,)
+            ).fetchone()
+            if current is None:
+                return None
+            merged_meta = json.loads(current["metadata_json"])
+            if metadata:
+                merged_meta.update(metadata)
+            conn.execute(
+                "UPDATE datasets SET active_snapshot_path=?, blob_hash=?, row_count=?,"
+                " profile_json=?, ingested_at=?, metadata_json=? WHERE id=?",
+                (
+                    active_snapshot_path,
+                    blob_hash,
+                    row_count,
+                    json.dumps([c.model_dump(mode="json") for c in columns]),
+                    utcnow().isoformat(),
+                    json.dumps(merged_meta, default=str),
+                    ds_id,
+                ),
+            )
+            return conn.execute("SELECT * FROM datasets WHERE id=?", (ds_id,)).fetchone()
+
+        row = await self._call_tx(work)
+        return row_to_dataset(row) if row else None
 
     async def get_dataset(
         self, ds_id: str, *, project_id: str = DEFAULT_PROJECT_ID

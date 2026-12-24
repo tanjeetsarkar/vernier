@@ -108,6 +108,10 @@ class Settings(BaseSettings):
         return self.omni_data_dir / "blobs"
 
     @property
+    def silver_dir(self) -> Path:
+        return self.omni_data_dir / "silver"
+
+    @property
     def export_dir(self) -> Path:
         return self.omni_data_dir / "exports"
 
@@ -133,7 +137,13 @@ class Settings(BaseSettings):
         return [McpServerConfig.model_validate(item) for item in raw]
 
     def ensure_dirs(self) -> None:
-        for path in (self.omni_data_dir, self.blob_dir, self.export_dir, self.upload_dir):
+        for path in (
+            self.omni_data_dir,
+            self.blob_dir,
+            self.silver_dir,
+            self.export_dir,
+            self.upload_dir,
+        ):
             path.mkdir(parents=True, exist_ok=True)
 
 

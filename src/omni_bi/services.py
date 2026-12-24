@@ -37,6 +37,7 @@ from omni_bi.store.base import ProjectConflictError, ProjectNotFoundError
 from omni_bi.store.blob_store import LocalBlobStore
 from omni_bi.store.duckdb_store import DuckDBAnalyticsStore, ProjectAnalyticsStore
 from omni_bi.store.sqlite_store import SQLiteStore
+from omni_bi.worker.queue import SQLiteJobQueue
 
 log = logging.getLogger(__name__)
 _NAME_STOPWORDS = frozenset(
@@ -135,6 +136,7 @@ class Services:
     acquisition: AcquisitionPipeline
     search: SearchProvider | None
     registry: PluginRegistry
+    job_queue: SQLiteJobQueue
     extras: dict[str, Any] = field(default_factory=dict[str, Any])
     search_providers: tuple[SearchProvider, ...] = ()
     _dataset_ingest_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
@@ -299,6 +301,7 @@ class Services:
 
     async def close(self) -> None:
         await self.acquisition.close()
+        await self.job_queue.close()
         await self.store.close()
         await self.analytics.close()
 
@@ -393,10 +396,13 @@ async def build_services(
         settings.omni_contact_user_agent,
         browser_enabled=settings.omni_playwright_fallback,
     )
+    store = SQLiteStore(settings.sqlite_path, embedding_dim=settings.embedding_dim)
     return Services(
         settings=settings,
-        store=SQLiteStore(settings.sqlite_path, embedding_dim=settings.embedding_dim),
-        analytics=DuckDBAnalyticsStore(settings.duckdb_path),
+        store=store,
+        analytics=DuckDBAnalyticsStore(
+            settings.duckdb_path, silver_dir=settings.silver_dir, metadata=store
+        ),
         blobs=LocalBlobStore(settings.blob_dir),
         llm=llm,
         fetcher=fetcher,
@@ -404,4 +410,5 @@ async def build_services(
         search=search if search is not None else build_search(settings, acquisition),
         search_providers=search_providers,
         registry=registry,
+        job_queue=SQLiteJobQueue(settings.sqlite_path),
     )

@@ -128,7 +128,8 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/store/sqlite_semantic.py` | `semantic_entries` CRUD (unique by project and name, name-sorted lists). |
 | `omni_bi/store/sqlite_digests.py` | `source_digests` upsert (one digest per source) and recent-digest listing. |
 | `omni_bi/store/sqlite_approvals.py` | Approvals (digest-bound, exactly-once) and workspace settings. |
-| `omni_bi/store/duckdb_store.py` | Dataset registration, profiling and guarded read-only SQL. |
+| `omni_bi/store/sqlite_pipeline.py` | `pipeline_runs`, `sync_schedules`, and `dlq_records` persistence (matches Alembic `0002`). |
+| `omni_bi/store/duckdb_store.py` | Lock-free `:memory:` read-only DuckDB query runner over immutable Silver Parquet snapshots. |
 | `omni_bi/store/duckdb_entities.py` | Parameterized candidate name and country blocking. |
 | `omni_bi/store/sql_guard.py` | Static SQL validator (single `SELECT`/`WITH`; no DDL/DML/`COPY`/`ATTACH`/…). |
 | `omni_bi/store/blob_store.py` | Content-addressed `data/blobs/<sha256>`. |
@@ -149,9 +150,10 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/plugins/registry.py` | Discovery (built-ins, `OMNI_PLUGIN_DIRS`, entry points), validation and OpenAI tool schemas. |
 | `omni_bi/plugins/mcp_adapter.py` | Read-only MCP bridge (§8). |
 | `omni_bi/plugins/ingestors/__init__.py` | Built-in ingestors package. |
-| `omni_bi/plugins/ingestors/local_dataset.py` | CSV, Parquet or JSON file → profiled DuckDB table. |
-| `omni_bi/plugins/ingestors/rss_news.py` | RSS or Atom feed → deduplicated documents. |
-| `omni_bi/plugins/ingestors/web_url.py` | Public page → main-text document (trafilatura). |
+| `omni_bi/plugins/ingestors/dlt_connector.py` | Incremental `dlt` connector staging Parquet into the Medallion pipeline. |
+| `omni_bi/plugins/ingestors/local_dataset.py` | CSV, Parquet or JSON file → Medallion Bronze/Silver Parquet dataset. |
+| `omni_bi/plugins/ingestors/rss_news.py` | RSS or Atom feed → deduplicated documents with persisted ETag/Last-Modified state. |
+| `omni_bi/plugins/ingestors/web_url.py` | Public page → main-text document with circuit breaker, backoff, and conditional state. |
 | `omni_bi/plugins/tools/__init__.py` | Built-in tools package. |
 | `omni_bi/plugins/tools/list_sources.py` | Inventory of datasets and documents. |
 | `omni_bi/plugins/tools/duckdb_sql.py` | Read-only SQL with a row cap and a timeout. |
@@ -199,10 +201,16 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/api/routes/investigation.py` | Canvas, evidence, reversible judgement, clip, and job/stream routes. |
 | `omni_bi/api/routes/learning.py` | Adaptation review, source reliability, playbooks, and decision outcomes. |
 | `omni_bi/api/routes/semantic.py` | Semantic CRUD (`/v1/semantic`) and `POST /v1/runs/{id}/endorse`. |
+| `omni_bi/api/routes/pipelines.py` | Async Medallion sync triggers (`202`), run status, and DLQ inspection/replay (`/v1/pipelines/*`). |
 | `omni_bi/api/routes/workspace.py` | Workspace status and web-search opt-in. |
+| `omni_bi/pipeline/__init__.py` | Resilient Medallion pipeline package exports. |
+| `omni_bi/pipeline/models.py` | `PipelineStage`, `SyncSchedule`, `QualityCheckResult`, `QualityReport`, `PipelineRun`, `DlqRecord`. |
+| `omni_bi/pipeline/quality.py` | Pandera quality gate: `snake_case` normalization, null spikes, schema drift, DLQ split. |
+| `omni_bi/pipeline/medallion.py` | Immutable Bronze → Silver Parquet writer and isolated DuckDB profiler. |
+| `omni_bi/pipeline/dlq.py` | Dead-Letter Queue persistence and replay onto new immutable Silver snapshots. |
 | `omni_bi/worker/__init__.py` | Isolated background worker package exports. |
 | `omni_bi/worker/queue.py` | Durable WAL SQLite job queue (`idempotency_key` dedupe, `2^attempt` backoff, stale-lock reclaim). |
-| `omni_bi/worker/tasks.py` | Worker `TaskRegistry` and baseline M1 handlers. |
+| `omni_bi/worker/tasks.py` | Worker `TaskRegistry` (`noop`, `pipeline_sync`, `dlq_replay`). |
 | `omni_bi/worker/runner.py` | `WorkerRunner` loop with periodic heartbeats and graceful `SIGTERM`/`SIGINT` drain. |
 
 ### Frontend (`web/src/`)

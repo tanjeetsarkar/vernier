@@ -58,7 +58,11 @@ async def test_alembic_fresh_db_and_sqlite_store_parity(tmp_path: Path) -> None:
 
     assert set(alembic_schema) >= V1_TABLES
     baseline_from_alembic = {k: v for k, v in alembic_schema.items() if k not in V1_TABLES}
-    assert baseline_from_alembic == sqlite_schema
+    baseline_from_sqlite = {k: v for k, v in sqlite_schema.items() if k not in V1_TABLES}
+    assert baseline_from_alembic == baseline_from_sqlite
+    for table in ("sync_schedules", "pipeline_runs", "dlq_records"):
+        assert table in sqlite_schema
+        assert alembic_schema[table] == sqlite_schema[table]
 
     with sqlite3.connect(alembic_db) as conn:
         ver = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()

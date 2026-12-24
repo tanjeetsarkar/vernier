@@ -18,6 +18,7 @@ from omni_bi.learning_models import (
 )
 from omni_bi.models import (
     ApprovalRequest,
+    ColumnProfile,
     Dataset,
     Decision,
     Document,
@@ -35,6 +36,7 @@ from omni_bi.models import (
     ViewSpec,
     WorkspaceSettings,
 )
+from omni_bi.pipeline.models import DlqRecord, PipelineRun, SyncSchedule
 from omni_bi.project_models import (
     DEFAULT_PROJECT_ID,
     AdaptationRecord,
@@ -184,6 +186,16 @@ class MetadataStore(Protocol):
     async def get_dataset_by_blob(self, blob_hash: str) -> Dataset | None: ...
     async def get_dataset_by_name(self, name: str) -> Dataset | None: ...
     async def list_datasets(self, *, project_id: str = DEFAULT_PROJECT_ID) -> list[Dataset]: ...
+    async def update_dataset_snapshot(
+        self,
+        ds_id: str,
+        *,
+        active_snapshot_path: str,
+        blob_hash: str,
+        row_count: int,
+        columns: list[ColumnProfile],
+        metadata: dict[str, Any] | None = None,
+    ) -> Dataset | None: ...
     async def add_entity(self, entity: Entity) -> None: ...
     async def add_edge(self, edge: Edge) -> None: ...
     async def list_entities(self, limit: int = 200) -> list[Entity]: ...
@@ -258,6 +270,48 @@ class MetadataStore(Protocol):
     async def list_recent_digests(
         self, limit: int = 5, *, project_id: str = DEFAULT_PROJECT_ID
     ) -> list[SourceDigest]: ...
+
+    # Medallion pipeline runs, sync schedules, and DLQ
+    async def create_pipeline_run(self, run: PipelineRun) -> PipelineRun: ...
+    async def get_pipeline_run(self, run_id: str) -> PipelineRun | None: ...
+    async def get_pipeline_run_by_idempotency_key(
+        self, idempotency_key: str
+    ) -> PipelineRun | None: ...
+    async def update_pipeline_run(self, run_id: str, **fields: Any) -> PipelineRun: ...
+    async def list_pipeline_runs(
+        self,
+        *,
+        project_id: str | None = None,
+        source_id: str | None = None,
+        limit: int = 50,
+    ) -> list[PipelineRun]: ...
+    async def upsert_sync_schedule(self, schedule: SyncSchedule) -> SyncSchedule: ...
+    async def get_sync_schedule(self, schedule_id: str) -> SyncSchedule | None: ...
+    async def get_sync_schedule_by_source(
+        self, project_id: str, source_id: str
+    ) -> SyncSchedule | None: ...
+    async def list_sync_schedules(
+        self, *, project_id: str | None = None, enabled_only: bool = False
+    ) -> list[SyncSchedule]: ...
+    async def update_sync_schedule_cursor(
+        self,
+        schedule_id: str,
+        cursor_state_json: str,
+        *,
+        last_run_at: datetime | None = None,
+        next_run_at: datetime | None = None,
+    ) -> SyncSchedule | None: ...
+    async def add_dlq_records(self, records: list[DlqRecord]) -> int: ...
+    async def get_dlq_record(self, dlq_id: str) -> DlqRecord | None: ...
+    async def list_dlq_records(
+        self,
+        *,
+        source_id: str | None = None,
+        pipeline_run_id: str | None = None,
+        replayed: bool | None = None,
+        limit: int = 100,
+    ) -> list[DlqRecord]: ...
+    async def mark_dlq_replayed(self, dlq_id: str) -> DlqRecord | None: ...
 
 
 class AnalyticsStore(Protocol):

@@ -152,7 +152,7 @@ class DlqRecord(BaseModel):
 
 ### 3.3 `dlt` Ingestor Plugin Adapter (`src/omni_bi/plugins/ingestors/dlt_connector.py`)
 
-Use `dlt` (`dlt[duckdb,parquet]>=1.4`) to load structured sources into Staging Parquet without writing bespoke connector code.
+Use `dlt` (`dlt[parquet]>=1.4`, alongside `pandera[pandas]>=0.22` and `pyarrow>=17`) to load structured sources into Staging Parquet without writing bespoke connector code. (We omit the `duckdb` extra on `dlt` because Medallion stages Parquet via `dlt.destinations.filesystem` and reads snapshots via Vernier's own DuckDB snapshot reader.)
 
 ```python
 from pathlib import Path
@@ -202,7 +202,7 @@ Before promoting a Bronze/Staging file to Silver Parquet:
 
 Modify `DuckDBStore` to eliminate writer locks:
 - `vernier-worker` writes new snapshots to `data/silver/<dataset_id>/<snapshot_id>.parquet` and updates `datasets.active_snapshot_path` in `MetadataStore`.
-- `vernier-api` creates an in-memory DuckDB connection (`duckdb.connect(":memory:")`) with `SET memory_limit='1GB'`, `SET threads=2`, and `SET enable_external_access=false` (after registering allowed Silver Parquet views via `CREATE OR REPLACE VIEW datasets.<name> AS SELECT * FROM read_parquet('<abs_path>')`).
+- `vernier-api` creates an ephemeral in-memory DuckDB connection (`duckdb.connect(":memory:")`) per query with `memory_limit='1GB'`, `threads=2`, `SET allowed_paths = [<exact active Silver Parquet paths>]`, `SET enable_external_access=false`, extension loading disabled, and `SET lock_configuration=true` (DuckDB 2.0.1 forbids `read_only=True` on `:memory:` connections), registering allowed Silver Parquet views in `main` and `datasets.<name>` via `CREATE OR REPLACE VIEW ... AS SELECT * FROM read_parquet('<escaped_abs_path>')`.
 - Keep `sql_guard.py` enforcing read-only `SELECT`/`WITH` statements, row caps (`LIMIT 1000`), and execution timeouts (`15s`).
 
 ---

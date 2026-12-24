@@ -66,6 +66,7 @@ class Dataset(BaseModel):
     row_count: int
     columns: list[ColumnProfile]
     ingested_at: datetime
+    active_snapshot_path: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 

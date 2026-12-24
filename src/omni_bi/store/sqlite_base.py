@@ -18,7 +18,7 @@ from omni_bi.store.sqlite_project_schema import migrate_projects
 
 T = TypeVar("T")
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 DDL = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS datasets (
     row_count INTEGER NOT NULL,
     profile_json TEXT NOT NULL,
     ingested_at TEXT NOT NULL,
-    metadata_json TEXT NOT NULL DEFAULT '{}'
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    active_snapshot_path TEXT
 );
 
 CREATE TABLE IF NOT EXISTS entities (
@@ -176,6 +177,7 @@ class EmbeddingDimMismatchError(RuntimeError):
 COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
     ("runs", "provenance_json", "TEXT NOT NULL DEFAULT '{}'"),
     ("view_specs", "provenance_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ("datasets", "active_snapshot_path", "TEXT"),
 )
 
 
@@ -249,6 +251,10 @@ class SQLiteBase:
 
             migrate_learning(conn)
             migrate_telemetry(conn)
+        if version < 7:
+            existing = {r["name"] for r in conn.execute("PRAGMA table_info(datasets)")}
+            if "active_snapshot_path" not in existing:
+                conn.execute("ALTER TABLE datasets ADD COLUMN active_snapshot_path TEXT")
         conn.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
             (str(SCHEMA_VERSION),),

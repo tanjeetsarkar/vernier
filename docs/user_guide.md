@@ -413,7 +413,8 @@ A **Paywall** or **Source blocked** card shows why collection stopped. Open the 
 
 | Plugin | Kind | What it does | Needs approval |
 | :--- | :--- | :--- | :---: |
-| `local_dataset` | ingestor | Registers a CSV, Parquet or JSON file as a profiled SQL table. | — |
+| `local_dataset` | ingestor | Registers a CSV, Parquet or JSON file through the Medallion Bronze/Silver Parquet pipeline. | — |
+| `dlt_connector` | ingestor | Syncs structured `rest_api`, `filesystem`, `sql_database`, `github`, or `stripe` sources incrementally via `dlt` into Medallion Parquet. | — |
 | `rss_news` | ingestor | Imports entries from an RSS or Atom feed (URL or uploaded file). | — |
 | `web_url` | ingestor | Imports the main text of a public web page. | — |
 | `list_sources` | tool | Lists datasets (with columns) and documents. | no |
