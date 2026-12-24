@@ -401,13 +401,15 @@ Every unit of work runs as a **step**. The UI renders steps as a timeline in rea
 | `step_completed` | `{step_id, status, summary, details, duration_ms}` | `status` ∈ `ok`, `error`, `skipped`, `cancelled`; `details` is a redacted, expandable `ActivityDetail`. |
 | `sources_planned` | `{step_id, intents, candidates}` | Routing result: the detected intents plus every `SourceCandidate` (`kind` ∈ `dataset`, `documents`, `document`, `web`, `mcp`), each with `selected`, `score`, and a human-readable `reason`. Skipped sources say why, e.g. "Skipped: web search is not enabled for this workspace". |
 | `tool_call` / `tool_result` | `{step_id, tool, label, details}` / `{step_id, tool, ok, summary, details, citations}` | Tool I/O tied to its step. |
+| `data_organized` | `{coverage, source_count, doc_ids, sources, blocked_count, extracted_table}` | Stage 2 auto-acquire and organize finished for a `MISSING`/`PARTIAL` query (when public web search is opted in). `extracted_table` describes `web_extracted_<run_id>` when structured rows were promoted to Silver Parquet. |
 | `thinking` | `{text}` | Short model narration between tool calls. |
-| `view_spec` | the full `ViewSpec` | A visual is ready. |
+| `view_spec` | the full `ViewSpec` | A visual is ready (emitted by `create_view`). |
+| `view_created` | `{view_id, kind, title, source_ids, synthesized}` | Stage 4 mandatory visual guarantee: emitted for every view before `run_completed` (`synthesized: true` for deterministic fallback views; metadata only, no raw rows or prompt text). |
 | `decision_created` | `{decision_id, title, confidence, evidence_ids}` | A decision was recorded. |
 | `approval_required` / `approval_resolved` | `{approval_id, action, reason, label, details}` / `{approval_id, action, decision, note}` | HITL gate. |
 | `run_resumed` | `{approval_id, message}` | Emitted when a paused run continues after a decision. |
 | `token_delta` | `{text}` | Reserved for token streaming. |
-| `run_completed` / `run_failed` / `run_cancelled` | `{final_answer, citations, unverified_ids, provenance}` / `{error}` / `{reason}` | Terminal events. `unverified_ids` lists any IDs cited in the answer that were never returned by a tool in this run. `provenance` is the answer's `ExecutionProvenance` (§7.3). |
+| `run_completed` / `run_failed` / `run_cancelled` | `{final_answer, citations, unverified_ids, provenance, view_spec_ids, provenance_summary}` / `{error}` / `{reason}` | Terminal events. `unverified_ids` lists any IDs cited in the answer that were never returned by a tool in this run. `provenance` is the answer's `ExecutionProvenance` (§7.3). `view_spec_ids` lists all guaranteed `ViewSpec` IDs, and `provenance_summary` summarizes row counts, source count, and uncertainty flags. |
 
 Every event also carries `seq` (gapless and monotonic per run), and the SSE `id:` equals `seq`.
 

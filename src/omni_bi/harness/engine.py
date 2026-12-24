@@ -15,6 +15,11 @@ import logging
 import time
 from typing import Any
 
+from omni_bi.harness.auto_visualizer import (
+    derive_safe_title,
+    ensure_mandatory_view,
+    extract_tool_outputs,
+)
 from omni_bi.harness.dispatch import EVIDENCE_ID_RE, CallError, ToolDispatcher, rebuild_observed
 from omni_bi.harness.events import EventBus, StepRecorder
 from omni_bi.harness.llm import LLMError, ToolCall
@@ -25,7 +30,8 @@ from omni_bi.harness.prompts import (
     opening_messages,
 )
 from omni_bi.harness.reflector import Reflector
-from omni_bi.harness.routing import SourceRouter
+from omni_bi.harness.routing import RoutingPlan, SourceRouter
+from omni_bi.harness.web_organizer import WebOrganizer
 from omni_bi.models import ActivityDetail, ApprovalRequest, Citation, Run, new_id, utcnow
 from omni_bi.plugins.protocols import PluginContext
 from omni_bi.redact import redact_text
@@ -51,6 +57,7 @@ class RunEngine:
         self.bus = bus
         self.reflector = reflector
         self.router = SourceRouter(services.registry, bus)
+        self.organizer = WebOrganizer()
 
     async def run(self, run_id: str, *, resume_approval_id: str | None = None) -> None:
         run = await self.store.get_run(run_id)
@@ -132,8 +139,9 @@ class RunEngine:
                 },
             )
             plan = await self.router.plan(run.id, run.prompt, ctx, policy.reason)
+            plan_text = await self._auto_organize(run, plan, ctx, dispatcher)
             messages = await opening_messages(
-                self.store, run, plan.plan_text, include_global=ctx.include_global_knowledge
+                self.store, run, plan_text, include_global=ctx.include_global_knowledge
             )
             await self.store.set_run_messages(run.id, messages)
         else:
@@ -193,7 +201,7 @@ class RunEngine:
                     if final:
                         raise BudgetExceededError("step budget exhausted before an answer")
                     raise LLMError("model returned an empty response")
-                await self._complete(run.id, ctx, dispatcher, response.content)
+                await self._complete(run.id, ctx, dispatcher, response.content, messages)
                 return
             paused = await self._handle_calls(run.id, calls, messages, dispatcher, offered)
             await self.store.set_run_messages(run.id, messages)
@@ -305,9 +313,110 @@ class RunEngine:
         await self.store.set_approval_execution(approval_id, "succeeded" if ok else "failed")
         return message
 
+    async def _auto_organize(
+        self,
+        run: Run,
+        plan: RoutingPlan,
+        ctx: PluginContext,
+        dispatcher: ToolDispatcher,
+    ) -> str:
+        """Stage 2: acquire and organize public web evidence when coverage is MISSING/PARTIAL."""
+        if plan.data_coverage == "SUFFICIENT" or not ctx.web_search_effective:
+            return plan.plan_text
+        async with dispatcher.recorder.step("probe", "Organizing public web sources") as step:
+            organized = await self.organizer.organize(
+                run_id=run.id, prompt=run.prompt, plan=plan, ctx=ctx
+            )
+            for doc in organized.documents:
+                dispatcher.provenance.record_source(
+                    doc.id, doc.title, doc.source_uri, doc.ingested_at, doc.content_md[:500]
+                )
+            ext = organized.extracted_table
+            if ext is not None:
+                cols_preview = ", ".join(c["name"] for c in ext.columns[:6])
+                dispatcher.provenance.record_source(
+                    ext.dataset_id,
+                    ext.table_name,
+                    f"web_extracted://{run.id}",
+                    utcnow(),
+                    f"{ext.row_count} row(s); columns: {cols_preview}",
+                )
+            if not organized.documents and ext is None:
+                step.status = "error" if organized.blocked_count else "skipped"
+                step.summary = (
+                    f"{organized.blocked_count} source(s) blocked"
+                    if organized.blocked_count
+                    else "No readable public sources acquired"
+                )
+                return plan.plan_text
+            await self.bus.publish(run.id, "data_organized", organized.event_payload())
+            summary = f"Organized {len(organized.documents)} web source(s)"
+            details = [
+                ActivityDetail(label="Coverage", value=organized.coverage),
+                ActivityDetail(label="Sources", value=str(len(organized.documents))),
+            ]
+            if ext is not None:
+                summary += f" into {ext.table_name} ({ext.row_count} rows)"
+                details.append(ActivityDetail(label="Extracted table", value=ext.table_name))
+            if organized.blocked_count:
+                details.append(ActivityDetail(label="Blocked", value=str(organized.blocked_count)))
+            step.summary = summary
+            step.details = details
+        try:
+            plan_obj = json.loads(plan.plan_text)
+        except json.JSONDecodeError:
+            return plan.plan_text
+        if not isinstance(plan_obj, dict):
+            return plan.plan_text
+        plan_obj["organized_web_evidence"] = {
+            "coverage": organized.coverage,
+            "documents": organized.doc_snippets,
+            "extracted_table": ext.model_dump() if ext is not None else None,
+        }
+        return json.dumps(plan_obj, indent=1, default=str)
+
     async def _complete(
-        self, run_id: str, ctx: PluginContext, dispatcher: ToolDispatcher, answer: str
+        self,
+        run_id: str,
+        ctx: PluginContext,
+        dispatcher: ToolDispatcher,
+        answer: str,
+        messages: list[dict[str, Any]],
     ) -> None:
+        existing_views = await self.store.list_views(run_id)
+        existing_ids = {v.id for v in existing_views}
+        sql_results, doc_snippets = extract_tool_outputs(messages)
+        current_run = await self.store.get_run(run_id)
+        query = current_run.prompt if current_run is not None else ""
+        final_views = ensure_mandatory_view(
+            existing_views=existing_views,
+            sql_results=sql_results,
+            doc_snippets=doc_snippets,
+            answer_markdown=answer,
+            query=query,
+            run_id=run_id,
+            title_override=derive_safe_title(sql_results, doc_snippets),
+        )
+        persisted_views = []
+        for view in final_views:
+            synthesized = view.id not in existing_ids
+            if synthesized:
+                view = view.model_copy(
+                    update={"provenance": await dispatcher.provenance.for_view(view.source_ids)}
+                )
+                await self.store.add_view(view)
+            persisted_views.append(view)
+            await self.bus.publish(
+                run_id,
+                "view_created",
+                {
+                    "view_id": view.id,
+                    "kind": view.kind,
+                    "title": view.title,
+                    "source_ids": view.source_ids,
+                    "synthesized": synthesized,
+                },
+            )
         mentioned = list(dict.fromkeys(EVIDENCE_ID_RE.findall(answer)))
         unverified = [i for i in mentioned if i not in ctx.observed_ids]
         for bad in unverified:
@@ -330,6 +439,13 @@ class RunEngine:
                 "citations": [c.model_dump(mode="json") for c in citations],
                 "unverified_ids": unverified,
                 "provenance": provenance.model_dump(mode="json"),
+                "view_spec_ids": [v.id for v in persisted_views],
+                "provenance_summary": {
+                    "rows_analyzed": provenance.rows_analyzed,
+                    "total_rows": provenance.total_rows,
+                    "source_count": len(provenance.passages),
+                    "uncertainty_flags": list(provenance.uncertainty_flags),
+                },
             },
         )
         self.reflector.submit(self.reflector.on_run_finished(run_id))

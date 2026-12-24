@@ -138,10 +138,12 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/harness/events.py` | `EventBus` (persist then fan out), SSE serialization, `StepRecorder`. |
 | `omni_bi/harness/intents.py` | Tokenization and keyword intent detection. |
 | `omni_bi/harness/probes.py` | Dataset, document and web probes used by routing. |
-| `omni_bi/harness/routing.py` | `plan_sources`: builds and emits the source plan. |
+| `omni_bi/harness/routing.py` | `SourceRouter` & `compute_data_coverage`: builds and emits the source plan and classifies workspace coverage (`SUFFICIENT`, `PARTIAL`, `MISSING`). |
+| `omni_bi/harness/web_organizer.py` | `WebOrganizer`: Stage 2 search-first acquisition, Bronze/Silver indexing, and deterministic table/metric extraction into `web_extracted_<run_id>`. |
+| `omni_bi/harness/auto_visualizer.py` | `ensure_mandatory_view`: deterministic fallback `ViewSpec` synthesizer (`kpi_strip`, `chart`, `table`, or `brief`) guaranteeing zero text-only runs. |
 | `omni_bi/harness/prompts.py` | Stability-ordered prompt assembly: static rules → approved knowledge → project memory → profiles → history → source plan → question (§5.1). |
 | `omni_bi/harness/reflector.py` | Asynchronous, deduplicated lessons and playbook drafts from execution events and explicit user feedback. |
-| `omni_bi/harness/engine.py` | `HarnessEngine`: the bounded loop, budgets and final synthesis. |
+| `omni_bi/harness/engine.py` | `RunEngine`: the 5-stage bounded loop (`Probe -> Auto-Acquire/Organize -> Analyze -> Mandatory View Gate -> Action/Complete`), budgets and final synthesis. |
 | `omni_bi/harness/dispatch.py` | Runs one tool or action call as a visible, timed step; creates approval requests; feeds each result to the provenance collector. |
 | `omni_bi/harness/provenance.py` | `ProvenanceCollector`: harvests SQL, row coverage, verbatim passages, freshness and uncertainty flags from real tool results (§5). |
 | `omni_bi/harness/runner.py` | `RunManager`: start, cancel, decide (exactly-once), and crash recovery. |

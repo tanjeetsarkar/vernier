@@ -80,6 +80,12 @@ class ProvenanceCollector:
             excerpt=excerpt,
         )
 
+    def record_source(
+        self, source_id: str, title: str, uri: str, ingested_at: datetime, excerpt: str
+    ) -> None:
+        """Record provenance from Stage 2 auto-organized sources (strictly acquired data)."""
+        self._passage(source_id, title, uri, ingested_at, _excerpt(excerpt))
+
     async def observe(self, tool: str, params: BaseModel | None, result: ToolResult) -> None:
         data: dict[str, Any] = result.data if isinstance(result.data, dict) else {}
         if tool == "duckdb_sql" and result.ok:

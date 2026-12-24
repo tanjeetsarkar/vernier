@@ -21,7 +21,7 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from omni_bi.harness.events import EventBus, StepRecorder
 from omni_bi.harness.intents import URL_RE, detect_intents, terms
@@ -38,7 +38,31 @@ from omni_bi.net.search import ranked_search_providers
 from omni_bi.plugins.protocols import PluginContext
 from omni_bi.plugins.registry import PluginRegistry
 
-__all__ = ["RoutingPlan", "SourceRouter", "detect_intents", "terms"]
+__all__ = [
+    "DataCoverage",
+    "RoutingPlan",
+    "SourceRouter",
+    "compute_data_coverage",
+    "detect_intents",
+    "terms",
+]
+
+DataCoverage = Literal["SUFFICIENT", "PARTIAL", "MISSING"]
+
+
+def compute_data_coverage(
+    intents: list[str], matches: list[DatasetMatch], hits: list[SearchHit]
+) -> DataCoverage:
+    """Classify how completely local workspace sources cover the prompt's detected intents."""
+    if not matches and not hits:
+        return "MISSING"
+    if "external" in intents:
+        return "PARTIAL"
+    if "quantitative" in intents and not matches:
+        return "PARTIAL"
+    if "explanatory" in intents and not hits:
+        return "PARTIAL"
+    return "SUFFICIENT"
 
 
 @dataclass
@@ -49,6 +73,8 @@ class RoutingPlan:
     observed_ids: set[str] = field(default_factory=set[str])
     observed_urls: set[str] = field(default_factory=set[str])
     private_terms: set[str] = field(default_factory=set[str])
+    leads: list[dict[str, str]] = field(default_factory=list[dict[str, str]])
+    data_coverage: DataCoverage = "MISSING"
 
 
 class SourceRouter:
@@ -100,12 +126,15 @@ class SourceRouter:
                 else "No source matched; will ask the model to explore"
             )
             routing.details = [ActivityDetail(label="Intent", value=", ".join(intents))]
+        coverage = compute_data_coverage(intents, matches, hits)
         plan = RoutingPlan(
             intents=intents,
             candidates=candidates,
             plan_text=self._plan_text(intents, matches, hits, leads, candidates),
             private_terms=private,
             observed_urls=prompt_urls | {lead["url"] for lead in leads},
+            leads=leads,
+            data_coverage=coverage,
         )
         plan.observed_ids = {m.dataset.id for m in matches} | {h.doc_id for h in hits}
         ctx.observed_ids |= plan.observed_ids

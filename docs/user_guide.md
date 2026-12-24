@@ -263,6 +263,8 @@ Visuals appear in the **Views** tab (**Canvas** on a phone) as soon as they are 
 
 The "from N source(s)" note tells you how many pieces of evidence the view is built on. Views persist, and each one is linked from the decision it supports.
 
+Every completed run is guaranteed to emit at least one visual (`view_created` event before `run_completed`). If the model answers without calling `create_view`, Vernier synthesizes a deterministic fallback view from the run's outputs: `kpi_strip` (1 row, 1–4 columns), `chart` (2+ rows with numeric data), `table` (other tabular rows), or `brief` (cited Markdown summary). Fallback views are persisted and available via `GET /v1/runs/{id}/views`; the `view_created` event carries metadata only (no raw rows or prompt text).
+
 ![A table rendered as one card per row on a phone](images/mobile-table-cards.png)
 ![An ego explorer centred on one entity on a phone](images/mobile-ego-explorer.png)
 
@@ -369,6 +371,7 @@ By default the app **never searches the public internet**. It only fetches URLs 
 
 When web search is on:
 - It is used for questions about the outside world, or when your workspace has nothing relevant.
+- When workspace coverage is `MISSING` or `PARTIAL`, Vernier automatically acquires 3–5 public pages, stores raw snapshots (Bronze blobs), indexes readable text (Silver documents), and emits a `data_organized` event. For quantitative or comparative questions, structured tables or metric sentences are extracted into a scoped Silver Parquet dataset (`web_extracted_<run_id>`) so SQL can analyze them immediately.
 - Only a **minimized query** is sent. Dataset and table names, column names, `snake_case` identifiers, URLs, emails, IP addresses, long numbers and secret-like strings are removed. The step details show exactly what was sent.
 - Search results are treated as *leads*. A page must be fetched and stored before it can be cited.
 
