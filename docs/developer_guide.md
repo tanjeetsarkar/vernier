@@ -53,6 +53,20 @@ cd web && npm run dev
 Use a real model by dropping `LLM_PROVIDER=mock` and running Ollama (`ollama pull qwen2.5:3b nomic-embed-text`).
 For hosted models, follow the [OpenRouter setup](user_guide.md#use-openrouter) instead.
 
+### Docker & container workflow
+
+Vernier ships a multi-stage root `Dockerfile` (Node 22 Vite build → slim Python 3.12 `uv` runtime, non-root `vernier` user) and a profile-based `compose.yaml` (`migrate` → `vernier-worker` → `vernier-api`, sharing `vernier_data` at `/data`):
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+docker compose --profile search --profile docs --profile actions --profile team up -d
+docker compose logs -f vernier-api vernier-worker
+docker compose exec vernier-api alembic current
+docker compose exec vernier-api omni-bi backup --out /data/backups
+docker compose --profile search --profile docs --profile actions --profile team config --quiet
+```
+
 **npm scripts** (`web/package.json`):
 
 | Script | What it does |
@@ -77,7 +91,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | Module | Responsibility |
 | :--- | :--- |
 | `omni_bi/__init__.py` | Package version. |
-| `omni_bi/cli.py` | Typer CLI: `serve`, `worker`, `ingest`, `plugins`, `semantic import/export`, `schema`, `version`. |
+| `omni_bi/cli.py` | Typer CLI: `serve`, `worker`, `ingest`, `plugins`, `semantic import/export`, `schema`, `backup`, `restore`, `version`. |
 | `omni_bi/config.py` | `Settings` (pydantic-settings), `McpServerConfig`, data-dir paths. |
 | `omni_bi/models.py` | Canonical Pydantic models, event types and payload models. This is the single source of truth. |
 | `omni_bi/project_models.py` | Project, shared-source request, and reversible adaptation records. |
@@ -193,7 +207,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/api/routes/health.py` | Unauthenticated `/healthz` liveness and `/readyz` readiness probes. |
 | `omni_bi/api/routes/ingest.py` | `POST /v1/ingest` (URL plugins) and `POST /v1/ingest/upload` (files). |
 | `omni_bi/api/routes/documents.py` | List, search and get documents. |
-| `omni_bi/api/routes/datasets.py` | List and get datasets. |
+| `omni_bi/api/routes/datasets.py` | List, get, and read-only preview datasets (`/v1/datasets/{id}/preview`). |
 | `omni_bi/api/routes/threads.py` | Threads, and starting runs. |
 | `omni_bi/api/routes/runs.py` | Run status, events, SSE stream, views, approvals and cancel. |
 | `omni_bi/api/routes/approvals.py` | List approvals and decide on them. |
@@ -204,6 +218,19 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/api/routes/learning.py` | Adaptation review, source reliability, playbooks, and decision outcomes. |
 | `omni_bi/api/routes/semantic.py` | Semantic CRUD (`/v1/semantic`) and `POST /v1/runs/{id}/endorse`. |
 | `omni_bi/api/routes/pipelines.py` | Async Medallion sync triggers (`202`), run status, and DLQ inspection/replay (`/v1/pipelines/*`). |
+| `omni_bi/watch_models.py` | Pydantic models for recurring SQL watches (`Watch`, `WatchCreate`, `WatchPatch`). |
+| `omni_bi/backup.py` | Atomic `.tar.zst` backup (SQLite online backup + WAL + Silver/Bronze + SHA-256 manifest) and verified restore. |
+| `omni_bi/security/__init__.py` | Security package exports. |
+| `omni_bi/security/secrets.py` | `SecretsCipher`: Fernet envelope encryption (`fernet:v1:`) for connector configs and secret overrides. |
+| `omni_bi/security/auth.py` | `local` (Argon2 + cookie), `forward_auth`, and `oidc` (PKCE + JWKS) authentication handlers. |
+| `omni_bi/security/rbac.py` | Hierarchical project RBAC (`viewer < analyst < approver < admin`) FastAPI dependency. |
+| `omni_bi/store/sqlite_watches.py` | SQLite CRUD and due-watch queries for `watches`. |
+| `omni_bi/store/sqlite_security.py` | SQLite persistence for `project_memberships` and Fernet `encrypted_secrets`. |
+| `omni_bi/plugins/ingestors/docling_parser.py` | Optional Docling Serve document parser with Bronze-first landing and `pypdf`/DOCX XML fallbacks. |
+| `omni_bi/plugins/actions/trigger_workflow.py` | HMAC-SHA256 signed n8n/Windmill webhook action (HITL approval required). |
+| `omni_bi/plugins/actions/notify.py` | Apprise multi-channel notification action (HITL approval required). |
+| `omni_bi/api/routes/watches.py` | Recurring watches CRUD and manual enqueue (`/v1/watches/*`). |
+| `omni_bi/api/routes/auth.py` | Login/logout, OIDC PKCE flow, `/v1/auth/me`, project RBAC memberships, and admin secret overrides. |
 | `omni_bi/api/routes/workspace.py` | Workspace status and web-search opt-in. |
 | `omni_bi/pipeline/__init__.py` | Resilient Medallion pipeline package exports. |
 | `omni_bi/pipeline/models.py` | `PipelineStage`, `SyncSchedule`, `QualityCheckResult`, `QualityReport`, `PipelineRun`, `DlqRecord`. |
@@ -250,8 +277,15 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `web/src/components/LearningDrawer.tsx` | Scoped audit and review controls, source reliability, and playbook activation/rerun. |
 | `web/src/components/DecisionCheckIn.tsx` | Decision outcome and review date editing. |
 | `web/src/lib/format.ts` | `showValue`: display text for any cell value. |
-| `web/src/components/MobileNav.tsx` | Phone-only bottom tabs (Sources, Research, Canvas, Decisions) with pending-approval and unseen-view badges. |
-| `web/src/components/WorkspaceBar.tsx` | Header: project switcher and naming, Global Knowledge, model, web-search opt-in and API key. |
+| `web/src/lib/chartTheme.ts` | Vernier ECharts light/dark palette and `buildChartOption` helper. |
+| `web/src/lib/useTheme.ts` | Persisted light/dark `.dark` class hook and `useIsDark` observer. |
+| `web/src/components/VernierLogo.tsx` | Geometric Vernier caliper SVG mark and wordmark. |
+| `web/src/components/AskSurface.tsx` | State A idle omnibox: questions, URL/RSS paste, drag-and-drop file pill, and ≤3 starter chips. |
+| `web/src/components/WorkspaceSplit.tsx` | State B split workbench: collapsible `AnalysisRail` + `InsightStage` (`Insights | Evidence Graph | Data`) + live mobile rail drawer. |
+| `web/src/components/DataHub.tsx` | Unified `Data` destination: sources, Medallion pipeline health badges, DLQ replay, and Metrics & Rules tab. |
+| `web/src/components/ActionHub.tsx` | Unified `Actions` destination: pending HITL approvals, decisions log/check-ins, and action channels. |
+| `web/src/components/MobileNav.tsx` | Phone-only 3-tab bottom bar (`Workspace`, `Data`, `Actions`) with pending-approval and unseen-view badges. |
+| `web/src/components/WorkspaceBar.tsx` | Single-row Vernier header with 3 destinations, project switcher, and settings/profile menu. |
 | `web/src/components/ProjectWorkbench.tsx` | Per-project sources, research and result panes, including mobile tabs and in-flight run state. |
 | `web/src/components/SourcesPanel.tsx` | Sources / Glossary & Metrics tabs; upload, URL/RSS ingest, dataset profiles and documents. |
 | `web/src/components/SemanticPanel.tsx` | Glossary & Metrics CRUD and endorse toggle; refreshes on the `SEMANTIC_CHANGED` window event. |
@@ -383,7 +417,7 @@ This emits `step_started` and then `step_completed` with the status (`ok`, `erro
 2. Document it in [core_schemas_and_plugins_spec.md §6.1](core_schemas_and_plugins_spec.md#61-transparency-events-live-activity-timeline). `test_docs.py` enforces this.
 3. Mirror it in `web/src/api/types.ts` and handle it in `web/src/lib/timeline.ts::reduceEvent`.
 4. Regenerate the contract fixture with `OMNI_UPDATE_WEB_FIXTURE=1 uv run pytest tests/integration/test_web_contract.py`, then run `cd web && npm test`.
-5. If users can see it, update [user_guide.md §6](user_guide.md#6-watching-the-app-work) and regenerate the screenshots.
+5. If users can see it, update [user_guide.md §4](user_guide.md#4-ask-and-verify) and regenerate the screenshots.
 
 ## 7. Writing plugins
 
@@ -472,20 +506,20 @@ Implement `name`, `description`, `InputSchema` and `async def ingest(ctx, params
 - Use `ctx.analytics` and `ctx.blobs` for tabular files.
 - Always set `source_uri` and `ingested_at` (provenance).
 
-If the ingestor should be reachable from the UI, wire it into `SourcesPanel.tsx`.
+If the ingestor should be reachable from the UI, wire it into `AskSurface.tsx` and `DataHub.tsx`.
 
 ### 7.4 Visualizers
 Implement `name`, `kind`, `description` and `InputSchema`, plus `build_spec(run_id, params) -> ViewSpec`; `visualizers/brief_spec.py` is the smallest example. `create_view` lists every visualizer's `description` to the model, so keep it a compact schema summary. A **new `kind`** also needs:
 - `ViewKind` in `models.py` and in `web/src/api/types.ts` (put a strict spec model in `view_models.py` and use it as `InputSchema`);
 - a renderer under `web/src/components/views/` that fits a 360px phone (no horizontal page overflow; use `useIsCompact` for a compact layout and `useSheet` for details);
 - a `case` in `ViewCanvas.tsx` (unknown kinds fall back to JSON);
-- the views table in [user_guide.md §7](user_guide.md#7-views-charts-tables-graphs-briefs).
+- the views table in [user_guide.md §4](user_guide.md#views).
 
 ### 7.5 Plugin safety rules
 - Never import `sqlite3` or `duckdb` in plugins. Go through `ctx.store`, `ctx.analytics` and `ctx.blobs`.
 - Treat fetched content as data: return it in `data` and never put it into instructions.
 - Keep `describe_call` and `details` free of secrets; `redact.py` is the last line of defence, not the first.
-- Add the plugin to the plugin table in [user_guide.md §13](user_guide.md#13-what-the-app-can-do-plugins). `test_docs.py` enforces this for built-ins.
+- Add the plugin to the plugin table in [user_guide.md §8](user_guide.md#plugins). `test_docs.py` enforces this for built-ins.
 
 ## 8. The MCP bridge
 
@@ -507,10 +541,12 @@ MCP tools appear as 🔌 candidates in the source plan. Tests use an in-process 
 
 | Store | File | Holds |
 | :--- | :--- | :--- |
-| `SQLiteStore` | `data/omni.db` (WAL) | documents + `documents_fts` (FTS5) + `document_chunks_vec` (sqlite-vec), datasets metadata, entities/edges, threads, runs, `run_events`, views, decisions, approvals, `workspace_settings`, `semantic_entries`, `meta` (schema version) |
-| `DuckDBAnalyticsStore` | `data/analytics.duckdb` | One table per dataset. Queries run on a read-only connection after `sql_guard` validation, with a row cap and a timeout. |
-| `LocalBlobStore` | `data/blobs/<sha256>` | Raw uploaded or fetched files. |
+| `SQLiteStore` | `data/omni.db` (WAL) | Documents + `documents_fts` (FTS5) + `document_chunks_vec` (`sqlite-vec`), dataset metadata (incl. `active_snapshot_path`), entities/edges, threads, runs, `run_events`, views, decisions, approvals, `semantic_entries`, `pipeline_runs`, `sync_schedules`, `dlq_records`, `worker_jobs`, `watches`, `project_memberships`, `encrypted_secrets`, and `meta`. |
+| `DuckDBAnalyticsStore` | `data/silver/<dataset_id>/<snapshot_id>.parquet` | Immutable Silver Parquet snapshots written exclusively by `vernier-worker` / pipeline code. `vernier-api` executes queries in ephemeral `:memory:` DuckDB connections with `allowed_paths`, `enable_external_access=false`, `lock_configuration=true`, `sql_guard` validation, row caps, and timeouts — zero DuckDB write locks. |
+| `LocalBlobStore` | `data/blobs/<sha256>` | Immutable content-addressed Bronze raw payloads (saved before any parsing or transformation). |
 | exports | `data/exports/` | Briefs written by `export_report`. |
+
+Schema changes use Alembic migrations under `alembic/versions/` (`0001_v0_3_baseline` through `0005_project_memberships_and_secrets`); `compose.yaml` runs `alembic upgrade head` in the `migrate` service before starting `vernier-worker` and `vernier-api`.
 
 All blocking I/O runs in `asyncio.to_thread`. A schema change requires:
 - bumping the version in `sqlite_base.py`, with an idempotent migration;
@@ -527,13 +563,13 @@ Transforms are user-invoked, not model-callable tools. Return new evidence, don'
 
 The UI is a thin client. It never decides anything; it renders events and `ViewSpec`s.
 
-- **Data flow:** `followRun()` (fetch + `ReadableStream`) → `parseSseChunk()` → `reduceEvent()` → `RunView` → components. `useRun` re-follows the stream after `approval_required` closes it, and again after a decision. Replays are idempotent because the reducer ignores `seq <= lastSeq`.
-- **Why fetch, not `EventSource`:** fetch can send `X-API-Key`, and it handles named events and resume via `?after=`.
-- **Styling:** Tailwind v4 utility classes; there are no component libraries.
-- **Responsive rules:** below 768px (`useIsMobile`) `App` shows one pane at a time with the `MobileNav` bottom tabs; the other panes stay mounted (hidden with `max-md:hidden`) so live run streams never restart. Graphs open as an ego explorer and citations open in bottom sheets. Below 640px (`useIsCompact`) tables become cards, charts swap the floating tooltip for a readout bar, and comparison matrices become two-entity accordions. Views sit in a `@container` figure, so the KPI strip and card list also adapt to the pane width.
-- **Test IDs:** e2e tests and screenshots rely on `data-testid` attributes (`timeline-step` with `data-kind`/`data-status`, `source-plan`, `approval-card`, `run-status`, `now-doing`, `final-answer`, `citation`, `view-card`, `upload-input`, `prompt-input`, `web-toggle`, `decisions-log`, `decision-evidence`, …). Keep them when refactoring.
+- **Data flow:** `followRun()` (fetch + `ReadableStream`) → `parseSseChunk()` → `reduceEvent()` (incl. `data_organized` & `view_created`, with `useRun` hydrating synthesized views via `GET /v1/runs/{id}/views`) → `RunView` → components (`AskSurface`, `WorkspaceSplit`, `DataHub`, `ActionHub`). Replays are idempotent because the reducer ignores `seq <= lastSeq`.
+- **Why fetch, not `EventSource`:** fetch can send `X-API-Key` / session cookies, and handles resume via `?after=`.
+- **Styling:** Tailwind v4 `@theme` Vernier design tokens (`web/src/index.css`, light + `.dark`) and ECharts theme (`web/src/lib/chartTheme.ts`).
+- **Navigation & responsive rules:** Strictly 3 top-level destinations (`Workspace`, `Data`, `Actions`) on desktop (`WorkspaceBar`) and mobile (`MobileNav`, `< 768px`). Inside `Workspace`, `AskSurface` transitions to `WorkspaceSplit` (`AnalysisRail` + `InsightStage` with `Insights | Evidence Graph | Data`). On phones, `InsightStage` renders on top and the thread opens in a live-updating bottom drawer (`mobile-rail-sheet`). Below 640px (`useIsCompact`), tables become cards, charts use a fixed readout bar, and comparison matrices use two-entity accordions.
+- **Test IDs:** e2e tests and screenshots rely on `data-testid` attributes (`primary-nav`, `nav-tab-*`, `ask-surface`, `ask-upload-input`, `workspace-split`, `pane-rail`, `insight-stage`, `stage-mode-*`, `data-hub`, `action-hub`, `timeline-step`, `source-plan`, `approval-card`, `run-status`, `now-doing`, `final-answer`, `citation`, `view-card`, `web-toggle`, `decisions-log`, `decision-evidence`, …). Keep them when refactoring.
 
-![A live run in the workbench](images/run-in-progress.png)
+![Completed run in WorkspaceSplit](images/run-completed.png)
 
 ## 11. HTTP API walkthrough
 
@@ -589,7 +625,7 @@ Shared fixtures live in `tests/conftest.py`: `settings`, `store`, `analytics`, `
 
 ## 13. Configuration for developers
 
-Every setting is documented with its default in [user_guide.md §15](user_guide.md#15-configuration-reference) and `.env.example`. To add a setting:
+Every setting is documented with its default in [user_guide.md §8](user_guide.md#configuration) and `.env.example`. To add a setting:
 1. Add the field to `Settings` in `config.py`.
 2. Add it to `.env.example` with a comment.
 3. Add a row to the user guide's configuration table.

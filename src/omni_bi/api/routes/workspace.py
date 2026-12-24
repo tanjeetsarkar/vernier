@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from omni_bi.api.deps import ProjectDep, ServicesDep
 from omni_bi.models import SourceDigest, StarterState, WorkspaceSettings, WorkspaceStatus
+from omni_bi.security.rbac import require_role
 from omni_bi.starters import starter_state
 
 router = APIRouter(tags=["workspace"])
@@ -16,7 +17,11 @@ async def get_workspace(services: ServicesDep) -> WorkspaceStatus:
     return await services.workspace_status()
 
 
-@router.put("/workspace/settings", response_model=WorkspaceStatus)
+@router.put(
+    "/workspace/settings",
+    response_model=WorkspaceStatus,
+    dependencies=[Depends(require_role("admin"))],
+)
 async def update_settings(body: WorkspaceSettings, services: ServicesDep) -> WorkspaceStatus:
     """Toggle workspace policy. Web search takes effect only if a provider is also configured."""
     await services.store.set_workspace_settings(body)

@@ -406,3 +406,97 @@ export interface ExecutionProvenance {
   uncertainty_flags: UncertaintyFlag[]
   data_freshness: Record<string, string>
 }
+
+export type PipelineStage =
+  | 'queued'
+  | 'acquiring'
+  | 'validating'
+  | 'indexing'
+  | 'ready'
+  | 'degraded'
+  | 'failed'
+
+export interface QualityCheckResult {
+  check_name: string
+  passed: boolean
+  severity: string
+  affected_rows: number
+  details: string
+}
+
+export interface PipelineRun {
+  run_id: string
+  project_id: string
+  source_id: string
+  idempotency_key: string
+  stage: PipelineStage
+  bronze_hash: string | null
+  silver_snapshot_path: string | null
+  rows_ingested: number
+  rows_quarantined: number
+  quality_checks: QualityCheckResult[]
+  error_message: string | null
+  started_at: string
+  completed_at: string | null
+}
+
+export interface PipelineSyncResponse {
+  pipeline_run_id: string
+  job_id: string
+  status: PipelineStage
+  idempotent_replay: boolean
+}
+
+export interface DlqRecord {
+  dlq_id: string
+  pipeline_run_id: string
+  source_id: string
+  row_index: number | null
+  raw_payload_json: string
+  error_code: string
+  error_detail: string
+  replayed: boolean
+  created_at: string
+}
+
+export interface DlqReplayEnqueueResponse {
+  dlq_id: string
+  job_id: string
+  status: string
+}
+
+export interface DatasetPreview {
+  dataset_id: string
+  name: string
+  columns: string[]
+  rows: unknown[][]
+  row_count: number
+  total_rows: number
+  truncated: boolean
+}
+
+export interface Watch {
+  watch_id: string
+  project_id: string
+  name: string
+  semantic_entry_id: string | null
+  decision_id: string | null
+  source_id: string | null
+  cron_expr: string
+  enabled: boolean
+  last_run_at: string | null
+  next_run_at: string | null
+  last_status: string | null
+  last_result: Record<string, unknown>
+  created_at: string
+  updated_at: string
+}
+
+export interface WatchCreate {
+  name: string
+  semantic_entry_id: string
+  decision_id?: string | null
+  source_id?: string | null
+  cron_expr: string
+  enabled?: boolean
+}

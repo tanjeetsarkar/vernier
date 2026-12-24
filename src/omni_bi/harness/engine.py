@@ -306,9 +306,14 @@ class RunEngine:
             )
         await self.store.set_approval_execution(approval_id, "running")
         params = plugin.InputSchema.model_validate(approval.action_args)
-        message = await dispatcher.execute(
-            approval.tool_call_id, name, plugin, params, kind="action"
-        )
+        previous_approval_id = dispatcher.ctx.approval_id
+        dispatcher.ctx.approval_id = approval_id
+        try:
+            message = await dispatcher.execute(
+                approval.tool_call_id, name, plugin, params, kind="action"
+            )
+        finally:
+            dispatcher.ctx.approval_id = previous_approval_id
         ok = json.loads(message["content"]).get("ok", False)
         await self.store.set_approval_execution(approval_id, "succeeded" if ok else "failed")
         return message

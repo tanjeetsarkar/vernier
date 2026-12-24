@@ -1,4 +1,66 @@
-@import 'tailwindcss';
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* Typography */
+  --font-sans: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Light Mode Surfaces (Warm Editorial Paper) */
+  --color-canvas: #FAF9F6;
+  --color-surface: #FFFFFF;
+  --color-surface-subtle: #F3F1EC;
+  --color-border: #E5E2DC;
+  --color-border-strong: #CFCAC0;
+
+  /* Light Mode Text */
+  --color-ink: #18181B;
+  --color-ink-muted: #52525B;
+  --color-ink-subtle: #71717A;
+
+  /* Brand Accents (Precision Teal + Caliper Brass) */
+  --color-brand: #0F766E;          /* Primary action, active focus, main chart series */
+  --color-brand-hover: #115E59;
+  --color-brand-soft: #CCFBF1;
+  --color-accent: #B45309;         /* Brass highlight, HITL approval badge, secondary series */
+  --color-accent-soft: #FEF3C7;
+
+  /* Semantic Status */
+  --color-ok: #15803D;
+  --color-ok-soft: #DCFCE7;
+  --color-warn: #B45309;
+  --color-warn-soft: #FEF3C7;
+  --color-danger: #B91C1C;
+  --color-danger-soft: #FEE2E2;
+
+  /* Radii & Elevation */
+  --radius-card: 12px;
+  --radius-control: 8px;
+  --radius-pill: 9999px;
+}
+
+.dark {
+  --color-canvas: #0F1419;
+  --color-surface: #161D24;
+  --color-surface-subtle: #1E2730;
+  --color-border: #2A3540;
+  --color-border-strong: #3B4958;
+  --color-ink: #F4F4F5;
+  --color-ink-muted: #A1A1AA;
+  --color-ink-subtle: #71717A;
+  --color-brand: #2DD4BF;
+  --color-brand-hover: #14B8A6;
+  --color-brand-soft: #134E4A;
+  --color-accent: #F59E0B;
+  --color-accent-soft: #451A03;
+  --color-ok: #4ADE80;
+  --color-ok-soft: #14532D;
+  --color-warn: #FBBF24;
+  --color-warn-soft: #451A03;
+  --color-danger: #F87171;
+  --color-danger-soft: #450A0A;
+}
 
 html,
 body,
@@ -7,6 +69,5 @@ body,
 }
 
 body {
-  @apply bg-slate-50 text-slate-900 antialiased;
-  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  @apply bg-canvas font-sans text-ink antialiased;
 }

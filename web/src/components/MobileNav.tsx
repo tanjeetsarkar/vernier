@@ -1,14 +1,40 @@
-export type MobilePane = 'sources' | 'research' | 'canvas' | 'board' | 'decisions'
+import type { Destination } from './WorkspaceBar'
 
-const TABS: { id: MobilePane; label: string; icon: string }[] = [
-  { id: 'sources', label: 'Sources', icon: '📁' },
-  { id: 'research', label: 'Research', icon: '💬' },
-  { id: 'canvas', label: 'Canvas', icon: '📊' },
-  { id: 'board', label: 'Board', icon: '🧩' },
-  { id: 'decisions', label: 'Decisions', icon: '✅' },
+export type MobilePane = Destination
+
+const TABS: { id: MobilePane; label: string }[] = [
+  { id: 'workspace', label: 'Workspace' },
+  { id: 'data', label: 'Data' },
+  { id: 'actions', label: 'Actions' },
 ]
 
-/** Phone-only bottom tab bar; badges flag pending approvals (Research) and unseen views (Canvas). */
+function TabIcon({ id }: { id: MobilePane }) {
+  if (id === 'workspace') {
+    return (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <rect x="3" y="4" width="18" height="16" rx="2.5" />
+        <line x1="9" y1="4" x2="9" y2="20" />
+      </svg>
+    )
+  }
+  if (id === 'data') {
+    return (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <ellipse cx="12" cy="5" rx="8" ry="3" />
+        <path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
+        <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" />
+      </svg>
+    )
+  }
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M9 11l3 3L22 4" />
+      <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+    </svg>
+  )
+}
+
+/** Phone-only bottom navigation bar with strictly 3 tabs: Workspace, Data, Actions. */
 export function MobileNav({
   active,
   badges,
@@ -22,28 +48,29 @@ export function MobileNav({
     <nav
       aria-label="Sections"
       data-testid="mobile-nav"
-      className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] md:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-3 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] md:hidden"
     >
       {TABS.map((tab) => {
         const count = badges[tab.id] ?? 0
+        const isActive = active === tab.id
         return (
           <button
             key={tab.id}
             type="button"
             data-testid={`nav-${tab.id}`}
-            aria-current={active === tab.id ? 'page' : undefined}
-            className={`relative flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] ${active === tab.id ? 'font-semibold text-sky-700' : 'text-slate-500'}`}
+            aria-current={isActive ? 'page' : undefined}
+            className={`relative flex min-h-14 flex-col items-center justify-center gap-1 text-[11px] transition-colors ${
+              isActive ? 'font-semibold text-brand' : 'text-ink-muted'
+            }`}
             onClick={() => onSelect(tab.id)}
           >
-            <span aria-hidden className="text-lg leading-none">
-              {tab.icon}
-            </span>
-            {tab.label}
+            <TabIcon id={tab.id} />
+            <span>{tab.label}</span>
             {count > 0 && (
               <span
                 data-testid={`nav-badge-${tab.id}`}
-                aria-label={`${count} new`}
-                className="absolute top-1.5 left-1/2 ml-2 min-w-4 rounded-full bg-rose-600 px-1 text-[10px] leading-4 font-semibold text-white"
+                aria-label={`${count} pending`}
+                className="absolute top-1.5 left-1/2 ml-2 min-w-4 rounded-full bg-accent px-1 text-[10px] leading-4 font-semibold text-white"
               >
                 {count}
               </span>

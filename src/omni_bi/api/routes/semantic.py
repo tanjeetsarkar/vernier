@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from omni_bi.api.deps import ProjectDep, RunsDep, ServicesDep
 from omni_bi.api.routes.runs import _run_or_404
@@ -17,6 +17,7 @@ from omni_bi.models import (
     SemanticKind,
 )
 from omni_bi.project_models import DEFAULT_PROJECT_ID, GLOBAL_PROJECT_ID
+from omni_bi.security.rbac import require_role
 from omni_bi.semantic import EndorseError, create_entry, endorse_run, patch_entry
 from omni_bi.services import Services
 from omni_bi.store.base import DuplicateNameError
@@ -64,7 +65,12 @@ async def list_entries(
     return entries
 
 
-@router.post("/semantic", response_model=SemanticEntry, status_code=201)
+@router.post(
+    "/semantic",
+    response_model=SemanticEntry,
+    status_code=201,
+    dependencies=[Depends(require_role("analyst"))],
+)
 async def create(
     body: SemanticEntryCreate, services: ServicesDep, project_id: str = DEFAULT_PROJECT_ID
 ) -> SemanticEntry:
@@ -76,7 +82,11 @@ async def create(
         raise HTTPException(409, str(exc)) from exc
 
 
-@router.patch("/semantic/{entry_id}", response_model=SemanticEntry)
+@router.patch(
+    "/semantic/{entry_id}",
+    response_model=SemanticEntry,
+    dependencies=[Depends(require_role("analyst"))],
+)
 async def update(
     entry_id: str,
     body: SemanticEntryPatch,
@@ -95,7 +105,11 @@ async def update(
     return entry
 
 
-@router.delete("/semantic/{entry_id}", status_code=204)
+@router.delete(
+    "/semantic/{entry_id}",
+    status_code=204,
+    dependencies=[Depends(require_role("analyst"))],
+)
 async def delete(
     entry_id: str, services: ServicesDep, project_id: str = DEFAULT_PROJECT_ID
 ) -> Response:
@@ -106,7 +120,12 @@ async def delete(
     return Response(status_code=204)
 
 
-@router.post("/runs/{run_id}/endorse", response_model=SemanticEntry | Playbook, status_code=201)
+@router.post(
+    "/runs/{run_id}/endorse",
+    response_model=SemanticEntry | Playbook,
+    status_code=201,
+    dependencies=[Depends(require_role("analyst"))],
+)
 async def endorse(
     run_id: str,
     services: ServicesDep,

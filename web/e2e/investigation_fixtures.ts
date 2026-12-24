@@ -43,9 +43,10 @@ export async function seedBoard(request: APIRequestContext, name: string, links:
   return { id, path, hub, neighborIds, blockId }
 }
 
-export async function openBoard(page: Page, project: string, mobile: boolean) {
+export async function openBoard(page: Page, project: string, _mobile: boolean) {
   await page.goto('/')
   await page.getByTestId('project-select').selectOption(project)
-  await page.getByTestId(mobile ? 'nav-board' : 'open-board').click()
+  await page.getByTestId('settings-menu-button').click()
+  await page.getByTestId('open-board').click()
   await expect(page.getByTestId('investigation-board')).toBeVisible()
 }

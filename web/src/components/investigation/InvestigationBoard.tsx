@@ -12,7 +12,7 @@ import { SelectiveExpandSheet } from './SelectiveExpandSheet'
 
 const button = 'min-h-9 rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-800 hover:bg-slate-100'
 
-export function InvestigationBoard({ projectId, mobile, webEnabled, documents, keyRevision, onBack, onSourcesChanged }: {
+export function InvestigationBoard({ projectId, mobile, webEnabled, documents, keyRevision, onBack, onSourcesChanged, embedded = false }: {
   projectId: string
   mobile: boolean
   webEnabled: boolean
@@ -20,6 +20,7 @@ export function InvestigationBoard({ projectId, mobile, webEnabled, documents, k
   keyRevision: number
   onBack: () => void
   onSourcesChanged: () => void
+  embedded?: boolean
 }) {
   const sheet = useSheet()
   const [board, setBoard] = useState<CanvasView | null>(null)
@@ -118,14 +119,14 @@ export function InvestigationBoard({ projectId, mobile, webEnabled, documents, k
   const selectMobile = (id: string) => { setFocal(id); setSelectedId(id) }
 
   return (
-    <main className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-3 max-md:pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:p-4" data-testid="investigation-board">
+    <main className={`flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto ${embedded ? 'h-full p-0' : 'p-3 max-md:pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:p-4'}`} data-testid="investigation-board">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <h1 className="font-semibold text-slate-900">Investigation Board</h1>
-          <p className="text-xs text-slate-500">Connect entities, compare evidence, and keep an auditable trail.</p>
+          <h1 className="text-sm font-semibold text-ink">{embedded ? 'Evidence Graph' : 'Investigation Board'}</h1>
+          <p className="text-xs text-ink-muted">Connect entities, compare evidence, and keep an auditable trail.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={onBack} className={`${button} max-md:hidden`}>Back to workbench</button>
+          {!embedded && <button type="button" onClick={onBack} className={`${button} max-md:hidden`}>Back to workbench</button>}
           <button type="button" onClick={() => setAdding((last) => !last)} className={button} aria-expanded={adding}>Add entity</button>
           {mobile && <button type="button" onClick={() => setShowCanvas((last) => !last)} className={button}>{showCanvas ? 'Return to explorer' : 'Peek canvas'}</button>}
         </div>

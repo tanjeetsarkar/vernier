@@ -31,6 +31,12 @@ function renderWorkbench(projects: ProjectSummary[], route: Route) {
     if (response) return response
     if (url.pathname === '/v1/projects' && url.searchParams.get('status') === 'active') return Response.json(projects)
     if (url.pathname === '/v1/workspace') return Response.json({ settings: { web_search_enabled: false } })
+    if (url.pathname === '/v1/approvals') return Response.json([])
+    if (url.pathname === '/v1/pipelines/runs') return Response.json([])
+    if (url.pathname === '/v1/pipelines/dlq') return Response.json([])
+    if (url.pathname === '/v1/plugins') return Response.json([])
+    if (url.pathname === '/v1/watches') return Response.json([])
+    if (url.pathname === '/v1/semantic') return Response.json([])
     if (url.searchParams.has('project_id')) {
       if (url.pathname === '/v1/datasets' || url.pathname === '/v1/documents') return Response.json([])
       if (url.pathname === '/v1/workspace/starter-state') return Response.json({ digests: [], starter_questions: [] })
@@ -42,17 +48,41 @@ function renderWorkbench(projects: ProjectSummary[], route: Route) {
   return fetch
 }
 
+const openSettingsMenu = () => {
+  if (!screen.queryByTestId('settings-menu')) {
+    fireEvent.click(screen.getByTestId('settings-menu-button'))
+  }
+}
 const selection = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Project' })
 const prompt = () => screen.getByTestId<HTMLTextAreaElement>('prompt-input')
-const knowledge = () => screen.getByRole<HTMLInputElement>('checkbox', { name: 'Include Global Knowledge' })
+const knowledge = () => {
+  openSettingsMenu()
+  return screen.getByTestId<HTMLInputElement>('include-global-knowledge')
+}
 const ask = (text: string) => {
   fireEvent.change(prompt(), { target: { value: text } })
-  fireEvent.click(within(screen.getByTestId('thread-chat')).getByRole('button', { name: 'Ask' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
 }
 
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+})
+
+it('exposes strictly 3 primary navigation destinations', async () => {
+  renderWorkbench([project(first, 'Default Workspace')], () => undefined)
+  const nav = screen.getByTestId('primary-nav')
+  expect(within(nav).getAllByRole('button').map((b) => b.textContent)).toEqual([
+    'Workspace',
+    'Data',
+    'Actions',
+  ])
+  const mobileNav = screen.getByTestId('mobile-nav')
+  expect(within(mobileNav).getAllByRole('button').map((b) => b.textContent)).toEqual([
+    'Workspace',
+    'Data',
+    'Actions',
+  ])
 })
 
 it('creates and selects a project without a dialog, then renames it inline and changes its knowledge setting', async () => {
@@ -71,13 +101,14 @@ it('creates and selects a project without a dialog, then renames it inline and c
   })
 
   expect(selection().value).toBe(first)
-  fireEvent.click(screen.getByRole('button', { name: 'New Project' }))
+  fireEvent.click(screen.getByTestId('new-project'))
   await screen.findByRole('option', { name: 'Untitled Project' })
   expect(selection().value).toBe(id)
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(fetch).toHaveBeenCalledWith('/v1/projects', expect.objectContaining({ method: 'POST', body: '{}' }))
 
-  fireEvent.click(screen.getByRole('button', { name: 'Rename' }))
+  openSettingsMenu()
+  fireEvent.click(screen.getByTestId('rename-project'))
   fireEvent.change(screen.getByRole('textbox', { name: 'Project name' }), { target: { value: 'Market Brief' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save name' }))
   await screen.findByRole('option', { name: 'Market Brief' })
@@ -108,7 +139,7 @@ it('reverts a failed knowledge setting in its original project without showing t
 
   fireEvent.change(selection(), { target: { value: first } })
   expect(knowledge().checked).toBe(false)
-  expect(screen.getByRole('alert').textContent).toContain('Could not update project')
+  expect(screen.getAllByRole('alert').some((el) => el.textContent?.includes('Could not update project'))).toBe(true)
 })
 
 it('does not replace a manual selection with a project created in the background', async () => {
@@ -118,7 +149,7 @@ it('does not replace a manual selection with a project created in the background
     if (url.pathname === '/v1/projects' && request.method === 'POST') return creation.promise
   })
   await screen.findByRole('option', { name: 'Market' })
-  fireEvent.click(screen.getByRole('button', { name: 'New Project' }))
+  fireEvent.click(screen.getByTestId('new-project'))
   fireEvent.change(selection(), { target: { value: second } })
   projects.push(project('prj_late', 'Untitled Project'))
   await act(async () => creation.resolve(Response.json(projects[2], { status: 201 })))
@@ -128,14 +159,14 @@ it('does not replace a manual selection with a project created in the background
 
 it('keeps late source data and accepted/live runs in their original project while refreshing names', async () => {
   const projects = [project(first, 'Default Workspace'), project(second, 'Market')]
-  const sources = deferred<{ id: string; title: string }[]>()
+  const sources = deferred<{ id: string; title: string; source_plugin: string; source_uri: string; ingested_at: string; published_at: null }[]>()
   const starting = deferred<Response>()
   let stream: ReadableStreamDefaultController<Uint8Array> | undefined
   const fetch = renderWorkbench(projects, (url, request) => {
     const scope = url.searchParams.get('project_id')
     if (url.pathname === '/v1/documents' && scope === first) return sources.promise.then((docs) => Response.json(docs))
     if (url.pathname === '/v1/documents' && scope === second) {
-      return Response.json([{ id: 'doc_market', title: 'Market source' }])
+      return Response.json([{ id: 'doc_market', title: 'Market source', source_plugin: 'web_url', source_uri: 'https://example.com', ingested_at: date, published_at: null }])
     }
     if (url.pathname === '/v1/threads' && JSON.parse(String(request.body)).project_id === first) {
       return Response.json({ id: 'thread_first', project_id: first })
@@ -160,11 +191,13 @@ it('keeps late source data and accepted/live runs in their original project whil
   await waitFor(() => expect(fetch).toHaveBeenCalledWith(runPath, expect.objectContaining({ method: 'POST' })))
 
   fireEvent.change(selection(), { target: { value: second } })
+  fireEvent.click(screen.getByTestId('nav-tab-data'))
   await screen.findByText(/Market source/)
+  fireEvent.click(screen.getByTestId('nav-tab-workspace'))
   fireEvent.change(prompt(), { target: { value: 'Market draft' } })
   projects[0].name = 'Derived Project Name'
   await act(async () => {
-    sources.resolve([{ id: 'doc_first', title: 'Private first source' }])
+    sources.resolve([{ id: 'doc_first', title: 'Private first source', source_plugin: 'web_url', source_uri: 'https://example.com', ingested_at: date, published_at: null }])
     starting.resolve(Response.json({ id: 'run_first', project_id: first }))
   })
   await screen.findByRole('option', { name: 'Derived Project Name' })
@@ -185,10 +218,11 @@ it('keeps late source data and accepted/live runs in their original project whil
 
   fireEvent.change(selection(), { target: { value: first } })
   await screen.findByText('Private first answer')
-  await screen.findByText(/Private first source/)
-  expect(screen.queryByText(/Market source/)).toBeNull()
   ask('Follow up in first project')
   await screen.findByText('Follow up in first project')
+  fireEvent.click(screen.getByTestId('nav-tab-data'))
+  await screen.findByText(/Private first source/)
+  expect(screen.queryByText(/Market source/)).toBeNull()
   expect(fetch.mock.calls.filter(([path]) => path === '/v1/threads')).toHaveLength(1)
   expect(fetch.mock.calls.filter(([path]) => path === runPath)).toHaveLength(2)
 })
@@ -229,6 +263,7 @@ it('keeps shared learning read-only and attaches a late playbook run to its orig
     }
   })
   await screen.findByRole('option', { name: 'Market' })
+  openSettingsMenu()
   fireEvent.click(screen.getByTestId('learning-open'))
   await screen.findByText('Verify official sources')
   expect(screen.getByRole('button', { name: 'Rollback' })).toBeTruthy()
@@ -241,6 +276,7 @@ it('keeps shared learning read-only and attaches a late playbook run to its orig
 
   fireEvent.click(screen.getByRole('button', { name: 'Close' }))
   fireEvent.change(selection(), { target: { value: second } })
+  openSettingsMenu()
   fireEvent.click(screen.getByTestId('learning-open'))
   await screen.findByText('Judgment rule · Global (read-only)')
   expect(screen.queryByRole('button', { name: 'Rollback' })).toBeNull()
@@ -279,7 +315,7 @@ it('can draft a playbook from a completed non-SQL investigation without using qu
   ask('Summarize current evidence')
   fireEvent.click(await screen.findByTestId('draft-playbook'))
   expect(screen.queryByTestId('endorse-query')).toBeNull()
-  await screen.findByText('Drafted “Research workflow”. Activate it in Learning.')
+  await screen.findByText('Drafted “Research workflow”. Activate it in System Learning.')
   expect(fetch).toHaveBeenCalledWith(
     `/v1/runs/run_research/endorse?project_id=${first}`,
     expect.objectContaining({ method: 'POST', body: '{"playbook_only":true}' }),

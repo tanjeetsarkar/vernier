@@ -34,7 +34,7 @@ PLUGINS = [EchoTool()]
 
 def test_builtins_discovered_with_valid_schemas(settings: Settings) -> None:
     registry = PluginRegistry.discover(settings)
-    assert {"local_dataset", "web_url", "rss_news"} <= set(registry.ingestors)
+    assert {"local_dataset", "web_url", "rss_news", "docling_parser"} <= set(registry.ingestors)
     assert {
         "list_sources",
         "duckdb_sql",
@@ -45,7 +45,7 @@ def test_builtins_discovered_with_valid_schemas(settings: Settings) -> None:
         "record_decision",
     } <= set(registry.tools)
     assert {"chart", "table", "graph", "brief"} <= {v.kind for v in registry.visualizers.values()}
-    assert set(registry.actions) == {"export_report", "webhook"}
+    assert set(registry.actions) == {"export_report", "webhook", "trigger_workflow", "notify"}
     for schema in registry.tool_schemas(registry.callable_names()):
         assert schema["function"]["parameters"]["type"] == "object"
 

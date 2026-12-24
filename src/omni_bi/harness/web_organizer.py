@@ -368,7 +368,9 @@ class WebOrganizer:
                 results = await search_with_telemetry(ctx, provider, minimized.query, limit)
             except (ValueError, httpx.HTTPError, TimeoutError) as exc:
                 log.warning(
-                    "web_organizer search failed (%s)", source_exception_outcome(exc)
+                    "web_organizer search failed (%s: %s)",
+                    source_exception_outcome(exc),
+                    type(exc).__name__,
                 )
                 return []
             candidates = [

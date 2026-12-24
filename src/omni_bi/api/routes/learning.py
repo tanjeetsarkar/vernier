@@ -2,7 +2,7 @@
 
 import json
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from omni_bi.api.deps import ProjectDep, RunsDep, ServicesDep
 from omni_bi.harness.runner import NotFoundError
@@ -14,6 +14,7 @@ from omni_bi.learning_models import (
 )
 from omni_bi.models import Decision, Run
 from omni_bi.project_models import DEFAULT_PROJECT_ID, AdaptationRecord, AdaptationStatus
+from omni_bi.security.rbac import require_role
 from omni_bi.telemetry import SourceTelemetry
 
 router = APIRouter(tags=["learning"])
@@ -31,7 +32,11 @@ async def source_reliability(project_id: str, services: ServicesDep) -> list[Sou
     return await services.store.list_source_telemetry(project_id)
 
 
-@router.post("/adaptations/{adaptation_id}/approve", response_model=AdaptationRecord)
+@router.post(
+    "/adaptations/{adaptation_id}/approve",
+    response_model=AdaptationRecord,
+    dependencies=[Depends(require_role("approver"))],
+)
 async def approve(
     adaptation_id: str, services: ServicesDep, project: ProjectDep, body: AdaptationApproval
 ) -> AdaptationRecord:
@@ -43,7 +48,11 @@ async def approve(
     return item
 
 
-@router.post("/adaptations/{adaptation_id}/dismiss", response_model=AdaptationRecord)
+@router.post(
+    "/adaptations/{adaptation_id}/dismiss",
+    response_model=AdaptationRecord,
+    dependencies=[Depends(require_role("approver"))],
+)
 async def dismiss(
     adaptation_id: str, services: ServicesDep, project: ProjectDep
 ) -> AdaptationRecord:
@@ -53,7 +62,11 @@ async def dismiss(
     return item
 
 
-@router.post("/adaptations/{adaptation_id}/rollback", response_model=AdaptationRecord)
+@router.post(
+    "/adaptations/{adaptation_id}/rollback",
+    response_model=AdaptationRecord,
+    dependencies=[Depends(require_role("approver"))],
+)
 async def rollback(
     adaptation_id: str, services: ServicesDep, project_id: str | None = None
 ) -> AdaptationRecord:
@@ -107,7 +120,11 @@ async def run_playbook(
     return run
 
 
-@router.post("/decisions/{decision_id}/outcome", response_model=Decision)
+@router.post(
+    "/decisions/{decision_id}/outcome",
+    response_model=Decision,
+    dependencies=[Depends(require_role("approver"))],
+)
 async def decision_outcome(
     decision_id: str,
     services: ServicesDep,

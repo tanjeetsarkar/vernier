@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from omni_bi.api.deps import ProjectDep, RunsDep, ServicesDep
 from omni_bi.harness.runner import NotFoundError
 from omni_bi.models import CreateRunRequest, CreateThreadRequest, Run, Thread
+from omni_bi.security.rbac import require_role
 
 router = APIRouter(tags=["threads"])
 
 
-@router.post("/threads", response_model=Thread, status_code=201)
+@router.post("/threads", response_model=Thread, status_code=201, dependencies=[Depends(require_role("analyst"))])
 async def create_thread(body: CreateThreadRequest, services: ServicesDep) -> Thread:
     return await services.store.create_thread(body.title, project_id=body.project_id)
 
@@ -29,7 +30,12 @@ async def get_thread(thread_id: str, services: ServicesDep, project: ProjectDep)
     return thread
 
 
-@router.post("/threads/{thread_id}/runs", response_model=Run, status_code=202)
+@router.post(
+    "/threads/{thread_id}/runs",
+    response_model=Run,
+    status_code=202,
+    dependencies=[Depends(require_role("analyst"))],
+)
 async def start_run(
     thread_id: str, body: CreateRunRequest, runs: RunsDep, project: ProjectDep
 ) -> Run:

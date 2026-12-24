@@ -1,7 +1,17 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { apiKey } from '../api/client'
 import { DEFAULT_PROJECT_ID, type ProjectPatch, type ProjectSummary, type WorkspaceStatus } from '../api/types'
+import type { Theme } from '../lib/useTheme'
+import { VernierLogo } from './VernierLogo'
+
+export type Destination = 'workspace' | 'data' | 'actions'
+
+const DESTINATIONS: { id: Destination; label: string }[] = [
+  { id: 'workspace', label: 'Workspace' },
+  { id: 'data', label: 'Data' },
+  { id: 'actions', label: 'Actions' },
+]
 
 interface Props {
   status: WorkspaceStatus | null
@@ -18,150 +28,346 @@ interface Props {
   onCreateProject: () => void
   onPatchProject: (id: string, patch: ProjectPatch) => Promise<boolean>
   onOpenLearning: () => void
+  onOpenBoard: () => void
+  destination: Destination
+  onNavigate: (destination: Destination) => void
+  pendingApprovals: number
+  theme: Theme
+  onToggleTheme: () => void
 }
 
-function ProjectControls({ project, saving, patch }: {
-  project: ProjectSummary
-  saving: boolean
-  patch: (id: string, change: ProjectPatch) => Promise<boolean>
-}) {
-  const [name, setName] = useState<string | null>(null)
-  return (
-    <>
-      {name === null ? (
-        <button type="button" data-testid="rename-project" className="text-sky-700 disabled:opacity-50" disabled={saving} onClick={() => setName(project.name)}>
-          Rename
-        </button>
-      ) : (
-        <form
-          className="flex max-w-full items-center gap-2"
-          onSubmit={async (e) => {
-            e.preventDefault()
-            if (name.trim() && await patch(project.id, { name: name.trim() })) setName(null)
-          }}
-          onKeyDown={(e) => { if (e.key === 'Escape' && !saving) setName(null) }}
-        >
-          <input
-            aria-label="Project name"
-            autoFocus
-            className="w-36 min-w-0 rounded border border-slate-300 px-2 py-1"
-            value={name}
-            maxLength={200}
-            disabled={saving}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <button className="text-sky-700 disabled:opacity-50" disabled={saving || !name.trim()}>Save name</button>
-          <button type="button" className="text-slate-500" disabled={saving} onClick={() => setName(null)}>Cancel</button>
-        </form>
-      )}
-      <label className="flex items-center gap-2 text-slate-600" title="Use endorsed Global Knowledge, not data from other projects.">
-        <input
-          type="checkbox"
-          checked={project.include_global_knowledge}
-          disabled={saving}
-          data-testid="include-global-knowledge"
-          onChange={(e) => void patch(project.id, { include_global_knowledge: e.target.checked })}
-        />
-        Include Global Knowledge
-      </label>
-    </>
-  )
-}
-
-/** Header: model in use, the public-web opt-in (explicit, explained), and an optional API key. */
+/** Calm single-row Vernier header with strictly 3 destinations: Workspace, Data, Actions. */
 export function WorkspaceBar({
-  status, error, webBusy, onToggleWeb, onKeySaved, projects, projectId, creatingProject, savingProject,
-  projectError, onSelectProject, onCreateProject, onPatchProject, onOpenLearning,
+  status,
+  error,
+  webBusy,
+  onToggleWeb,
+  onKeySaved,
+  projects,
+  projectId,
+  creatingProject,
+  savingProject,
+  projectError,
+  onSelectProject,
+  onCreateProject,
+  onPatchProject,
+  onOpenLearning,
+  onOpenBoard,
+  destination,
+  onNavigate,
+  pendingApprovals,
+  theme,
+  onToggleTheme,
 }: Props) {
+  const [menuOpen, setMenuOpen] = useState(false)
   const [key, setKey] = useState(apiKey.get)
-  const [showKey, setShowKey] = useState(false)
+  const [renamingDraft, setRenamingDraft] = useState<{ projectId: string; value: string } | null>(null)
+  const renaming = renamingDraft?.projectId === projectId ? renamingDraft.value : null
+  const setRenaming = (value: string | null) =>
+    setRenamingDraft(value === null ? null : { projectId, value })
+  const menuRef = useRef<HTMLDivElement>(null)
   const project = projects.find((p) => p.id === projectId)
   const web = status?.settings.web_search_enabled ?? false
   const webHint = !status
     ? ''
     : !status.web_search_configured
-      ? 'No search provider configured (set WEB_SEARCH_PROVIDER); only URLs you paste can be fetched.'
+      ? 'No search provider configured (set WEB_SEARCH_PROVIDER); only pasted URLs can be fetched.'
       : web
-        ? `Questions about the outside world may search ${status.web_search_provider} with a minimized query (dataset and column names removed).`
-        : 'Off: the app only looks at your project sources and enabled knowledge.'
+        ? `Searches ${status.web_search_provider} with minimized public queries.`
+        : 'Off: uses project sources and enabled knowledge only.'
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const onDocClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false)
+    }
+    document.addEventListener('mousedown', onDocClick)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDocClick)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [menuOpen])
 
   return (
-    <header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-slate-200 bg-white px-4 py-2">
-      <div className="flex items-baseline gap-2">
-        <span className="text-lg font-bold text-slate-900">Omni-BI</span>
-        <span className="text-xs text-slate-400">hybrid BI workbench</span>
-      </div>
-      {status && (
-        <span className="text-xs text-slate-500">
-          Model: <span className="font-mono">{status.llm_provider}/{status.llm_model}</span>
-          {status.mcp_enabled && <span className="ml-2">· MCP bridge on</span>}
-        </span>
-      )}
-      <label className="flex items-center gap-2 text-xs text-slate-600" title={webHint}>
-        <input
-          type="checkbox"
-          checked={web}
-          disabled={!status || webBusy}
-          data-testid="web-toggle"
-          onChange={(e) => onToggleWeb(e.target.checked)}
-        />
-        Allow public web search
-        {status && web && !status.web_search_effective && <span className="text-amber-600">(no provider)</span>}
-      </label>
-      <span className="hidden max-w-md truncate text-[11px] text-slate-400 lg:inline">{webHint}</span>
-      <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2 text-xs">
-        {error && <span role="alert" className="break-all text-rose-600">{error}</span>}
-        <button type="button" className="text-slate-400 hover:text-slate-600" onClick={() => setShowKey(!showKey)}>
-          🔑 API key
-        </button>
-        {showKey && (
-          <form
-            className="flex gap-1"
-            onSubmit={(e) => {
-              e.preventDefault()
-              apiKey.set(key)
-              setShowKey(false)
-              onKeySaved()
-            }}
-          >
-            <input type="password" className="min-w-0 rounded border border-slate-300 px-2 py-0.5" value={key} onChange={(e) => setKey(e.target.value)} placeholder="OMNI_API_KEY" />
-            <button className="rounded bg-slate-800 px-2 text-white">Save</button>
-          </form>
+    <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b border-border bg-surface px-4">
+      <button
+        type="button"
+        className="shrink-0 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+        onClick={() => onNavigate('workspace')}
+        aria-label="Vernier Workspace"
+      >
+        <VernierLogo size={24} showWordmark />
+      </button>
+
+      {/* Strictly 3 top-level destinations */}
+      <nav
+        aria-label="Primary"
+        data-testid="primary-nav"
+        className="ml-2 hidden items-center gap-1 rounded-[var(--radius-control)] bg-surface-subtle p-0.5 md:flex"
+      >
+        {DESTINATIONS.map((item) => {
+          const active = destination === item.id
+          const badge = item.id === 'actions' ? pendingApprovals : 0
+          return (
+            <button
+              key={item.id}
+              type="button"
+              data-testid={`nav-tab-${item.id}`}
+              aria-current={active ? 'page' : undefined}
+              onClick={() => onNavigate(item.id)}
+              className={`inline-flex items-center gap-1.5 rounded-[calc(var(--radius-control)-2px)] px-3 py-1 text-sm font-medium transition-colors ${
+                active ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
+              }`}
+            >
+              <span>{item.label}</span>
+              {badge > 0 && (
+                <span
+                  data-testid="nav-tab-badge-actions"
+                  className="rounded-full bg-accent-soft px-1.5 text-[11px] leading-4 font-semibold text-accent"
+                >
+                  {badge}
+                </span>
+              )}
+            </button>
+          )
+        })}
+      </nav>
+
+      <div className="ml-auto flex min-w-0 items-center gap-2 text-xs">
+        {(error || projectError) && (
+          <span role="alert" className="hidden max-w-44 truncate text-danger sm:inline" title={error ?? projectError ?? undefined}>
+            {error ?? projectError}
+          </span>
         )}
-      </div>
-      <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-        <label className="flex min-w-0 max-w-full items-center gap-2 font-medium text-slate-700">
+
+        <label className="sr-only" htmlFor="vernier-project-select">
           Project
-          <select
-            className="min-w-0 max-w-52 truncate rounded border border-slate-300 bg-white px-2 py-1"
-            value={projectId}
-            data-testid="project-select"
-            onChange={(e) => onSelectProject(e.target.value)}
-          >
-            {!project && <option value={projectId}>{projectId === DEFAULT_PROJECT_ID ? 'Default Workspace' : 'Current project'}</option>}
-            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
         </label>
+        <select
+          id="vernier-project-select"
+          aria-label="Project"
+          className="h-8 min-w-0 max-w-44 truncate rounded-[var(--radius-control)] border border-border bg-canvas px-2 text-xs font-medium text-ink focus:border-brand focus:outline-none max-sm:max-w-32"
+          value={projectId}
+          data-testid="project-select"
+          onChange={(e) => onSelectProject(e.target.value)}
+        >
+          {!project && (
+            <option value={projectId}>
+              {projectId === DEFAULT_PROJECT_ID ? 'Default Workspace' : 'Current project'}
+            </option>
+          )}
+          {projects.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+
         <button
           type="button"
-          className="rounded bg-slate-800 px-2 py-1 text-white disabled:opacity-50"
+          className="h-8 shrink-0 rounded-[var(--radius-control)] border border-border bg-surface px-2.5 text-xs font-medium text-ink hover:bg-surface-subtle disabled:opacity-50"
           data-testid="new-project"
           disabled={creatingProject}
           onClick={onCreateProject}
+          title="Create a new project"
         >
-          {creatingProject ? 'Creating…' : 'New Project'}
+          {creatingProject ? '…' : '+ New'}
         </button>
-        <button
-          type="button"
-          className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 font-medium text-sky-800 hover:bg-sky-100"
-          data-testid="learning-open"
-          aria-haspopup="dialog"
-          onClick={onOpenLearning}
-        >
-          Learning
-        </button>
-        {project && <ProjectControls key={projectId} project={project} saving={savingProject} patch={onPatchProject} />}
-        {projectError && <span role="alert" className="break-all text-rose-600">{projectError}</span>}
+
+        {/* Subtle theme + settings/profile menu */}
+        <div className="relative" ref={menuRef}>
+          <button
+            type="button"
+            aria-label="Settings and profile"
+            aria-expanded={menuOpen}
+            aria-haspopup="menu"
+            data-testid="settings-menu-button"
+            onClick={() => setMenuOpen((o) => !o)}
+            className="flex h-8 w-8 items-center justify-center rounded-[var(--radius-control)] border border-border bg-surface text-ink-muted hover:bg-surface-subtle hover:text-ink"
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden>
+              <circle cx="8" cy="3.5" r="1.25" fill="currentColor" />
+              <circle cx="8" cy="8" r="1.25" fill="currentColor" />
+              <circle cx="8" cy="12.5" r="1.25" fill="currentColor" />
+            </svg>
+          </button>
+
+          {menuOpen && (
+            <div
+              role="menu"
+              data-testid="settings-menu"
+              className="absolute right-0 mt-2 w-72 space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-3 text-xs shadow-lg"
+            >
+              {(error || projectError) && (
+                <p role="alert" className="rounded bg-danger-soft px-2 py-1 text-danger [overflow-wrap:anywhere]">
+                  {error ?? projectError}
+                </p>
+              )}
+
+              {status && (
+                <div className="border-b border-border pb-2 text-ink-subtle">
+                  <div className="font-medium text-ink-muted">Precision Visual Intelligence</div>
+                  <div className="mt-0.5 font-mono text-[11px]">
+                    {status.llm_provider}/{status.llm_model}
+                    {status.mcp_enabled ? ' · MCP' : ''}
+                  </div>
+                </div>
+              )}
+
+              {project && (
+                <div className="space-y-2 border-b border-border pb-2">
+                  {renaming === null ? (
+                    <button
+                      type="button"
+                      data-testid="rename-project"
+                      disabled={savingProject}
+                      onClick={() => setRenaming(project.name)}
+                      className="text-left font-medium text-brand hover:underline disabled:opacity-50"
+                    >
+                      Rename project
+                    </button>
+                  ) : (
+                    <form
+                      className="flex flex-wrap items-center gap-1.5"
+                      onSubmit={async (e) => {
+                        e.preventDefault()
+                        if (renaming.trim() && (await onPatchProject(project.id, { name: renaming.trim() }))) {
+                          setRenaming(null)
+                        }
+                      }}
+                    >
+                      <input
+                        aria-label="Project name"
+                        autoFocus
+                        className="min-w-0 flex-1 rounded-[var(--radius-control)] border border-border-strong bg-canvas px-2 py-1 text-ink"
+                        value={renaming}
+                        maxLength={200}
+                        disabled={savingProject}
+                        onChange={(e) => setRenaming(e.target.value)}
+                      />
+                      <button
+                        className="rounded-[var(--radius-control)] bg-brand px-2 py-1 font-medium text-white disabled:opacity-50"
+                        disabled={savingProject || !renaming.trim()}
+                      >
+                        Save name
+                      </button>
+                      <button
+                        type="button"
+                        className="text-ink-subtle hover:text-ink"
+                        disabled={savingProject}
+                        onClick={() => setRenaming(null)}
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  )}
+
+                  <label className="flex cursor-pointer items-center gap-2 text-ink-muted">
+                    <input
+                      type="checkbox"
+                      checked={project.include_global_knowledge}
+                      disabled={savingProject}
+                      data-testid="include-global-knowledge"
+                      className="accent-brand"
+                      onChange={(e) =>
+                        void onPatchProject(project.id, { include_global_knowledge: e.target.checked })
+                      }
+                    />
+                    Include Global Knowledge
+                  </label>
+                </div>
+              )}
+
+              <div className="space-y-2 border-b border-border pb-2">
+                <label className="flex cursor-pointer items-start gap-2 text-ink-muted" title={webHint}>
+                  <input
+                    type="checkbox"
+                    checked={web}
+                    disabled={!status || webBusy}
+                    data-testid="web-toggle"
+                    className="mt-0.5 accent-brand"
+                    onChange={(e) => onToggleWeb(e.target.checked)}
+                  />
+                  <span>
+                    Allow public web search
+                    {status && web && !status.web_search_effective && (
+                      <span className="ml-1 text-warn">(no provider)</span>
+                    )}
+                    {webHint && <span className="block text-[11px] text-ink-subtle">{webHint}</span>}
+                  </span>
+                </label>
+
+                <button
+                  type="button"
+                  data-testid="theme-toggle"
+                  onClick={onToggleTheme}
+                  className="flex w-full items-center justify-between rounded-[var(--radius-control)] border border-border bg-surface-subtle px-2.5 py-1.5 text-ink hover:border-border-strong"
+                >
+                  <span>Appearance</span>
+                  <span className="font-medium capitalize text-ink-muted">{theme}</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="learning-open"
+                  aria-haspopup="dialog"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    onOpenLearning()
+                  }}
+                  className="flex w-full items-center justify-between rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1.5 text-ink hover:bg-surface-subtle"
+                >
+                  <span>System Learning</span>
+                  <span className="text-brand">Open</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="open-board"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    onOpenBoard()
+                  }}
+                  className="flex w-full items-center justify-between rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1.5 text-ink hover:bg-surface-subtle"
+                >
+                  <span>Evidence Graph</span>
+                  <span className="text-brand">Open</span>
+                </button>
+              </div>
+
+              <form
+                className="space-y-1.5"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  apiKey.set(key)
+                  setMenuOpen(false)
+                  onKeySaved()
+                }}
+              >
+                <label className="block text-[11px] font-medium text-ink-subtle" htmlFor="vernier-api-key">
+                  API key (optional)
+                </label>
+                <div className="flex gap-1.5">
+                  <input
+                    id="vernier-api-key"
+                    type="password"
+                    className="min-w-0 flex-1 rounded-[var(--radius-control)] border border-border bg-canvas px-2 py-1 text-ink"
+                    value={key}
+                    onChange={(e) => setKey(e.target.value)}
+                    placeholder="OMNI_API_KEY"
+                  />
+                  <button className="rounded-[var(--radius-control)] bg-brand px-2.5 py-1 font-medium text-white hover:bg-brand-hover">
+                    Save
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+        </div>
       </div>
     </header>
   )

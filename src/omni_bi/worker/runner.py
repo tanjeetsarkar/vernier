@@ -7,8 +7,9 @@ import logging
 import os
 import signal
 import socket
+from collections.abc import Awaitable, Callable
 from datetime import datetime
-from typing import Protocol
+from typing import Any, Protocol, cast
 
 from omni_bi.models import utcnow
 from omni_bi.redact import redact_text
@@ -67,6 +68,24 @@ class WorkerRunner:
         except Exception as exc:
             log.warning("Worker heartbeat failed: %s", redact_text(str(exc), 200))
 
+    async def _enqueue_due_watches(self) -> None:
+        raw_fn = getattr(self.store, "list_due_watches", None)
+        if not callable(raw_fn) or self.tasks.get("watch_eval") is None:
+            return
+        list_due = cast(Callable[[datetime], Awaitable[list[Any]]], raw_fn)
+        try:
+            due = await list_due(utcnow())
+            for watch in due:
+                if watch.next_run_at is None:
+                    continue
+                await self.queue.enqueue(
+                    "watch_eval",
+                    {"watch_id": watch.watch_id, "project_id": watch.project_id},
+                    idempotency_key=f"watch_eval:{watch.watch_id}:{watch.next_run_at.isoformat()}",
+                )
+        except Exception as exc:
+            log.warning("Due watch check failed: %s", redact_text(str(exc), 200))
+
     async def _heartbeat_loop(self) -> None:
         while not self._stop_event.is_set():
             try:
@@ -118,6 +137,7 @@ class WorkerRunner:
         )
         try:
             while not self._stop_event.is_set():
+                await self._enqueue_due_watches()
                 job = await self.queue.claim_next(self.worker_id)
                 if job is None:
                     try:

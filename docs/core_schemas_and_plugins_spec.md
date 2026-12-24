@@ -591,6 +591,7 @@ CREATE TABLE IF NOT EXISTS source_digests (
 | `GET /v1/projects`, `POST /v1/projects` | List projects (`status=active` or `status=archived`), or create immediately with an optional `name`. |
 | `GET /v1/projects/{id}`, `PATCH /v1/projects/{id}` | Read project details, rename, toggle Global Knowledge, edit the brief, archive, or restore. |
 | `POST /v1/projects/{id}/sources` | Link `{source_id}` to a project without copying or re-ingesting evidence. |
+| `GET /v1/datasets`, `GET /v1/datasets/{id}`, `GET /v1/datasets/{id}/preview?limit=` | List/get dataset profiles, or return a bounded read-only sample (`1–500` rows) from the active Silver Parquet snapshot. |
 | `DELETE /v1/projects/{id}/sources/{source_id}` | Unlink from the project; leave the canonical source intact. |
 | `GET /v1/projects/{id}/adaptations` | Read the project's automatic rename history. |
 | `POST /v1/adaptations/{id}/rollback` | Revert a current automatic rename without undoing a manual name. |
@@ -647,6 +648,18 @@ SQLite schema 6 retains the existing `adaptations` log and adds `project_memory`
 - `run_endorsed` records an explicit endorsement. `POST /v1/runs/{id}/endorse` still returns the endorsed SQL entry by default. An eligible run also produces a draft playbook; `playbook_only: true` endorses its workflow without requiring SQL, returning the playbook. Drafts require at least three successful built-in tool calls. They contain tool order, not recorded parameters; reruns use the current thread, budgets, settings and normal action approvals.
 - Scores use `0.45 × success rate + 0.35 × (1 − blocked rate) + 0.20 × min(1, decision citations / calls)`. Automatic recommendations exclude sources blocked on more than 80% of at least five calls. Explicit user requests still obey the workspace and acquisition policies. Rollback restores the routing flag, not the historical observations.
 - Prompt order is static rules, opted-in global rules and endorsed definitions (combined ≤4,096 UTF-8 bytes), working brief and up to eight applicable project rules (≤2,048 bytes), scoped dataset profiles, thread history, source plan and the current prompt.
+
+## 9. v1.0 Milestone 5 — Production Actions, Watches & Hardening
+
+| Method & Path | Role | Purpose |
+| :--- | :--- | :--- |
+| `POST /v1/auth/login`, `POST /v1/auth/logout` | public | Argon2 password login (`OMNI_BI_AUTH_MODE=local`) and cookie logout. |
+| `GET /v1/auth/oidc/login`, `GET /v1/auth/oidc/callback` | public | OIDC Authorization Code + PKCE (`S256`) login and JWKS-verified callback. |
+| `GET /v1/auth/me` | authenticated | Return current `AuthPrincipal` subject, email, groups, and role. |
+| `GET /v1/projects/{id}/memberships`, `PUT /v1/projects/{id}/memberships`, `DELETE /v1/projects/{id}/memberships/{subject}` | `admin` | Manage per-project RBAC overrides. |
+| `GET /v1/admin/secrets`, `PUT /v1/admin/secrets/{key}`, `DELETE /v1/admin/secrets/{key}` | `admin` | Manage Fernet-encrypted secret overrides (never returns plaintext). |
+| `GET /v1/watches`, `POST /v1/watches`, `PATCH /v1/watches/{watch_id}`, `DELETE /v1/watches/{watch_id}` | `viewer` / `analyst` | Recurring cron watches over endorsed SQL queries. |
+| `POST /v1/watches/{watch_id}/run` | `analyst` | Enqueue an immediate `watch_eval` worker job (`202`). |
 
 | Method & Path | Purpose |
 | :--- | :--- |

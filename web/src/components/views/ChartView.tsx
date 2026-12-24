@@ -4,7 +4,9 @@ import * as echarts from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
+import { buildChartOption } from '../../lib/chartTheme'
 import { useIsCompact } from '../../lib/useMediaQuery'
+import { useIsDark } from '../../lib/useTheme'
 
 echarts.use([BarChart, LineChart, PieChart, ScatterChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
@@ -18,7 +20,7 @@ interface Series {
 const fmt = (v: unknown) => (typeof v === 'number' ? v.toLocaleString(undefined, { maximumFractionDigits: 1 }) : String(v ?? '—'))
 
 /**
- * Renders the backend-built ECharts option; the UI adds only layout. Below 640px a fixed readout
+ * Renders the backend-built ECharts option themed with Vernier tokens. Below 640px a fixed readout
  * bar above the chart replaces the floating tooltip (finger-drag scrubbing, echarts#16454), and
  * more than 6 series collapse into a scrollable legend chip strip.
  */
@@ -26,6 +28,7 @@ export function ChartView({ option }: { option: Record<string, unknown> }) {
   const ref = useRef<HTMLDivElement>(null)
   const chartRef = useRef<echarts.ECharts | null>(null)
   const compact = useIsCompact()
+  const dark = useIsDark()
   const series = useMemo(() => (Array.isArray(option.series) ? (option.series as Series[]) : []), [option])
   const categories = useMemo(() => {
     const axis = option.xAxis as { data?: unknown[] } | undefined
@@ -35,21 +38,15 @@ export function ChartView({ option }: { option: Record<string, unknown> }) {
   const chips = series.length > MAX_LEGEND
   const [index, setIndex] = useState<number | null>(null)
   const [hidden, setHidden] = useState<Set<string>>(new Set())
-  // The palette ECharts actually resolved, so legend chips match the drawn series.
   const [palette, setPalette] = useState<string[]>([])
 
   useEffect(() => {
     if (!ref.current) return
     const chart = echarts.init(ref.current)
     chartRef.current = chart
-    const tooltip = { ...(option.tooltip as object), confine: true, triggerOn: 'mousemove|click' }
-    chart.setOption({
-      grid: compact ? { left: 52, right: 12, top: 16, bottom: 28 } : { left: 60, right: 50, top: 40, bottom: chips ? 40 : 70 },
-      ...option,
-      tooltip: scrub ? { ...tooltip, showContent: false, axisPointer: { type: 'line' } } : tooltip,
-      ...(chips || compact ? { legend: { show: false } } : {}),
-      ...(compact && categories.length ? { xAxis: { ...(option.xAxis as object), name: '' } } : {}),
-    })
+    chart.setOption(
+      buildChartOption(option, { compact, chips, scrub, hasCategories: categories.length > 0, dark }),
+    )
     const resolved = (chart.getOption() as { color?: unknown }).color
     setPalette(Array.isArray(resolved) ? resolved.map(String) : [])
     if (scrub) {
@@ -66,7 +63,7 @@ export function ChartView({ option }: { option: Record<string, unknown> }) {
       chartRef.current = null
       setHidden(new Set())
     }
-  }, [option, compact, scrub, chips, categories.length])
+  }, [option, compact, scrub, chips, categories.length, dark])
 
   const at = index ?? categories.length - 1
   const toggle = (name: string) => {
@@ -83,18 +80,18 @@ export function ChartView({ option }: { option: Record<string, unknown> }) {
     <div className="min-w-0">
       {scrub && (
         <div
-          className="mb-1 flex min-h-[2rem] items-center gap-3 overflow-x-auto rounded bg-slate-50 px-2 text-xs whitespace-nowrap text-slate-600"
+          className="mb-1 flex min-h-[2rem] items-center gap-3 overflow-x-auto rounded bg-surface-subtle px-2 text-xs whitespace-nowrap text-ink-muted"
           data-testid="chart-readout"
           aria-live="polite"
         >
-          <span className="font-semibold text-slate-800" data-testid="chart-readout-label">
+          <span className="font-semibold text-ink" data-testid="chart-readout-label">
             {categories[at]}
           </span>
           {series
             .filter((s) => !hidden.has(s.name ?? ''))
             .map((s, i) => (
               <span key={s.name ?? i}>
-                {s.name}: <span className="font-mono text-slate-800">{fmt(s.data?.[at])}</span>
+                {s.name}: <span className="font-mono text-ink">{fmt(s.data?.[at])}</span>
               </span>
             ))}
         </div>
@@ -111,9 +108,14 @@ export function ChartView({ option }: { option: Record<string, unknown> }) {
                 type="button"
                 aria-pressed={!off}
                 onClick={() => toggle(name)}
-                className={`flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${off ? 'border-slate-200 text-slate-400 line-through' : 'border-slate-300 text-slate-700'}`}
+                className={`flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${
+                  off ? 'border-border text-ink-subtle line-through' : 'border-border-strong text-ink-muted'
+                }`}
               >
-                <span className="h-2 w-2 rounded-full" style={{ background: off || !palette.length ? '#cbd5e1' : palette[i % palette.length] }} />
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ background: off || !palette.length ? 'var(--color-border-strong)' : palette[i % palette.length] }}
+                />
                 {name}
               </button>
             )

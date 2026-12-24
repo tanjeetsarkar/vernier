@@ -2,26 +2,31 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { api } from '../api/client'
 import type { Playbook } from '../api/learningTypes'
-import type { Dataset, DocumentSummary } from '../api/types'
+import type { ApprovalRequest, Dataset, DocumentSummary } from '../api/types'
 import { useSheet } from '../lib/sheet'
 import { useProjectThread, type RunEntry } from '../lib/useProjectThread'
 import { useRun, type RunSession } from '../lib/useRun'
-import { DecisionsLog } from './DecisionsLog'
+import { ActionHub } from './ActionHub'
+import { AskSurface } from './AskSurface'
+import { DataHub } from './DataHub'
 import { InvestigationBoard } from './investigation/InvestigationBoard'
 import { LearningDrawer } from './LearningDrawer'
-import { MobileNav, type MobilePane } from './MobileNav'
-import { SourcesPanel } from './SourcesPanel'
-import { ThreadChat } from './ThreadChat'
-import { ViewCanvas } from './ViewCanvas'
+import { MobileNav } from './MobileNav'
+import type { Destination } from './WorkspaceBar'
+import { WorkspaceSplit } from './WorkspaceSplit'
 
 interface Props {
   projectId: string
   active: boolean
   mobile: boolean
+  destination: Destination
+  onNavigate: (destination: Destination) => void
+  onPendingApprovals: (projectId: string, count: number) => void
   keyRevision: number
   webEnabled: boolean
   onProjectsChanged: () => void
   learningRequest: { projectId: string } | null
+  boardRequest: { projectId: string; seq: number } | null
 }
 
 interface SubscriptionProps {
@@ -40,150 +45,225 @@ function RunSubscription({ runId, projectId, onUpdate, onCompleted }: Subscripti
   return null
 }
 
-/** Visited projects keep their thread and stream subscriptions mounted, but only the active UI renders. */
-export function ProjectWorkbench({ projectId, active, mobile, keyRevision, webEnabled, onProjectsChanged, learningRequest }: Props) {
-  const [sources, setSources] = useState<{ datasets: Dataset[]; documents: DocumentSummary[] }>({ datasets: [], documents: [] })
+/** Visited projects keep their thread and stream subscriptions mounted, rendering only the active one. */
+export function ProjectWorkbench({
+  projectId,
+  active,
+  mobile,
+  destination,
+  onNavigate,
+  onPendingApprovals,
+  keyRevision,
+  webEnabled,
+  onProjectsChanged,
+  learningRequest,
+  boardRequest,
+}: Props) {
+  const [sources, setSources] = useState<{ datasets: Dataset[]; documents: DocumentSummary[] }>({
+    datasets: [],
+    documents: [],
+  })
   const [sourceError, setSourceError] = useState<string | null>(null)
   const [sourceRevision, setSourceRevision] = useState(0)
   const [semanticRevision, setSemanticRevision] = useState(0)
+  const [serverApprovals, setServerApprovals] = useState<ApprovalRequest[]>([])
   const [runs, setRuns] = useState<RunEntry[]>([])
   const [selected, setSelected] = useState<string | null>(null)
   const [sessions, setSessions] = useState<Record<string, RunSession | undefined>>({})
-  const [tab, setTab] = useState<'views' | 'decisions'>('views')
-  const [pane, setPane] = useState<'sources' | 'research' | 'results'>('research')
   const [seenViews, setSeenViews] = useState<Record<string, number>>({})
   const [focusPrompt, setFocusPrompt] = useState(false)
-  const [board, setBoard] = useState(false)
+  const [boardClosedForSeq, setBoardClosedForSeq] = useState(0)
   const { open } = useSheet()
   const handledLearning = useRef<typeof learningRequest>(null)
+  const standaloneBoard = Boolean(boardRequest && boardRequest.seq > boardClosedForSeq)
 
   useEffect(() => {
     if (!active) return
     let live = true
-    Promise.all([api.datasets(projectId), api.documents(projectId)]).then(
-      ([datasets, documents]) => {
+    Promise.all([
+      api.datasets(projectId),
+      api.documents(projectId),
+      api.approvals(projectId, 'pending').catch(() => [] as ApprovalRequest[]),
+    ]).then(
+      ([datasets, documents, pending]) => {
         if (!live) return
         setSources({ datasets, documents })
+        setServerApprovals(pending)
         setSourceError(null)
       },
-      (e: unknown) => { if (live) setSourceError(String(e)) },
+      (e: unknown) => {
+        if (live) setSourceError(String(e))
+      },
     )
-    return () => { live = false }
+    return () => {
+      live = false
+    }
   }, [active, projectId, keyRevision, sourceRevision])
 
-  const onStarted = useCallback((run: RunEntry) => {
-    setRuns((prev) => [...prev, run])
-    setSelected(run.id)
-    setTab('views')
-    onProjectsChanged()
-  }, [onProjectsChanged])
+  const onStarted = useCallback(
+    (run: RunEntry) => {
+      setRuns((prev) => [...prev, run])
+      setSelected(run.id)
+      if (boardRequest) setBoardClosedForSeq(boardRequest.seq)
+      onNavigate('workspace')
+      onProjectsChanged()
+    },
+    [boardRequest, onNavigate, onProjectsChanged],
+  )
   const thread = useProjectThread(projectId, onStarted)
   const { runPlaybook } = thread
-  const startPlaybook = useCallback(async (playbook: Playbook) => {
-    await runPlaybook(playbook)
-    setBoard(false)
-    setPane('research')
-  }, [runPlaybook])
+  const startPlaybook = useCallback(
+    async (playbook: Playbook) => {
+      await runPlaybook(playbook)
+      onNavigate('workspace')
+    },
+    [onNavigate, runPlaybook],
+  )
   useEffect(() => {
     if (!active || !learningRequest || learningRequest === handledLearning.current) return
     handledLearning.current = learningRequest
-    open('System Learning', <LearningDrawer key={projectId} projectId={projectId} onRun={startPlaybook} onProjectsChanged={onProjectsChanged} />)
+    open(
+      'System Learning',
+      <LearningDrawer
+        key={projectId}
+        projectId={projectId}
+        onRun={startPlaybook}
+        onProjectsChanged={onProjectsChanged}
+      />,
+    )
   }, [active, learningRequest, open, onProjectsChanged, projectId, startPlaybook])
+
   const onUpdate = useCallback((runId: string, session: RunSession) => {
     setSessions((prev) => ({ ...prev, [runId]: session }))
   }, [])
-  const onSemanticChanged = () => setSemanticRevision((n) => n + 1)
+  const onSourcesChanged = useCallback(() => {
+    setSourceRevision((n) => n + 1)
+    onProjectsChanged()
+  }, [onProjectsChanged])
+  const onSemanticChanged = useCallback(() => setSemanticRevision((n) => n + 1), [])
+  const onPromptFocused = useCallback(() => setFocusPrompt(false), [])
+
+  const livePendingIds = new Set(
+    Object.values(sessions)
+      .map((s) => s?.state.pendingApprovalId)
+      .filter((id): id is string => Boolean(id)),
+  )
+  const mergedPendingCount = new Set([
+    ...livePendingIds,
+    ...serverApprovals.filter((a) => !Object.values(sessions).some((s) => s?.state.items.some((i) => i.type === 'approval' && i.id === a.id && i.resolution))).map((a) => a.id),
+  ]).size
+
+  useEffect(() => {
+    onPendingApprovals(projectId, mergedPendingCount)
+  }, [mergedPendingCount, onPendingApprovals, projectId])
 
   const current = selected ? sessions[selected]?.state : undefined
   const decisionCount = Object.values(sessions).reduce((n, s) => n + (s?.state.decisions.length ?? 0), 0)
-  const pendingApprovals = Object.values(sessions).filter((s) => s?.state.pendingApprovalId).length
-  const activePane: MobilePane = board ? 'board' : pane === 'results' ? (tab === 'views' ? 'canvas' : 'decisions') : pane
   const viewCount = current?.views.length ?? 0
-  const onCanvas = !board && (!mobile || activePane === 'canvas')
-  if (active && selected && onCanvas && (seenViews[selected] ?? 0) !== viewCount) {
+  if (active && selected && destination === 'workspace' && (seenViews[selected] ?? 0) !== viewCount) {
     setSeenViews({ ...seenViews, [selected]: viewCount })
   }
   const unseenViews = selected ? Math.max(0, viewCount - (seenViews[selected] ?? 0)) : 0
-  const showPane = (id: MobilePane) => {
-    setBoard(id === 'board')
-    if (id === 'board') return
-    if (id === 'canvas' || id === 'decisions') {
-      setTab(id === 'canvas' ? 'views' : 'decisions')
-      setPane('results')
-    } else setPane(id)
+
+  const handleOpenLearning = () => {
+    open(
+      'System Learning',
+      <LearningDrawer
+        key={projectId}
+        projectId={projectId}
+        onRun={startPlaybook}
+        onProjectsChanged={onProjectsChanged}
+      />,
+    )
   }
-  const hidden = (p: typeof pane) => (pane === p ? '' : 'max-md:hidden')
-  const onAsk = (text: string) => {
-    thread.setPrompt(text)
-    setFocusPrompt(true)
-    setPane('research')
-  }
-  const onPromptFocused = useCallback(() => setFocusPrompt(false), [])
 
   return (
     <>
       {runs.map((run) => (
-        <RunSubscription key={run.id} runId={run.id} projectId={projectId} onUpdate={onUpdate} onCompleted={onProjectsChanged} />
+        <RunSubscription
+          key={run.id}
+          runId={run.id}
+          projectId={projectId}
+          onUpdate={onUpdate}
+          onCompleted={onProjectsChanged}
+        />
       ))}
       {active && (
         <>
-          {board ? (
-            <InvestigationBoard projectId={projectId} mobile={mobile} webEnabled={webEnabled}
-              documents={sources.documents} keyRevision={keyRevision} onBack={() => setBoard(false)}
-              onSourcesChanged={() => { setSourceRevision((n) => n + 1); onProjectsChanged() }} />
-          ) : <main className="grid min-h-0 flex-1 grid-cols-1 gap-4 p-4 max-md:grid-rows-[minmax(0,1fr)] max-md:p-3 max-md:pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:grid-cols-[260px_minmax(0,1fr)_minmax(0,1fr)]">
-            <aside className={`min-h-0 overflow-y-auto ${hidden('sources')}`} data-testid="pane-sources">
-              {sourceError && <p role="alert" className="mb-2 text-xs text-rose-600">{sourceError}</p>}
-              <SourcesPanel
+          {destination === 'workspace' &&
+            (standaloneBoard ? (
+              <InvestigationBoard
                 projectId={projectId}
-                {...sources}
-                onChanged={() => {
-                  setSourceRevision((n) => n + 1)
-                  onProjectsChanged()
-                }}
-                semanticKey={semanticRevision + keyRevision}
-                onSemanticChanged={onSemanticChanged}
+                mobile={mobile}
+                webEnabled={webEnabled}
+                documents={sources.documents}
+                keyRevision={keyRevision}
+                onBack={() => boardRequest && setBoardClosedForSeq(boardRequest.seq)}
+                onSourcesChanged={onSourcesChanged}
               />
-            </aside>
-            <div className={`min-h-0 ${hidden('research')}`} data-testid="pane-research">
-              <ThreadChat
+            ) : runs.length === 0 ? (
+              <AskSurface
                 projectId={projectId}
+                datasets={sources.datasets}
+                documents={sources.documents}
+                webEnabled={webEnabled}
+                refreshKey={`${sourceRevision}:${keyRevision}`}
+                busy={thread.busy}
+                prompt={thread.prompt}
+                onPromptChange={thread.setPrompt}
+                onAsk={thread.ask}
+                onSourcesChanged={onSourcesChanged}
+              />
+            ) : (
+              <WorkspaceSplit
+                projectId={projectId}
+                mobile={mobile}
+                webEnabled={webEnabled}
+                keyRevision={keyRevision}
+                datasets={sources.datasets}
+                documents={sources.documents}
                 runs={runs}
                 sessions={sessions}
-                sourcesKey={`${sourceRevision}:${keyRevision}`}
-                thread={thread}
                 selectedRun={selected}
-                onSelect={setSelected}
-                onEndorsed={onSemanticChanged}
+                onSelectRun={setSelected}
+                thread={thread}
                 focusPrompt={focusPrompt}
                 onPromptFocused={onPromptFocused}
+                onEndorsed={onSemanticChanged}
+                onSourcesChanged={onSourcesChanged}
+                onOpenActions={() => onNavigate('actions')}
               />
-            </div>
-            <aside className={`min-h-0 min-w-0 overflow-y-auto ${hidden('results')}`} data-testid="pane-results">
-              <nav className="mb-3 flex gap-4 max-md:hidden border-b border-slate-200 text-sm">
-                {(['views', 'decisions'] as const).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    className={`-mb-px border-b-2 pb-1 capitalize ${tab === t ? 'border-sky-600 font-medium text-sky-700' : 'border-transparent text-slate-500'}`}
-                    onClick={() => setTab(t)}
-                  >
-                    {t}
-                  </button>
-                ))}
-                <button type="button" data-testid="open-board" className="pb-1 text-slate-500 hover:text-sky-700" onClick={() => setBoard(true)}>Board</button>
-              </nav>
-              {tab === 'views' ? (
-                <ViewCanvas views={current?.views ?? []} citations={current?.citations} onAsk={onAsk} />
-              ) : (
-                <DecisionsLog projectId={projectId} refreshKey={decisionCount + keyRevision} />
-              )}
-            </aside>
-          </main>}
+            ))}
+
+          {destination === 'data' && (
+            <DataHub
+              projectId={projectId}
+              datasets={sources.datasets}
+              documents={sources.documents}
+              sourceError={sourceError}
+              onChanged={onSourcesChanged}
+              semanticKey={semanticRevision + keyRevision}
+              onSemanticChanged={onSemanticChanged}
+              onOpenLearning={handleOpenLearning}
+            />
+          )}
+
+          {destination === 'actions' && (
+            <ActionHub
+              projectId={projectId}
+              sessions={sessions}
+              decisionRefreshKey={decisionCount + keyRevision}
+              onChanged={onSourcesChanged}
+            />
+          )}
+
           <MobileNav
-            active={activePane}
-            badges={{ research: pendingApprovals, canvas: activePane === 'canvas' ? 0 : unseenViews }}
-            onSelect={showPane}
+            active={destination}
+            badges={{
+              actions: mergedPendingCount,
+              workspace: destination === 'workspace' ? 0 : unseenViews,
+            }}
+            onSelect={onNavigate}
           />
         </>
       )}

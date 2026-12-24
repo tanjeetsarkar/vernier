@@ -44,6 +44,7 @@ class PluginContext:
     acquisition: AcquisitionPipeline
     search: SearchProvider | None = None
     run_id: str | None = None
+    approval_id: str | None = None
     web_enabled: bool = False
     project_id: str = DEFAULT_PROJECT_ID
     include_global_knowledge: bool = False

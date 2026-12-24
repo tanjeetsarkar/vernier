@@ -8,11 +8,16 @@ import type { AdaptationRecord, AdaptationStatus, Playbook, SourceTelemetry } fr
 import type {
   ApprovalRequest,
   Dataset,
+  DatasetPreview,
   Decision,
   DecisionDetail,
   DecisionOutcome,
+  DlqRecord,
+  DlqReplayEnqueueResponse,
   DocumentSummary,
   IngestResponse,
+  PipelineRun,
+  PipelineSyncResponse,
   PluginInfo,
   ProjectPatch,
   ProjectStatus,
@@ -25,6 +30,8 @@ import type {
   StarterState,
   Thread,
   ViewSpec,
+  Watch,
+  WatchCreate,
   WorkspaceStatus,
 } from './types'
 
@@ -142,7 +149,43 @@ export const api = {
   document: (id: string, project?: string) =>
     request<EvidenceDocument>('GET', scoped(`/v1/documents/${encodeURIComponent(id)}`, project)),
   datasets: (projectId?: string) => request<Dataset[]>('GET', scoped('/v1/datasets', projectId)),
+  datasetPreview: (dsId: string, projectId?: string, limit = 100) =>
+    request<DatasetPreview>('GET', scoped(`/v1/datasets/${encodeURIComponent(dsId)}/preview?limit=${limit}`, projectId)),
   documents: (projectId?: string) => request<DocumentSummary[]>('GET', scoped('/v1/documents', projectId)),
+  approvals: (projectId?: string, status?: 'pending' | 'approved' | 'rejected', runId?: string) => {
+    const params = new URLSearchParams()
+    if (projectId) params.set('project_id', projectId)
+    if (status) params.set('status', status)
+    if (runId) params.set('run_id', runId)
+    const qs = params.toString()
+    return request<ApprovalRequest[]>('GET', `/v1/approvals${qs ? `?${qs}` : ''}`)
+  },
+  pipelineRuns: (projectId?: string, sourceId?: string, limit = 50) => {
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (projectId) params.set('project_id', projectId)
+    if (sourceId) params.set('source_id', sourceId)
+    return request<PipelineRun[]>('GET', `/v1/pipelines/runs?${params.toString()}`)
+  },
+  syncPipeline: (
+    sourceId: string,
+    projectId: string,
+    body?: { ingestor_name?: string; params?: Record<string, unknown>; idempotency_key?: string },
+  ) =>
+    request<PipelineSyncResponse>('POST', `/v1/pipelines/${encodeURIComponent(sourceId)}/sync`, {
+      project_id: projectId,
+      ...body,
+    }),
+  dlqRecords: (sourceId?: string, replayed?: boolean, limit = 100) => {
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (sourceId) params.set('source_id', sourceId)
+    if (replayed !== undefined) params.set('replayed', String(replayed))
+    return request<DlqRecord[]>('GET', `/v1/pipelines/dlq?${params.toString()}`)
+  },
+  replayDlq: (dlqId: string, projectId: string) =>
+    request<DlqReplayEnqueueResponse>(
+      'POST',
+      scoped(`/v1/pipelines/dlq/${encodeURIComponent(dlqId)}/replay`, projectId),
+    ),
   plugins: () => request<PluginInfo[]>('GET', '/v1/plugins'),
   ingest: (plugin: string, params: Record<string, unknown>, projectId?: string) =>
     request<IngestResponse>('POST', '/v1/ingest', { plugin, params, project_id: projectId }),
@@ -183,6 +226,22 @@ export const api = {
     request<SemanticEntry>('POST', scoped(`/v1/runs/${runId}/endorse`, projectId), name ? { name } : {}),
   draftPlaybook: (runId: string, projectId: string) =>
     request<Playbook>('POST', scoped(`/v1/runs/${encodeURIComponent(runId)}/endorse`, projectId), { playbook_only: true }),
+  watches: (projectId: string, decisionId?: string) => {
+    const params = new URLSearchParams({ project_id: projectId })
+    if (decisionId) params.set('decision_id', decisionId)
+    return request<Watch[]>('GET', `/v1/watches?${params.toString()}`)
+  },
+  createWatch: (body: WatchCreate, projectId: string) =>
+    request<Watch>('POST', scoped('/v1/watches', projectId), body),
+  patchWatch: (watchId: string, patch: Partial<Pick<Watch, 'name' | 'cron_expr' | 'enabled'>>, projectId: string) =>
+    request<Watch>('PATCH', scoped(`/v1/watches/${encodeURIComponent(watchId)}`, projectId), patch),
+  deleteWatch: (watchId: string, projectId: string) =>
+    request<void>('DELETE', scoped(`/v1/watches/${encodeURIComponent(watchId)}`, projectId)),
+  runWatch: (watchId: string, projectId: string) =>
+    request<{ watch_id: string; job_id: string; status: string }>(
+      'POST',
+      scoped(`/v1/watches/${encodeURIComponent(watchId)}/run`, projectId),
+    ),
 }
 
 /** Split an SSE byte stream into complete `data:` payloads; returns the unconsumed remainder. */

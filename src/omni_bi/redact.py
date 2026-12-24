@@ -13,6 +13,8 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
         ),
         r"\1\2[redacted]",
     ),
+    (re.compile(r"\bfernet:v1:[A-Za-z0-9+/_=-]+"), "[redacted-secret]"),
+    (re.compile(r"\bgAAAAA[A-Za-z0-9+/_=-]{16,}"), "[redacted-secret]"),
     (re.compile(r"\b(sk|pk|rk|ghp|gho|xox[abp])[-_][A-Za-z0-9_-]{8,}\b"), "[redacted-key]"),
     (re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"), "[redacted-email]"),
 ]

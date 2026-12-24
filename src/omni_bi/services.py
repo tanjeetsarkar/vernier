@@ -354,7 +354,10 @@ def build_llm(settings: Settings) -> LLMClient:
 def build_search(settings: Settings, acquisition: AcquisitionPipeline) -> SearchProvider | None:
     if settings.web_search_provider == "searxng" and settings.web_search_url:
         host = urlsplit(settings.web_search_url).hostname
-        local = host in {"localhost", "127.0.0.1", "::1"}
+        local = (
+            host in {"localhost", "127.0.0.1", "::1"}
+            or settings.web_search_allow_private_hosts
+        )
 
         async def public_get(url: str) -> FetchResult:
             return await acquisition.provider_request(url, headers={"accept": "application/json"})

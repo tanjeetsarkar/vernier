@@ -1,6 +1,6 @@
 // Pure reducer that folds a run's ordered event stream into what the user sees: a live
 // timeline of steps (with reasons, outcomes, and expandable details), the source plan,
-// rendered views, decisions, pending approvals, and the final cited answer.
+// organized web sources, rendered views, decisions, pending approvals, and the final cited answer.
 
 import type {
   ActivityDetail,
@@ -57,6 +57,28 @@ export interface DecisionRef {
   evidenceIds: string[]
 }
 
+export interface OrganizedWebSource {
+  doc_id: string
+  title: string
+  domain: string
+}
+
+export interface OrganizedWebSummary {
+  coverage: string
+  sourceCount: number
+  docIds: string[]
+  sources: OrganizedWebSource[]
+  blockedCount: number
+  extractedTable: { dataset_id: string; table_name: string; row_count: number } | null
+}
+
+export interface CreatedViewRef {
+  viewId: string
+  kind: string
+  title: string
+  synthesized: boolean
+}
+
 export interface RunView {
   status: RunStatus
   lastSeq: number
@@ -64,6 +86,8 @@ export interface RunView {
   webSearch: string
   items: TimelineItem[]
   views: ViewSpec[]
+  createdViews: CreatedViewRef[]
+  organized: OrganizedWebSummary | null
   decisions: DecisionRef[]
   pendingApprovalId: string | null
   answer: string | null
@@ -80,6 +104,8 @@ export const emptyRun = (): RunView => ({
   webSearch: '',
   items: [],
   views: [],
+  createdViews: [],
+  organized: null,
   decisions: [],
   pendingApprovalId: null,
   answer: null,
@@ -90,12 +116,22 @@ export const emptyRun = (): RunView => ({
 })
 
 const str = (value: unknown): string => (typeof value === 'string' ? value : '')
+const num = (value: unknown): number => (typeof value === 'number' ? value : 0)
 const list = <T>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : [])
 
 function updateStep(state: RunView, id: string, patch: Partial<StepItem>): TimelineItem[] {
   return state.items.map((item) =>
     item.type === 'step' && item.id === id ? { ...item, ...patch } : item,
   )
+}
+
+/** Merge persisted ViewSpecs (e.g. synthesized fallback views) without creating duplicates. */
+export function mergeViews(state: RunView, incoming: ViewSpec[]): RunView {
+  if (!incoming.length) return state
+  const seen = new Set(state.views.map((v) => v.id))
+  const additions = incoming.filter((v) => v.id && !seen.has(v.id))
+  if (!additions.length) return state
+  return { ...state, views: [...state.views, ...additions] }
 }
 
 /** Apply one event; events at or below `lastSeq` are ignored so replays are idempotent. */
@@ -133,7 +169,7 @@ export function reduceEvent(state: RunView, event: RunEvent): RunView {
           status: p.status as StepStatus,
           summary: str(p.summary),
           details: list<ActivityDetail>(p.details),
-          durationMs: typeof p.duration_ms === 'number' ? p.duration_ms : 0,
+          durationMs: num(p.duration_ms),
         }),
       }
     case 'sources_planned':
@@ -146,6 +182,36 @@ export function reduceEvent(state: RunView, event: RunEvent): RunView {
           },
         }),
       }
+    case 'data_organized': {
+      const sourceCount = num(p.source_count)
+      const ext = p.extracted_table as { dataset_id?: string; table_name?: string; row_count?: number } | null | undefined
+      const organized: OrganizedWebSummary = {
+        coverage: str(p.coverage),
+        sourceCount,
+        docIds: list<string>(p.doc_ids),
+        sources: list<OrganizedWebSource>(p.sources),
+        blockedCount: num(p.blocked_count),
+        extractedTable:
+          ext && typeof ext.table_name === 'string'
+            ? {
+                dataset_id: str(ext.dataset_id),
+                table_name: ext.table_name,
+                row_count: num(ext.row_count),
+              }
+            : null,
+      }
+      const noteText = organized.extractedTable
+        ? `Organized ${sourceCount} source(s) into ${organized.extractedTable.table_name} (${organized.extractedTable.row_count} rows)`
+        : `Organized ${sourceCount} web source(s)`
+      return {
+        ...next,
+        organized,
+        items: [
+          ...state.items,
+          { type: 'note', id: `org-${event.seq}`, text: noteText, tone: 'info' },
+        ],
+      }
+    }
     case 'tool_call':
       return {
         ...next,
@@ -167,8 +233,26 @@ export function reduceEvent(state: RunView, event: RunEvent): RunView {
           { type: 'note', id: `n${event.seq}`, text: str(p.text), tone: 'thinking' },
         ],
       }
-    case 'view_spec':
-      return { ...next, views: [...state.views, p as unknown as ViewSpec] }
+    case 'view_spec': {
+      const view = p as unknown as ViewSpec
+      return mergeViews(next, [view])
+    }
+    case 'view_created': {
+      const viewId = str(p.view_id)
+      if (!viewId || state.createdViews.some((v) => v.viewId === viewId)) return next
+      return {
+        ...next,
+        createdViews: [
+          ...state.createdViews,
+          {
+            viewId,
+            kind: str(p.kind),
+            title: str(p.title),
+            synthesized: Boolean(p.synthesized),
+          },
+        ],
+      }
+    }
     case 'decision_created':
       return {
         ...next,
@@ -252,5 +336,27 @@ export function activeStep(state: RunView): StepItem | null {
     const item = state.items[i]
     if (item.type === 'step' && item.status === 'running') return item
   }
+  return null
+}
+
+/** Calm single-line progress label for AnalysisRail. */
+export function liveStatusLabel(state: RunView): string | null {
+  if (state.status === 'awaiting_approval') return 'Awaiting approval'
+  if (state.status === 'failed') return 'Run failed'
+  if (state.status === 'cancelled') return 'Cancelled'
+  const now = activeStep(state)
+  if (now) {
+    if (now.tool === 'web_search') return 'Searching web…'
+    if (now.tool === 'web_fetch') return 'Fetching web sources…'
+    if (now.tool === 'duckdb_sql') return 'Querying datasets…'
+    if (now.tool === 'create_view') return 'Rendering chart…'
+    return now.label
+  }
+  if (state.status === 'completed') {
+    const count = Math.max(state.views.length, state.createdViews.length)
+    return count > 0 ? `${count} visual${count === 1 ? '' : 's'} ready` : 'Complete'
+  }
+  if (state.organized) return `Structured ${state.organized.sourceCount} source(s)`
+  if (state.status === 'queued' || state.status === 'running') return 'Starting analysis…'
   return null
 }

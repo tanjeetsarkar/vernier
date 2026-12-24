@@ -130,6 +130,39 @@ def schema(
     typer.echo(f"wrote {out}")
 
 
+@app.command()
+def backup(
+    out: Annotated[Path, typer.Option("--out", help="Directory to write the .tar.zst backup")],
+) -> None:
+    """Create an atomic `.tar.zst` backup (SQLite online backup + Silver Parquet + Bronze blobs)."""
+    from omni_bi.backup import create_backup
+
+    archive = create_backup(get_settings().data_dir, out)
+    typer.echo(f"wrote {archive}")
+
+
+@app.command()
+def restore(
+    archive: Annotated[Path, typer.Option("--in", help="Path to a .tar.zst backup archive")],
+    target: Annotated[
+        Path | None, typer.Option("--target", help="Restore target directory (default OMNI_DATA_DIR)")
+    ] = None,
+    force: Annotated[
+        bool, typer.Option("--force", help="Allow restoring into a non-empty directory")
+    ] = False,
+) -> None:
+    """Verify SHA-256 manifest and restore a `.tar.zst` backup archive."""
+    from omni_bi.backup import restore_backup
+
+    dest = target or get_settings().data_dir
+    try:
+        manifest = restore_backup(archive, dest, force=force)
+    except (FileNotFoundError, FileExistsError, ValueError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"restored {len(manifest.files)} file(s) to {dest}")
+
+
 semantic_app = typer.Typer(
     help="Sync the semantic layer (metrics, glossary, endorsed queries) with a YAML file.",
     no_args_is_help=True,

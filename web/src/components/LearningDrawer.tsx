@@ -14,9 +14,9 @@ const KIND_LABEL: Record<AdaptationRecord['kind'], string> = {
   working_brief: 'Working brief',
 }
 
-const ACTION = 'min-h-9 rounded border border-slate-300 bg-white px-2.5 text-xs font-medium text-sky-800 hover:bg-sky-50 disabled:opacity-50'
-const CARD = 'min-w-0 space-y-1 rounded-lg border border-slate-200 p-3 [overflow-wrap:anywhere]'
-const EMPTY = 'text-sm text-slate-500'
+const ACTION = 'min-h-9 rounded-[var(--radius-control)] border border-border bg-surface px-2.5 text-xs font-medium text-brand hover:bg-surface-subtle disabled:opacity-50'
+const CARD = 'min-w-0 space-y-1 rounded-[var(--radius-card)] border border-border bg-surface p-3 [overflow-wrap:anywhere]'
+const EMPTY = 'text-sm text-ink-muted'
 
 interface LearningData {
   project: ProjectSummary

@@ -9,21 +9,29 @@ const QUESTION =
 test('upload data, watch a live investigation, approve the export', async ({ page }) => {
   await page.goto('/')
 
-  // 1. Bring data in through the UI.
-  await page.getByTestId('upload-input').setInputFiles(fixture('sample_sales.csv'))
-  await expect(page.getByTestId('ingest-message')).toContainText('1 dataset(s)')
-  await page.getByTestId('upload-input').setInputFiles(fixture('sample_news.xml'))
-  await expect(page.getByTestId('ingest-message')).toContainText('document(s)')
-  await expect(page.getByTestId('dataset-list')).toContainText('sample_sales')
+  // Strictly 3 top-level navigation destinations
+  await expect(page.getByTestId('primary-nav').getByRole('button')).toHaveCount(3)
 
-  // The empty thread is never blank: an instant digest and data-aware starter questions.
+  // 1. Bring data in through AskSurface inline omnibox (no redirect to Data).
+  await page.getByTestId('ask-upload-input').setInputFiles(fixture('sample_sales.csv'))
+  await expect(page.getByTestId('ask-ingest-pill')).toContainText('Validated')
+  await page.getByTestId('ask-upload-input').setInputFiles(fixture('sample_news.xml'))
+  await expect(page.getByTestId('ask-ingest-pill')).toContainText('Indexed')
+
+  // AskSurface shows digest and at most 3 starter insight chips.
   await expect(page.getByTestId('digest-card')).toContainText('sample_sales: 96 rows')
   await expect(page.getByTestId('digest-card').getByTestId('kpi-item')).toHaveCount(4)
-  await expect(page.locator('[data-testid="starter-chip"][data-intent="hybrid"]').first()).toContainText('revenue')
+  await expect(page.getByTestId('starter-chip')).toHaveCount(3)
 
-  // 2. Ask; progress is visible while the run is still working.
+  // Check DataHub reflects uploaded sources.
+  await page.getByTestId('nav-tab-data').click()
+  await expect(page.getByTestId('dataset-list')).toContainText('sample_sales')
+  await page.getByTestId('nav-tab-workspace').click()
+
+  // 2. Ask; transitions seamlessly into WorkspaceSplit (AnalysisRail + InsightStage).
   await page.getByTestId('prompt-input').fill(QUESTION)
   await page.getByRole('button', { name: 'Ask' }).click()
+  await expect(page.getByTestId('workspace-split')).toBeVisible()
   const run = page.getByTestId('run-card').first()
   await expect(run.getByTestId('now-doing')).toBeVisible()
   await expect(run.getByTestId('run-status')).toHaveText('running')
@@ -33,48 +41,60 @@ test('upload data, watch a live investigation, approve the export', async ({ pag
   await expect(plan).toContainText('sample_sales')
   await expect(plan).toContainText('quantitative')
 
-  // 4. Live tool steps stream in, a chart renders, and the export waits for approval.
+  // 4. Live tool steps stream in, a chart renders in InsightStage, and the export waits for approval.
   await expect(run.locator('[data-testid="timeline-step"][data-kind="tool"]')).toHaveCount(5, { timeout: 30_000 })
-  await expect(page.locator('[data-testid="view-card"][data-kind="chart"] canvas')).toBeVisible()
+  await expect(page.locator('[data-testid="insight-stage"] [data-testid="view-card"][data-kind="chart"] canvas')).toBeVisible()
   const approval = run.getByTestId('approval-card')
   await expect(approval).toContainText('Exporting the decision brief')
   await expect(run.getByTestId('run-status')).toHaveText('awaiting approval')
+  await expect(page.getByTestId('nav-tab-badge-actions')).toHaveText('1')
 
   await approval.getByRole('button', { name: 'Approve' }).click()
   await expect(run.getByTestId('run-status')).toHaveText('completed', { timeout: 30_000 })
   await expect(approval).toContainText('approved')
   await expect(run.locator('[data-testid="timeline-step"][data-kind="action"]').last()).toContainText('Exported dec_')
+  await expect(page.getByTestId('nav-tab-badge-actions')).toHaveCount(0)
 
-  // 5. The answer cites real sources; the decision is in the audit log with its evidence.
+  // 5. Stage mode toggle switches between Insights, Evidence Graph, and Data.
+  await page.getByTestId('stage-mode-data').click()
+  await expect(page.getByTestId('stage-data-table')).toBeVisible()
+  await page.getByTestId('stage-mode-insights').click()
+
+  // 6. The answer cites real sources; TrustDrawer opens as a slide-over.
   const answer = run.getByTestId('final-answer')
   await expect(answer.getByTestId('citation')).toHaveCount(2)
   await expect(answer).toContainText('sample_sales')
-
-  // Trust: freshness strip, the calculation drawer with the exact SQL, and a passage per pill.
   await expect(answer.getByTestId('freshness-strip')).toContainText('sample_sales')
   await answer.getByTestId('trust-toggle').click()
-  await expect(answer.getByTestId('trust-sql').first()).toContainText('SELECT')
+  const sheet = page.getByTestId('bottom-sheet')
+  await expect(sheet.getByTestId('trust-sql').first()).toContainText('SELECT')
+  await page.getByTestId('sheet-close').click()
   await expect(page.locator('[data-testid="view-card"][data-kind="chart"]').getByTestId('freshness-strip')).toBeVisible()
   await answer.getByTestId('citation').first().click()
   await expect(page.getByTestId('citation-popover')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('citation-popover')).toHaveCount(0)
-  await page.getByRole('button', { name: 'decisions' }).click()
+
+  // 7. Actions hub holds decisions and linked evidence.
+  await page.getByTestId('nav-tab-actions').click()
   await page.getByText('Diversify Northeast logistics away from Acme').click()
   await expect(page.getByTestId('decision-evidence')).toContainText('dataset')
   await expect(page.getByTestId('decision-evidence')).toContainText('document')
 
-  // 6. Endorse the run's SQL; it lands in the workspace glossary for future questions.
+  // 8. Endorse the run's SQL; it lands in Data -> Metrics & Rules.
+  await page.getByTestId('nav-tab-workspace').click()
   await run.getByTestId('endorse-query').click()
-  await expect(run.getByTestId('endorse-message')).toContainText('Saved as endorsed query')
-  await page.getByTestId('sources-tab-semantic').click()
+  await expect(run.getByTestId('endorse-message')).toContainText('Saved as trusted metric')
+  await page.getByTestId('nav-tab-data').click()
+  await page.getByTestId('data-tab-metrics').click()
   await expect(page.getByTestId('semantic-list')).toContainText('Endorsed query')
 })
 
-test('define, endorse, and remove a glossary metric', async ({ page }) => {
+test('define, endorse, and remove a metric in Data -> Metrics & Rules', async ({ page }) => {
   await page.goto('/')
-  await page.getByTestId('sources-tab-semantic').click()
-  await page.getByRole('button', { name: '+ New' }).click()
+  await page.getByTestId('nav-tab-data').click()
+  await page.getByTestId('data-tab-metrics').click()
+  await page.getByTestId('semantic-panel').getByRole('button', { name: '+ New' }).click()
   const form = page.getByTestId('semantic-form')
   await form.getByLabel('Name (e.g. net_revenue)').fill('net_revenue_e2e')
   await form.getByLabel('What it means').fill('Gross revenue minus refunds.')

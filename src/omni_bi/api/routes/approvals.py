@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from omni_bi.api.deps import ProjectDep, RunsDep, ServicesDep
 from omni_bi.harness.runner import ConflictError, NotFoundError
 from omni_bi.models import ApprovalDecisionRequest, ApprovalRequest
+from omni_bi.security.rbac import require_role
 
 router = APIRouter(tags=["approvals"])
 
@@ -23,7 +24,11 @@ async def list_approvals(
     return await services.store.list_approvals(status=status, run_id=run_id, project_id=project.id)
 
 
-@router.post("/approvals/{approval_id}/decide", response_model=ApprovalRequest)
+@router.post(
+    "/approvals/{approval_id}/decide",
+    response_model=ApprovalRequest,
+    dependencies=[Depends(require_role("approver"))],
+)
 async def decide(
     approval_id: str, body: ApprovalDecisionRequest, runs: RunsDep, project: ProjectDep
 ) -> ApprovalRequest:

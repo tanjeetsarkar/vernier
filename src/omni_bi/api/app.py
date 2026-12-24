@@ -14,6 +14,7 @@ from omni_bi import __version__
 from omni_bi.api.deps import require_api_key
 from omni_bi.api.routes import (
     approvals,
+    auth,
     datasets,
     decisions,
     documents,
@@ -27,6 +28,7 @@ from omni_bi.api.routes import (
     runs,
     semantic,
     threads,
+    watches,
     workspace,
 )
 from omni_bi.config import Settings
@@ -65,8 +67,10 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         summary="Local-first hybrid BI: ingest, investigate with a bounded LLM harness, visualize, decide.",
         lifespan=lifespan,
     )
+    app.include_router(auth.public_router, prefix="/v1")
     guarded = [Depends(require_api_key)]
     for module in (
+        auth,
         ingest,
         investigation,
         learning,
@@ -81,6 +85,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         projects,
         workspace,
         semantic,
+        watches,
     ):
         app.include_router(module.router, prefix="/v1", dependencies=guarded)
 

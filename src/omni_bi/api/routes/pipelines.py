@@ -9,13 +9,15 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from omni_bi.api.deps import ServicesDep
 from omni_bi.models import new_id, utcnow
 from omni_bi.pipeline.models import DlqRecord, PipelineRun, PipelineStage
 from omni_bi.project_models import DEFAULT_PROJECT_ID
+from omni_bi.security.rbac import require_role
+from omni_bi.security.secrets import SecretsCipher, SecretsError, is_encrypted
 
 router = APIRouter(tags=["pipelines"])
 
@@ -54,7 +56,12 @@ def _reject_http_local_paths(ingestor_name: str, params: dict[str, Any]) -> None
             raise HTTPException(400, "filesystem paths are not accepted over HTTP")
 
 
-@router.post("/pipelines/{source_id}/sync", response_model=PipelineSyncResponse, status_code=202)
+@router.post(
+    "/pipelines/{source_id}/sync",
+    response_model=PipelineSyncResponse,
+    status_code=202,
+    dependencies=[Depends(require_role("analyst"))],
+)
 async def trigger_pipeline_sync(
     source_id: str,
     services: ServicesDep,
@@ -72,16 +79,27 @@ async def trigger_pipeline_sync(
     if schedule is not None and ingestor_name is None:
         ingestor_name = schedule.ingestor_name
         if not params:
-            try:
-                loaded = json.loads(schedule.config_encrypted)
-            except json.JSONDecodeError as exc:
-                raise HTTPException(
-                    400, "schedule configuration is not plaintext JSON (Fernet decryption lands in M5)"
-                ) from exc
-            if not isinstance(loaded, dict):
-                raise HTTPException(400, "schedule configuration must be a JSON object")
-            params = loaded
-            params_from_http = False
+            if is_encrypted(schedule.config_encrypted):
+                # Validate decryptability eagerly, then pass encrypted payload to worker (never plaintext in queue).
+                try:
+                    SecretsCipher(services.settings.omni_bi_master_key).decrypt_json(
+                        schedule.config_encrypted
+                    )
+                except SecretsError as exc:
+                    raise HTTPException(503, str(exc)) from exc
+                params = {"_encrypted_config": schedule.config_encrypted}
+                params_from_http = False
+            else:
+                try:
+                    loaded = json.loads(schedule.config_encrypted)
+                except json.JSONDecodeError as exc:
+                    raise HTTPException(
+                        400, "schedule configuration is neither valid JSON nor Fernet-encrypted"
+                    ) from exc
+                if not isinstance(loaded, dict):
+                    raise HTTPException(400, "schedule configuration must be a JSON object")
+                params = loaded
+                params_from_http = False
     elif ingestor_name is None:
         dataset = await services.store.get_dataset(source_id, project_id=req.project_id)
         if dataset is None:
@@ -174,6 +192,7 @@ async def list_dlq_records(
     "/pipelines/dlq/{dlq_id}/replay",
     response_model=DlqReplayEnqueueResponse,
     status_code=202,
+    dependencies=[Depends(require_role("admin"))],
 )
 async def replay_dlq(
     dlq_id: str,

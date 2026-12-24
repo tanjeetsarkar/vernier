@@ -6,20 +6,19 @@ const fixture = (name: string) => fileURLToPath(new URL(`../../tests/fixtures/${
 const view = (page: Page, kind: string) => page.locator(`[data-testid="view-card"][data-kind="${kind}"]`)
 
 async function expectNoHorizontalOverflow(page: Page) {
-  // A string expression: the e2e tsconfig has no DOM lib.
   const [scroll, inner] = await page.evaluate<number[]>('[document.documentElement.scrollWidth, window.innerWidth]')
   expect(scroll).toBeLessThanOrEqual(inner)
 }
 
-// The whole v0.2 scenario on a 390px phone (one scripted run), then the same views on desktop.
+// The whole v0.2 scenario on a 390px phone inside the 3-destination Vernier UI, then desktop.
 test('v0.2 scenario on a phone, then on desktop', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByTestId('mobile-nav')).toBeVisible()
-  await expect(page.getByTestId('pane-research')).toBeVisible()
-  await expect(page.getByTestId('pane-sources')).toBeHidden()
+  await expect(page.getByTestId('mobile-nav').getByRole('button')).toHaveCount(3)
+  await expect(page.getByTestId('ask-surface')).toBeVisible()
 
-  // 1. Sources tab: upload data; a glossary metric gives "net revenue" a governed meaning.
-  await page.getByTestId('nav-sources').click()
+  // 1. Data tab: upload data; define glossary metric "net_revenue".
+  await page.getByTestId('nav-data').click()
   await page.getByTestId('upload-input').setInputFiles(fixture('sample_sales.csv'))
   await expect(page.getByTestId('ingest-message')).toContainText('1 dataset(s)')
   await page.getByTestId('upload-input').setInputFiles(fixture('sample_news.xml'))
@@ -37,21 +36,25 @@ test('v0.2 scenario on a phone, then on desktop', async ({ page }) => {
   expect(metric.status()).toBe(201)
   await expectNoHorizontalOverflow(page)
 
-  // 2. Research tab: the digest, then one tap on a starter question.
-  await page.getByTestId('nav-research').click()
+  // 2. Workspace tab: AskSurface digest + starter chip transitions to WorkspaceSplit.
+  await page.getByTestId('nav-workspace').click()
   await expect(page.getByTestId('digest-card')).toContainText('sample_sales')
   await expectNoHorizontalOverflow(page)
-  await page.locator('[data-testid="starter-chip"][data-intent="hybrid"]').first().click()
-  const run = page.getByTestId('run-card').first()
+  await page.getByTestId('starter-chip').first().click()
+  await expect(page.getByTestId('workspace-split')).toBeVisible()
+
+  // Visuals stay front-and-center on top; thread lives in the mobile drawer.
+  await expect(page.getByTestId('nav-badge-actions')).toHaveText('1', { timeout: 30_000 })
+  await page.getByTestId('mobile-rail-handle').click()
+  const sheet = page.getByTestId('mobile-rail-sheet')
+  const run = sheet.getByTestId('run-card').first()
   const approval = run.getByTestId('approval-card')
   await expect(approval).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByTestId('nav-badge-research')).toHaveText('1')
-  await expect(page.getByTestId('nav-badge-canvas')).toBeVisible()
   await approval.getByRole('button', { name: 'Approve' }).click()
   await expect(run.getByTestId('run-status')).toHaveText('completed', { timeout: 30_000 })
-  await expect(page.getByTestId('nav-badge-research')).toHaveCount(0)
+  await expect(page.getByTestId('nav-badge-actions')).toHaveCount(0)
 
-  // 3. Citations open in a bottom sheet; X and the browser Back button both close it.
+  // 3. Citations open in a sheet; X and Back button close it.
   const answer = run.getByTestId('final-answer')
   await answer.getByTestId('citation').first().click()
   await expect(page.getByTestId('bottom-sheet')).toBeVisible()
@@ -61,11 +64,10 @@ test('v0.2 scenario on a phone, then on desktop', async ({ page }) => {
   await expect(page.getByTestId('bottom-sheet')).toBeVisible()
   await page.goBack()
   await expect(page.getByTestId('bottom-sheet')).toHaveCount(0)
+  await page.getByTestId('mobile-rail-close').click()
   await expectNoHorizontalOverflow(page)
 
-  // 4. Canvas tab: every view kind fits 390px.
-  await page.getByTestId('nav-canvas').click()
-  await expect(page.getByTestId('nav-badge-canvas')).toHaveCount(0)
+  // 4. InsightStage fits 390px cleanly for every view kind.
   await expect(page.getByTestId('kpi-strip').getByTestId('kpi-item')).toHaveCount(4)
   await expectNoHorizontalOverflow(page)
 
@@ -97,18 +99,23 @@ test('v0.2 scenario on a phone, then on desktop', async ({ page }) => {
   await expect(view(page, 'ego_explorer').getByTestId('ego-focal')).toContainText('Acme Logistics')
   await expectNoHorizontalOverflow(page)
 
-  // 5. The anomaly's follow-up question prefills the prompt on the Research tab.
+  // 5. The anomaly's follow-up question prefills the prompt and opens the mobile thread drawer.
   await view(page, 'anomaly_card').getByTestId('suggested-prompt').click()
-  await expect(page.getByTestId('pane-research')).toBeVisible()
+  await expect(page.getByTestId('mobile-rail-sheet')).toBeVisible()
   await expect(page.getByTestId('prompt-input')).toHaveValue('Which Northeast customers were hit hardest by the strike?')
 
-  // 6. Desktop: three panes, full graph canvas, full-width table, popover citations.
+  // 6. Desktop: AnalysisRail + InsightStage split, full graph canvas, popover citations, dark toggle.
   await page.setViewportSize({ width: 1280, height: 800 })
   await expect(page.getByTestId('mobile-nav')).toBeHidden()
-  await expect(page.getByTestId('pane-sources')).toBeVisible()
+  await expect(page.getByTestId('pane-rail')).toBeVisible()
   await expect(view(page, 'graph').getByTestId('graph')).toBeVisible()
   await expect(view(page, 'comparison_matrix').getByTestId('comparison-matrix')).toBeVisible()
   await expect(view(page, 'chart').getByTestId('chart-readout')).toHaveCount(0)
-  await answer.getByTestId('citation').first().click()
+  await page.getByTestId('pane-rail').getByTestId('citation').first().click()
   await expect(page.getByTestId('citation-popover')).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  await page.getByTestId('settings-menu-button').click()
+  await page.getByTestId('theme-toggle').click()
+  expect(await page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(true)
 })

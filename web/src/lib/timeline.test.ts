@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { RunEvent } from '../api/types'
 import { parseSseChunk } from '../api/client'
 import fixture from './__fixtures__/northeast_events.json'
-import { activeStep, emptyRun, reduceEvent, reduceEvents } from './timeline'
+import { activeStep, emptyRun, liveStatusLabel, reduceEvent, reduceEvents } from './timeline'
 
 // Real event log captured from the backend (kept in sync by tests/integration/test_web_contract.py).
 const events = fixture as RunEvent[]
@@ -55,6 +55,38 @@ describe('timeline reducer', () => {
     expect(twice).toBe(once)
     expect(reduceEvent(once, events[0])).toBe(once)
     expect(reduceEvents(events, emptyRun()).items.length).toBe(once.items.length)
+  })
+
+  it('tracks data_organized and view_created events and computes liveStatusLabel', () => {
+    const base = emptyRun()
+    const afterOrg = reduceEvent(base, {
+      seq: 1,
+      run_id: 'run_1',
+      event_type: 'data_organized',
+      created_at: '2026-12-24T00:00:00Z',
+      payload: {
+        coverage: 'MISSING',
+        source_count: 3,
+        doc_ids: ['doc_1', 'doc_2', 'doc_3'],
+        sources: [{ doc_id: 'doc_1', title: 'Pricing', domain: 'example.com' }],
+        blocked_count: 0,
+        extracted_table: { dataset_id: 'ds_web', table_name: 'web_extracted_run_1', row_count: 6 },
+      },
+    })
+    expect(afterOrg.organized?.sourceCount).toBe(3)
+    expect(afterOrg.organized?.extractedTable?.table_name).toBe('web_extracted_run_1')
+    expect(liveStatusLabel(afterOrg)).toBe('Structured 3 source(s)')
+
+    const afterView = reduceEvent(afterOrg, {
+      seq: 2,
+      run_id: 'run_1',
+      event_type: 'view_created',
+      created_at: '2026-12-24T00:00:01Z',
+      payload: { view_id: 'viz_1', kind: 'chart', title: 'GPU pricing', synthesized: true },
+    })
+    expect(afterView.createdViews).toEqual([
+      { viewId: 'viz_1', kind: 'chart', title: 'GPU pricing', synthesized: true },
+    ])
   })
 })
 

@@ -7,7 +7,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -58,6 +58,7 @@ class Settings(BaseSettings):
 
     web_search_provider: Literal["none", "searxng", "tavily", "exa"] = "none"
     web_search_url: str | None = None
+    web_search_allow_private_hosts: bool = False
     web_search_max_results: int = 5
     fetch_max_bytes: int = 2_000_000
     upload_max_bytes: int = 200_000_000
@@ -71,6 +72,34 @@ class Settings(BaseSettings):
     openalex_api_key: SecretStr | None = None
     ncbi_api_key: SecretStr | None = None
     webhook_url: str | None = None
+    workflow_webhook_url: str | None = None
+    workflow_webhook_secret: SecretStr | None = None
+    workflow_allow_private_hosts: bool = False
+    apprise_urls: SecretStr | None = None
+
+    docling_url: str | None = None
+    docling_timeout_seconds: float = 60.0
+
+    omni_bi_auth_mode: Literal["local", "forward_auth", "oidc"] = Field(
+        default="local",
+        validation_alias=AliasChoices("OMNI_BI_AUTH_MODE", "omni_bi_auth_mode"),
+    )
+    omni_bi_master_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("OMNI_BI_MASTER_KEY", "omni_bi_master_key"),
+    )
+    omni_session_secret: SecretStr | None = None
+    omni_admin_username: str = "admin"
+    omni_admin_password_hash: SecretStr | None = None
+    omni_auth_required: bool = False
+    omni_trusted_proxy_ips: str = ""
+    omni_oidc_issuer: str | None = None
+    omni_oidc_client_id: str | None = None
+    omni_oidc_client_secret: SecretStr | None = None
+    omni_oidc_redirect_uri: str | None = None
+    omni_oidc_admin_groups: str = ""
+    omni_oidc_approver_groups: str = ""
+    omni_oidc_analyst_groups: str = ""
 
     omni_plugin_dirs: str = ""
 

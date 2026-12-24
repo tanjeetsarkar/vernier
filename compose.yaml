@@ -22,6 +22,8 @@ services:
         required: false
     environment:
       OMNI_DATA_DIR: /data
+      WEB_SEARCH_URL: "${DOCKER_WEB_SEARCH_URL:-http://searxng:8080}"
+      WEB_SEARCH_ALLOW_PRIVATE_HOSTS: "${DOCKER_WEB_SEARCH_ALLOW_PRIVATE_HOSTS:-true}"
     volumes:
       - vernier_data:/data
     depends_on:
@@ -53,6 +55,8 @@ services:
     environment:
       OMNI_DATA_DIR: /data
       OMNI_READYZ_REQUIRE_WORKER: "true"
+      WEB_SEARCH_URL: "${DOCKER_WEB_SEARCH_URL:-http://searxng:8080}"
+      WEB_SEARCH_ALLOW_PRIVATE_HOSTS: "${DOCKER_WEB_SEARCH_ALLOW_PRIVATE_HOSTS:-true}"
     volumes:
       - vernier_data:/data
     depends_on:

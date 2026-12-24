@@ -4,9 +4,16 @@ import { expect, test, type Page } from '@playwright/test'
 
 import type { AdaptationRecord, Playbook } from '../src/api/learningTypes.ts'
 
-async function showSources(page: Page) {
-  const tab = page.locator('[data-testid="nav-sources"]:visible')
-  if (await tab.isVisible()) await tab.click()
+async function showData(page: Page) {
+  const mobileTab = page.locator('[data-testid="nav-data"]:visible')
+  if (await mobileTab.isVisible()) await mobileTab.click()
+  else await page.getByTestId('nav-tab-data').click()
+}
+
+async function openSettings(page: Page) {
+  if (!(await page.getByTestId('settings-menu').isVisible())) {
+    await page.getByTestId('settings-menu-button').click()
+  }
 }
 
 test('project selection isolates sources and retains a manual name and knowledge preference', async ({ page }) => {
@@ -17,14 +24,14 @@ test('project selection isolates sources and retains a manual name and knowledge
   await newProject.click()
   await expect(select.locator('option:checked')).toHaveText('Untitled Project')
   const sourceProject = await select.inputValue()
-  await showSources(page)
-  const sources = page.locator('[data-testid="pane-sources"]:visible')
-  await sources.getByTestId('upload-input').setInputFiles({
+  await showData(page)
+  const dataHub = page.getByTestId('data-hub')
+  await dataHub.getByTestId('upload-input').setInputFiles({
     name: 'metro_q3_service.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from('line,riders\nBlue,1900\nRed,2400\n'),
   })
-  const datasetList = sources.getByTestId('dataset-list')
+  const datasetList = dataHub.getByTestId('dataset-list')
   await expect(datasetList).toContainText('metro_q3_service')
   await expect(select.locator('option:checked')).toHaveText('Metro Q3 Service')
 
@@ -37,8 +44,9 @@ test('project selection isolates sources and retains a manual name and knowledge
   await expect(select.locator('option:checked')).toHaveText('Untitled Project')
   const emptyProject = await select.inputValue()
   expect(await (await otherDatasets).json()).toEqual([])
-  await showSources(page)
-  await expect(sources.getByText('metro_q3_service')).toHaveCount(0)
+  await showData(page)
+  await expect(dataHub.getByText('metro_q3_service')).toHaveCount(0)
+  await openSettings(page)
   await page.getByTestId('rename-project').click()
   await page.getByRole('textbox', { name: 'Project name' }).fill('Supply chain review')
   await page.getByRole('button', { name: 'Save name' }).click()
@@ -48,15 +56,17 @@ test('project selection isolates sources and retains a manual name and knowledge
   await expect(global).toBeChecked()
 
   await select.selectOption(sourceProject)
-  await showSources(page)
+  await showData(page)
   await expect(datasetList).toContainText('metro_q3_service')
+  await openSettings(page)
   await expect(global).not.toBeChecked()
   await select.selectOption(emptyProject)
   await expect(select.locator('option:checked')).toHaveText('Supply chain review')
+  await openSettings(page)
   await expect(global).toBeChecked()
 })
 
-test('Learning stays within the viewport and starts a playbook in Research after activation', async ({ page }) => {
+test('Learning stays within the viewport and starts a playbook in Workspace after activation', async ({ page }) => {
   const projectId = 'prj_default'
   const date = '2026-12-20T10:00:00Z'
   const longSource = `domain:${'official-registry-'.repeat(18)}example.org`
@@ -112,6 +122,7 @@ test('Learning stays within the viewport and starts a playbook in Research after
   })
 
   await page.goto('/')
+  await openSettings(page)
   await page.getByTestId('learning-open').click()
   const drawer = page.getByTestId('learning-drawer')
   await expect(drawer.getByText('Track registry changes.')).toBeVisible()
@@ -130,5 +141,7 @@ test('Learning stays within the viewport and starts a playbook in Research after
   await expect(drawer.getByRole('alert')).toContainText('Try again after refreshing.')
   await run.click()
   await expect(drawer).toHaveCount(0)
+  const mobileHandle = page.getByTestId('mobile-rail-handle')
+  if (await mobileHandle.isVisible()) await mobileHandle.click()
   await expect(page.getByTestId('run-card').getByTestId('final-answer')).toContainText('Registry filings compared.')
 })
