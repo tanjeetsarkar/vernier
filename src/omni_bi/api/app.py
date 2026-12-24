@@ -17,6 +17,7 @@ from omni_bi.api.routes import (
     datasets,
     decisions,
     documents,
+    health,
     ingest,
     investigation,
     learning,
@@ -90,9 +91,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     async def project_conflict(_: Request, exc: Exception) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=409)
 
-    @app.get("/healthz", tags=["system"])
-    async def healthz() -> dict[str, str]:
-        return {"status": "ok", "version": __version__}
+    app.include_router(health.router)
 
     if WEB_DIST.is_dir():
         app.mount("/assets", StaticFiles(directory=WEB_DIST / "assets"), name="assets")

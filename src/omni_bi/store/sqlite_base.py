@@ -6,6 +6,7 @@ import asyncio
 import sqlite3
 import threading
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -273,6 +274,29 @@ class SQLiteBase:
                 raise
             self._conn.execute("COMMIT")
             return result
+
+    async def ping(self) -> bool:
+        row = await self._call(lambda: self._conn.execute("SELECT 1").fetchone())
+        return row is not None and int(row[0]) == 1
+
+    async def set_worker_heartbeat(self, timestamp: datetime) -> None:
+        value = timestamp.astimezone(UTC).isoformat()
+        await self._call(
+            lambda: self._conn.execute(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES ('worker_heartbeat', ?)",
+                (value,),
+            )
+        )
+
+    async def get_worker_heartbeat(self) -> datetime | None:
+        row = await self._call(
+            lambda: self._conn.execute(
+                "SELECT value FROM meta WHERE key='worker_heartbeat'"
+            ).fetchone()
+        )
+        if row is None:
+            return None
+        return datetime.fromisoformat(str(row["value"]))
 
     async def close(self) -> None:
         with self._lock:

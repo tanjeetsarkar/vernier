@@ -441,6 +441,7 @@ A **Paywall** or **Source blocked** card shows why collection stopped. Open the 
 | Command | Purpose |
 | :--- | :--- |
 | `uv run omni-bi serve [--host H] [--port P]` | Runs the API and the workbench on one port (default `127.0.0.1:8000`). |
+| `uv run omni-bi worker [--poll-interval S] [--heartbeat-interval S] [--drain-timeout S]` | Runs the isolated background job worker loop with periodic heartbeats and graceful `SIGTERM` drain. |
 | `uv run omni-bi ingest <plugin> --params '<json>'` | Runs an ingestor, e.g. `ingest local_dataset --params '{"path": "sales.csv"}'`. Local file paths are allowed only here, not over HTTP. |
 | `uv run omni-bi plugins` | Lists plugins, availability and approval requirements. |
 | `uv run omni-bi semantic export <path.yaml>` | Writes every Glossary & Metrics entry to a YAML file. |
@@ -501,6 +502,12 @@ All settings are read from environment variables or `.env`. See `.env.example` f
 | `UPLOAD_MAX_BYTES` | `200000000` | Maximum upload size. |
 | `WEBHOOK_URL` | *(unset)* | Target for the `webhook` action; the action is unavailable if unset. |
 | `OMNI_PLUGIN_DIRS` | *(empty)* | Extra trusted plugin folders, separated by `:` (`;` on Windows). |
+| `OMNI_READYZ_REQUIRE_WORKER` | `false` | Require a fresh worker heartbeat (<`WORKER_HEARTBEAT_TTL_SECONDS`) for `/readyz` to return `200` (set `true` in `compose.yaml`). |
+| `OMNI_READYZ_CHECK_LLM` | `false` | Probe the configured LLM `/models` endpoint inside `/readyz` (skipped in `mock` mode). |
+| `WORKER_POLL_INTERVAL_SECONDS` | `1.0` | Delay between empty queue polls in `omni-bi worker`. |
+| `WORKER_HEARTBEAT_INTERVAL_SECONDS` | `15.0` | How often `omni-bi worker` updates `worker_heartbeat` in SQLite `meta`. |
+| `WORKER_HEARTBEAT_TTL_SECONDS` | `60.0` | Maximum heartbeat age before `/readyz` reports the worker as `stale`. |
+| `WORKER_DRAIN_TIMEOUT_SECONDS` | `25.0` | Seconds `omni-bi worker` waits for an active job to finish after `SIGTERM`/`SIGINT`. |
 | `MCP_ENABLED` | `false` | Turns on the MCP bridge. |
 | `MCP_SERVERS_JSON` | `[]` | Allowlisted MCP servers, e.g. `[{"name":"news","url":"http://localhost:9000/mcp","allowed_tools":["search_news"]}]`. |
 

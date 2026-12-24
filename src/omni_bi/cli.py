@@ -38,6 +38,55 @@ def serve(
 
 
 @app.command()
+def worker(
+    poll_interval: Annotated[
+        float | None, typer.Option(help="Queue poll interval in seconds")
+    ] = None,
+    heartbeat_interval: Annotated[
+        float | None, typer.Option(help="Heartbeat interval in seconds")
+    ] = None,
+    drain_timeout: Annotated[
+        float | None, typer.Option(help="Graceful shutdown drain timeout in seconds")
+    ] = None,
+) -> None:
+    """Run the isolated background job worker loop."""
+    import logging
+
+    from omni_bi.store.sqlite_store import SQLiteStore
+    from omni_bi.worker import SQLiteJobQueue, WorkerRunner, build_default_tasks
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    settings = get_settings()
+    settings.ensure_dirs()
+
+    async def _run() -> None:
+        store = SQLiteStore(settings.sqlite_path, embedding_dim=settings.embedding_dim)
+        queue = SQLiteJobQueue(settings.sqlite_path)
+        runner = WorkerRunner(
+            queue=queue,
+            store=store,
+            tasks=build_default_tasks(),
+            poll_interval=poll_interval
+            if poll_interval is not None
+            else settings.worker_poll_interval_seconds,
+            heartbeat_interval=heartbeat_interval
+            if heartbeat_interval is not None
+            else settings.worker_heartbeat_interval_seconds,
+            drain_timeout=drain_timeout
+            if drain_timeout is not None
+            else settings.worker_drain_timeout_seconds,
+        )
+        runner.install_signal_handlers()
+        try:
+            await runner.run()
+        finally:
+            await queue.close()
+            await store.close()
+
+    asyncio.run(_run())
+
+
+@app.command()
 def plugins() -> None:
     """List discovered plugins with their category and availability."""
     from omni_bi.plugins.registry import PluginRegistry

@@ -74,6 +74,13 @@ class Settings(BaseSettings):
 
     omni_plugin_dirs: str = ""
 
+    omni_readyz_require_worker: bool = False
+    omni_readyz_check_llm: bool = False
+    worker_poll_interval_seconds: float = 1.0
+    worker_heartbeat_interval_seconds: float = 15.0
+    worker_heartbeat_ttl_seconds: float = 60.0
+    worker_drain_timeout_seconds: float = 25.0
+
     mcp_enabled: bool = False
     mcp_servers_json: str = "[]"
 

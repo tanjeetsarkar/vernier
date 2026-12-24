@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
@@ -96,6 +97,9 @@ class MetadataStore(Protocol):
     """Transactional metadata, knowledge, and run state."""
 
     async def close(self) -> None: ...
+    async def ping(self) -> bool: ...
+    async def set_worker_heartbeat(self, timestamp: datetime) -> None: ...
+    async def get_worker_heartbeat(self) -> datetime | None: ...
 
     # Projects
     async def create_project(self, name: str | None = None) -> ProjectSummary: ...

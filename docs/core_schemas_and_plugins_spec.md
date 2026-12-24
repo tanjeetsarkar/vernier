@@ -463,7 +463,8 @@ Public web search is used only when a provider is configured (`WEB_SEARCH_PROVID
 | `GET /v1/decisions/{id}` | One decision with its evidence and views. |
 | `GET /v1/views/{id}` | One persisted `ViewSpec`. |
 | `GET /v1/workspace`, `PUT /v1/workspace/settings` | Model and web-search status; web-search opt-in. |
-| `GET /healthz` | Liveness and version (no auth). |
+| `GET /healthz` | Liveness and version (no auth, `api/routes/health.py`). |
+| `GET /readyz` | Readiness check: database ping, optional worker heartbeat, and optional LLM `/models` probe (no auth, `200` or `503`). |
 
 `GET /v1/runs/{id}/stream` also accepts `?after=<seq>`, which is equivalent to `Last-Event-ID`. The web client uses `fetch` streaming rather than `EventSource` so that it can send `X-API-Key`.
 

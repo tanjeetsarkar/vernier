@@ -77,7 +77,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | Module | Responsibility |
 | :--- | :--- |
 | `omni_bi/__init__.py` | Package version. |
-| `omni_bi/cli.py` | Typer CLI: `serve`, `ingest`, `plugins`, `semantic import/export`, `schema`, `version`. |
+| `omni_bi/cli.py` | Typer CLI: `serve`, `worker`, `ingest`, `plugins`, `semantic import/export`, `schema`, `version`. |
 | `omni_bi/config.py` | `Settings` (pydantic-settings), `McpServerConfig`, data-dir paths. |
 | `omni_bi/models.py` | Canonical Pydantic models, event types and payload models. This is the single source of truth. |
 | `omni_bi/project_models.py` | Project, shared-source request, and reversible adaptation records. |
@@ -183,9 +183,10 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/plugins/transforms/local_exiftool.py` | Offline metadata from a project-linked local document. |
 | `omni_bi/plugins/transforms/web_pivot.py` | Search-based public leads and bounded acquisition. |
 | `omni_bi/api/__init__.py` | API package. |
-| `omni_bi/api/app.py` | `create_app`: `/v1` routers, `/healthz`, lifespan (recovery) and the SPA mount from `web/dist`. |
+| `omni_bi/api/app.py` | `create_app`: `/v1` routers, health router (`/healthz`, `/readyz`), lifespan (recovery) and the SPA mount from `web/dist`. |
 | `omni_bi/api/deps.py` | `ServicesDep`, `RunManager` access and the optional `X-API-Key` check. |
 | `omni_bi/api/routes/__init__.py` | Route package. |
+| `omni_bi/api/routes/health.py` | Unauthenticated `/healthz` liveness and `/readyz` readiness probes. |
 | `omni_bi/api/routes/ingest.py` | `POST /v1/ingest` (URL plugins) and `POST /v1/ingest/upload` (files). |
 | `omni_bi/api/routes/documents.py` | List, search and get documents. |
 | `omni_bi/api/routes/datasets.py` | List and get datasets. |
@@ -199,6 +200,10 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/api/routes/learning.py` | Adaptation review, source reliability, playbooks, and decision outcomes. |
 | `omni_bi/api/routes/semantic.py` | Semantic CRUD (`/v1/semantic`) and `POST /v1/runs/{id}/endorse`. |
 | `omni_bi/api/routes/workspace.py` | Workspace status and web-search opt-in. |
+| `omni_bi/worker/__init__.py` | Isolated background worker package exports. |
+| `omni_bi/worker/queue.py` | Durable WAL SQLite job queue (`idempotency_key` dedupe, `2^attempt` backoff, stale-lock reclaim). |
+| `omni_bi/worker/tasks.py` | Worker `TaskRegistry` and baseline M1 handlers. |
+| `omni_bi/worker/runner.py` | `WorkerRunner` loop with periodic heartbeats and graceful `SIGTERM`/`SIGINT` drain. |
 
 ### Frontend (`web/src/`)
 
