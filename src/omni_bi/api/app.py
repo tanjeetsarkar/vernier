@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -38,7 +39,21 @@ from omni_bi.services import Services, build_services
 from omni_bi.store.base import ProjectConflictError, ProjectNotFoundError, SourceNotFoundError
 from omni_bi.store.duckdb_entities import block_entity_names
 
-WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
+
+def _find_web_dist() -> Path:
+    candidates = (
+        Path(__file__).resolve().parents[3] / "web" / "dist",
+        Path(sys.prefix).parent / "web" / "dist",
+        Path.cwd() / "web" / "dist",
+    )
+    for candidate in candidates:
+        resolved = candidate.resolve()
+        if (resolved / "index.html").is_file():
+            return resolved
+    return candidates[0]
+
+
+WEB_DIST = _find_web_dist()
 
 
 def create_app(settings: Settings | None = None, services: Services | None = None) -> FastAPI:
