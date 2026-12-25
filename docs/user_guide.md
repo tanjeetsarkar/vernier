@@ -35,7 +35,7 @@ docker compose --profile search up -d                        # SearXNG web searc
 docker compose --profile docs up -d                          # Docling Serve PDF/DOCX parser
 docker compose --profile actions up -d                       # n8n workflow automation (:5678)
 docker compose --profile team up -d                          # PostgreSQL + pgvector
-docker compose --profile search --profile docs --profile actions up -d
+docker compose --profile search --profile docs --profile actions --profile team up -d
 ```
 
 ### Option B — Local (`uv`)
