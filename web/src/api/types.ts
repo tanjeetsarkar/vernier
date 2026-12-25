@@ -76,13 +76,6 @@ export interface IngestResponse {
   digests: SourceDigest[]
 }
 
-export interface RunBudget {
-  max_steps: number
-  max_total_tokens: number
-  timeout_seconds: number
-  max_tool_calls: number
-}
-
 export interface Thread {
   id: string
   project_id: string
@@ -97,7 +90,6 @@ export interface Run {
   project_id: string
   prompt: string
   status: RunStatus
-  budget: RunBudget
   steps_used: number
   tokens_used: number
   tool_calls_used: number

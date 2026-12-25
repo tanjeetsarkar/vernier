@@ -193,7 +193,7 @@ async def test_notify_action_dispatches_via_apprise_and_requires_approval(tmp_pa
             created_at=utcnow(),
         )
         await services.store.create_thread("Notify thread")
-        from omni_bi.models import Run, RunBudget
+        from omni_bi.models import Run
 
         await services.store.create_run(
             Run(
@@ -201,7 +201,6 @@ async def test_notify_action_dispatches_via_apprise_and_requires_approval(tmp_pa
                 thread_id=(await services.store.list_threads())[0].id,
                 project_id="prj_default",
                 prompt="test",
-                budget=RunBudget(),
                 created_at=utcnow(),
                 updated_at=utcnow(),
             )

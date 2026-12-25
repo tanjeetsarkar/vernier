@@ -19,7 +19,7 @@ Public collection respects publisher restrictions. If a source is blocked, use a
 Requirements: Python 3.12+ with [uv](https://docs.astral.sh/uv/), Node 20+ (only to build the UI), and an OpenAI-compatible model. The default is local [Ollama](https://ollama.com).
 
 ```bash
-cp .env.example .env                    # model, budgets, optional web search / MCP
+cp .env.example .env                    # model, safety timeout, optional web search / MCP
 ollama pull qwen2.5:3b && ollama pull nomic-embed-text
 uv sync
 (cd web && npm install && npm run build)  # FastAPI serves web/dist

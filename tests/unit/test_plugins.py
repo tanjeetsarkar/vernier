@@ -8,7 +8,7 @@ import pytest
 
 from omni_bi.harness.dispatch import ToolDispatcher
 from omni_bi.harness.events import EventBus
-from omni_bi.models import Run, RunBudget, new_id, utcnow
+from omni_bi.models import Run, new_id, utcnow
 from omni_bi.net.search import SearchResult
 from omni_bi.plugins.protocols import PluginContext, ToolResult
 from omni_bi.plugins.tools.record_decision import record_decision_source_yield
@@ -144,7 +144,6 @@ async def test_actual_web_outcomes_and_persisted_decision_yield(
         id=new_id("run"),
         thread_id=thread.id,
         prompt="public archive open",
-        budget=RunBudget(),
         created_at=utcnow(),
         updated_at=utcnow(),
     )

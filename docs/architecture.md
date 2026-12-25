@@ -5,7 +5,7 @@
 `omni-bi` is a **local-first, modular Hybrid Business Intelligence platform**. It unifies:
 - **Unstructured Intelligence** (news feeds, web pages, articles, notes) from `omni-g`'s vision.
 - **Structured Analytics** (CSV, Parquet, JSON, SQL datasets) required for quantitative BI.
-- **Bounded Agentic Research** (step/cost budgets, tool calling, streaming, human-in-the-loop approvals) distilled from `haas`.
+- **Agentic Research** (tool calling, streaming, active safety timeout, human-in-the-loop approvals) distilled from `haas`.
 
 The core architectural thesis is **modularity through clean Python protocols, not through premature distributed infrastructure**. Every component runs inside a single Python process on Day 1, while preserving clean seam boundaries so storage, queues, and auth can scale independently when real usage demands it.
 
@@ -28,7 +28,7 @@ flowchart TB
     end
 
     subgraph S3["Stage 3: Investigate & Research (Simplified Harness)"]
-        Q["User Question / Thread"] --> H["Async Harness Loop<br/>(Step & Token Budgets)"]
+        Q["User Question / Thread"] --> H["Async Harness Loop<br/>(Active Safety Timeout)"]
         H <-->|"Tool Calls"| T["Tools: duckdb_sql, doc_search,<br/>web_fetch, extract_entities"]
         T <--> DB1
         T <--> DB2
@@ -58,7 +58,7 @@ flowchart TB
 
 ### 3.1 Core Layer (`src/omni_bi/`)
 - **`models.py`**: Single source of truth for all Pydantic v2 domain schemas.
-- **`config.py`**: Environment-driven settings via `pydantic-settings` (`.env` support for LLM base URL, API key, model names, data directory, default run budgets).
+- **`config.py`**: Environment-driven settings via `pydantic-settings` (`.env` support for LLM base URL, API key, model names, data directory, run safety timeout).
 - **`store/base.py`**: Abstract `MetadataStore` and `AnalyticsStore` protocols. No component outside `store/` may issue raw SQLite or DuckDB driver calls.
 
 ### 3.2 Embedded Storage Layer (`src/omni_bi/store/`)
@@ -80,8 +80,8 @@ Distilled from `haas` into three focused modules:
 - **`events.py`**: In-process `EventBus` that persists every `RunEvent` to SQLite (with monotonic `seq` numbers) and fans out live events to SSE subscribers. Supports gapless replay via `Last-Event-ID`.
 - **`engine.py`**: The bounded `HarnessEngine`:
   - Loads thread history and enabled tool definitions from `PluginRegistry`.
-  - Executes the loop: `LLM call -> tool dispatch -> budget check -> event emit`.
-  - Enforces hard limits: `max_steps` (default 12), `max_total_tokens` (default 64,000), `timeout_seconds` (default 180).
+  - Executes the loop: `LLM call -> tool dispatch -> event emit` until final answer, approval pause, cancellation, or timeout.
+  - Enforces per-run active safety timeout `DEFAULT_TIMEOUT_SECONDS` (default 180s) while recording `steps_used`, `tokens_used`, `tool_calls_used`, and `active_ms` as read-only telemetry.
   - Implements **HITL Pause/Resume**: when a tool or action has `requires_approval=True`, the engine persists an `ApprovalRequest`, sets run status to `awaiting_approval`, emits an `approval_required` SSE event, and exits cleanly. When the user approves via API, the engine resumes execution from the persisted state.
 
 ### 3.4 Plugin System (`src/omni_bi/plugins/`)

@@ -17,7 +17,6 @@ from omni_bi.models import (
     Entity,
     IngestRequest,
     Run,
-    RunBudget,
     RunEvent,
     SourceCandidate,
     SourcesPlannedPayload,
@@ -123,8 +122,7 @@ def test_ids_are_prefixed_and_unique() -> None:
     [
         (IngestRequest, {"plugin": "web_url", "params": {}, "extra": 1}),
         (CreateRunRequest, {"prompt": ""}),
-        (CreateRunRequest, {"prompt": "x", "budget": {"max_steps": 0}}),
-        (RunBudget, {"max_steps": 3, "unknown": True}),
+        (CreateRunRequest, {"prompt": "x", "budget": {}}),
     ],
 )
 def test_requests_are_strict(model: type[BaseModel], payload: dict[str, object]) -> None:

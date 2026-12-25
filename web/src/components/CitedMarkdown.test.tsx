@@ -86,4 +86,98 @@ describe('CitedMarkdown', () => {
     expect(screen.queryByTestId('citation-popover')).toBeNull()
     expect(within(screen.getByTestId('bottom-sheet')).getByTestId('cited-passage')).toBeTruthy()
   })
+
+  it('renders GFM tables with alignment, scroll wrapper, inline formatting, and citations', () => {
+    const md = [
+      'Summary before table:',
+      '',
+      '| Region | Revenue | Status | Notes |',
+      '| :--- | ---: | :---: | --- |',
+      `| **Northeast** | $41,200 | ~~At risk~~ | Port strike [${DOC}] |`,
+      `| Midwest | $28,400 | OK | \`sample_sales\` [${DS}] |`,
+    ].join('\n')
+
+    render(
+      <SheetProvider>
+        <CitedMarkdown text={md} citations={citations} provenance={provenance} />
+      </SheetProvider>,
+    )
+
+    const wrap = screen.getByTestId('markdown-table-wrap')
+    expect(wrap.className).toContain('overflow-x-auto')
+
+    const table = within(wrap).getByRole('table')
+    const headers = within(table).getAllByRole('columnheader')
+    expect(headers.map((h) => h.textContent)).toEqual(['Region', 'Revenue', 'Status', 'Notes'])
+    expect(headers[0].className).toContain('text-left')
+    expect(headers[1].className).toContain('text-right')
+    expect(headers[2].className).toContain('text-center')
+
+    const rows = within(table).getAllByRole('row')
+    expect(rows).toHaveLength(3)
+    const firstCells = within(rows[1]).getAllByRole('cell')
+    expect(firstCells[1].className).toContain('text-right')
+    expect(firstCells[2].querySelector('del')?.textContent).toBe('At risk')
+    expect(firstCells[0].querySelector('strong')?.textContent).toBe('Northeast')
+
+    const pills = within(table).getAllByTestId('citation')
+    expect(pills.map((p) => p.textContent)).toEqual(['[1]', '[2]'])
+    fireEvent.click(pills[0])
+    expect(within(screen.getByTestId('citation-popover')).getByTestId('cited-passage').textContent).toContain(
+      'walked out on July 3',
+    )
+  })
+
+  it('renders headings, blockquotes, task lists, autolinks, and leaves code/URL IDs untouched', () => {
+    const md = [
+      '## Key findings',
+      '',
+      '> Demand dipped briefly.',
+      '',
+      '- [x] Check port logs',
+      '- [ ] Review supplier mix',
+      '',
+      `Inline code: \`${DS}\` and link: [external](https://example.com/${DOC}) and [${DOC}](https://example.org).`,
+      '',
+      'Bare URL: https://example.net/report',
+      '',
+      '```sql',
+      `-- source ${DS}`,
+      'SELECT * FROM sales;',
+      '```',
+      '',
+      `Actual citation: [${DOC}]`,
+      '',
+      'Footnote ref[^1]',
+      '',
+      '[^1]: Footnote body.',
+    ].join('\n')
+
+    render(
+      <SheetProvider>
+        <CitedMarkdown text={md} citations={citations} provenance={provenance} />
+      </SheetProvider>,
+    )
+
+    expect(screen.getByRole('heading', { level: 2, name: 'Key findings' })).toBeTruthy()
+    expect(screen.getByText('Demand dipped briefly.').closest('blockquote')).toBeTruthy()
+
+    const checkboxes = screen.getAllByRole('checkbox') as HTMLInputElement[]
+    expect(checkboxes.map((c) => c.checked)).toEqual([true, false])
+    expect(checkboxes[0].closest('ul')?.className).toContain('list-none')
+
+    expect(screen.getByText(DS).tagName).toBe('CODE')
+    expect(screen.getByRole('link', { name: 'external' }).getAttribute('href')).toBe(`https://example.com/${DOC}`)
+    expect(screen.getByRole('link', { name: DOC }).getAttribute('href')).toBe('https://example.org')
+    expect(screen.getByRole('link', { name: 'https://example.net/report' }).getAttribute('target')).toBe('_blank')
+    expect(screen.getByText(/SELECT \* FROM sales;/).tagName).toBe('CODE')
+
+    // Only the standalone citation outside code/links/URLs becomes a citation pill.
+    expect(screen.getAllByTestId('citation').map((p) => p.textContent)).toEqual(['[1]'])
+
+    // Same-page footnote jump link does not open a new tab.
+    const fnLink = screen.getByRole('link', { name: '1' })
+    expect(fnLink.getAttribute('href')).toMatch(/^#user-content-fn-/)
+    expect(fnLink.getAttribute('target')).toBeNull()
+  })
 })

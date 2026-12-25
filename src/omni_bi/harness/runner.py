@@ -13,7 +13,7 @@ import logging
 from omni_bi.harness.engine import RunEngine
 from omni_bi.harness.events import EventBus
 from omni_bi.harness.reflector import Reflector
-from omni_bi.models import TERMINAL_STATUSES, ApprovalRequest, Run, RunBudget, new_id, utcnow
+from omni_bi.models import TERMINAL_STATUSES, ApprovalRequest, Run, new_id, utcnow
 from omni_bi.redact import redact_text
 from omni_bi.services import Services
 
@@ -37,20 +37,10 @@ class RunManager:
         self.engine = RunEngine(services, self.bus, self.reflector)
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
-    def default_budget(self) -> RunBudget:
-        s = self.services.settings
-        return RunBudget(
-            max_steps=s.default_max_steps,
-            max_total_tokens=s.default_max_total_tokens,
-            timeout_seconds=s.default_timeout_seconds,
-            max_tool_calls=s.default_max_tool_calls,
-        )
-
     async def start(
         self,
         thread_id: str,
         prompt: str,
-        budget: RunBudget | None = None,
         *,
         project_id: str | None = None,
     ) -> Run:
@@ -63,7 +53,6 @@ class RunManager:
             thread_id=thread_id,
             project_id=thread.project_id,
             prompt=prompt,
-            budget=budget or self.default_budget(),
             created_at=now,
             updated_at=now,
         )

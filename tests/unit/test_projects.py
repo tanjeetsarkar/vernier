@@ -18,8 +18,12 @@ from tests.conftest import FIXTURES, TEST_DIM
 async def test_v02_migration_preserves_records_and_does_not_resurrect_links(tmp_path: Path) -> None:
     path = tmp_path / "legacy.db"
     now = utcnow().isoformat()
+    v02_ddl = DDL.replace(
+        "    status TEXT NOT NULL,\n    messages_json",
+        "    status TEXT NOT NULL,\n    budget_json TEXT NOT NULL,\n    messages_json",
+    )
     with sqlite3.connect(path) as conn:
-        conn.executescript(DDL)
+        conn.executescript(v02_ddl)
         conn.executemany(
             "INSERT INTO meta VALUES (?, ?)",
             [("schema_version", "2"), ("embedding_dim", str(TEST_DIM))],
@@ -88,6 +92,8 @@ async def test_v02_migration_preserves_records_and_does_not_resurrect_links(tmp_
             "Prior decision",
             "Old definition",
         )
+        run_cols = {r["name"] for r in store._conn.execute("PRAGMA table_info(runs)")}
+        assert "budget_json" not in run_cols
         [hit] = await store.search_documents("Original")
         [dataset] = await store.list_datasets()
         assert hit.doc_id == "doc_old" and dataset.row_count == 12

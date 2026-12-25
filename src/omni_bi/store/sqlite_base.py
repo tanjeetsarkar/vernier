@@ -18,7 +18,7 @@ from omni_bi.store.sqlite_project_schema import migrate_projects
 
 T = TypeVar("T")
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 DDL = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -81,7 +81,6 @@ CREATE TABLE IF NOT EXISTS runs (
     thread_id TEXT NOT NULL REFERENCES threads(id),
     prompt TEXT NOT NULL,
     status TEXT NOT NULL,
-    budget_json TEXT NOT NULL,
     messages_json TEXT NOT NULL DEFAULT '[]',
     steps_used INTEGER NOT NULL DEFAULT 0,
     tokens_used INTEGER NOT NULL DEFAULT 0,
@@ -255,6 +254,10 @@ class SQLiteBase:
             existing = {r["name"] for r in conn.execute("PRAGMA table_info(datasets)")}
             if "active_snapshot_path" not in existing:
                 conn.execute("ALTER TABLE datasets ADD COLUMN active_snapshot_path TEXT")
+        if version < 8:
+            existing = {r["name"] for r in conn.execute("PRAGMA table_info(runs)")}
+            if "budget_json" in existing:
+                conn.execute("ALTER TABLE runs DROP COLUMN budget_json")
         conn.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
             (str(SCHEMA_VERSION),),

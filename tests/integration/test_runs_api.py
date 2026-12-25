@@ -1,4 +1,4 @@
-"""M3 acceptance: bounded loop, live/replayable SSE, HITL approval, budgets, cancel, failures."""
+"""M3 acceptance: live/replayable SSE, HITL approval, timeout, cancel, failures."""
 
 from __future__ import annotations
 
@@ -137,20 +137,49 @@ async def test_concurrent_approvals_execute_action_once(
     assert len(exports) == 1
 
 
-async def test_max_steps_forces_tool_free_final_step(
+async def test_run_is_not_capped_by_step_or_tool_call_limits(
     client: httpx.AsyncClient, use_script: Install
 ) -> None:
-    looping = [MockTurn(tool_calls=[{"name": "list_sources", "arguments": {}}]) for _ in range(5)]
-    llm = use_script(looping)
-    run_id = await start_run(client, PROMPT, max_steps=3)
+    looping = [
+        MockTurn(
+            tool_calls=[
+                {"name": "list_sources", "arguments": {}},
+                {"name": "list_sources", "arguments": {}},
+            ]
+        )
+        for _ in range(14)
+    ]
+    use_script([*looping, MockTurn(content="Completed after extended research.")])
+    run_id = await start_run(client, PROMPT)
     run = (await client.get(f"/v1/runs/{run_id}")).json()
-    assert run["status"] == "failed" and run["steps_used"] == 3
-    assert run["error"].startswith("budget_exceeded")
-    assert llm.calls[-1][1] == [] and len(llm.calls) == 3
+    assert run["status"] == "completed", run
+    assert "budget" not in run
+    assert run["steps_used"] == 15 and run["tool_calls_used"] == 28
+    events = await events_of(client, run_id)
+    assert "budget" not in events[0].payload
+    llm_steps = [
+        e.payload["details"]
+        for e in events
+        if e.event_type == "step_completed" and e.payload["summary"].startswith(("Next:", "Answer"))
+    ]
+    assert llm_steps and all(
+        " of " not in d["value"] for details in llm_steps for d in details if d["label"] == "Step"
+    )
 
-    llm = use_script([*looping[:2], MockTurn(content="Best answer with gathered evidence.")])
-    run_id = await start_run(client, PROMPT, max_steps=3)
-    assert (await client.get(f"/v1/runs/{run_id}")).json()["status"] == "completed"
+
+async def test_run_respects_default_timeout_seconds(
+    client: httpx.AsyncClient, use_script: Install, seeded: Services
+) -> None:
+    original = seeded.settings.default_timeout_seconds
+    seeded.settings.default_timeout_seconds = 1
+    try:
+        use_script([MockTurn(content="slow", delay_ms=2500)])
+        run_id = await start_run(client, PROMPT)
+    finally:
+        seeded.settings.default_timeout_seconds = original
+    run = (await client.get(f"/v1/runs/{run_id}")).json()
+    assert run["status"] == "failed"
+    assert run["error"] == "timeout: exceeded active time limit (1s)"
 
 
 async def test_cancel_running_run(client: httpx.AsyncClient, use_script: Install) -> None:

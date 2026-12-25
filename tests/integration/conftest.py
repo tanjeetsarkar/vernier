@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator, Callable
-from typing import Any
 
 import httpx
 import pytest
@@ -44,12 +43,9 @@ def runs_of(client: httpx.AsyncClient) -> RunManager:
     return client.app.state.runs  # type: ignore[attr-defined]
 
 
-async def start_run(client: httpx.AsyncClient, prompt: str, **budget: Any) -> str:
+async def start_run(client: httpx.AsyncClient, prompt: str) -> str:
     thread = (await client.post("/v1/threads", json={"title": "t"})).json()
-    body: dict[str, Any] = {"prompt": prompt}
-    if budget:
-        body["budget"] = budget
-    response = await client.post(f"/v1/threads/{thread['id']}/runs", json=body)
+    response = await client.post(f"/v1/threads/{thread['id']}/runs", json={"prompt": prompt})
     assert response.status_code == 202, response.text
     run_id = response.json()["id"]
     await runs_of(client).wait(run_id)

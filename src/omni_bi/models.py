@@ -103,15 +103,6 @@ class SearchHit(BaseModel):
 # --- Stage 3: Harness ---
 
 
-class RunBudget(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    max_steps: int = Field(default=12, ge=1, le=100)
-    max_total_tokens: int = Field(default=64_000, ge=100)
-    timeout_seconds: int = Field(default=180, ge=1, le=3600)
-    max_tool_calls: int = Field(default=24, ge=1, le=200)
-
-
 RunStatus = Literal["queued", "running", "awaiting_approval", "completed", "failed", "cancelled"]
 TERMINAL_STATUSES: frozenset[str] = frozenset({"completed", "failed", "cancelled"})
 
@@ -161,7 +152,6 @@ class Run(BaseModel):
     project_id: str = DEFAULT_PROJECT_ID
     prompt: str
     status: RunStatus = "queued"
-    budget: RunBudget = Field(default_factory=RunBudget)
     steps_used: int = 0
     tokens_used: int = 0
     tool_calls_used: int = 0
@@ -416,7 +406,6 @@ class CreateRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     prompt: str = Field(min_length=1, max_length=8_000)
-    budget: RunBudget | None = None
 
 
 class ApprovalDecisionRequest(BaseModel):

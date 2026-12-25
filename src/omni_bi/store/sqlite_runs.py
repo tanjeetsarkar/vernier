@@ -13,7 +13,6 @@ from omni_bi.models import (
     EventType,
     ExecutionProvenance,
     Run,
-    RunBudget,
     RunEvent,
     Thread,
     ViewSpec,
@@ -41,7 +40,6 @@ def row_to_run(row: sqlite3.Row) -> Run:
         project_id=row["project_id"],
         prompt=row["prompt"],
         status=row["status"],
-        budget=RunBudget.model_validate_json(row["budget_json"]),
         steps_used=row["steps_used"],
         tokens_used=row["tokens_used"],
         tool_calls_used=row["tool_calls_used"],
@@ -141,14 +139,13 @@ class RunStateMixin(SQLiteBase):
             if thread is None or thread["project_id"] != run.project_id:
                 raise ProjectConflictError("run must use its thread's project")
             conn.execute(
-                "INSERT INTO runs (id, thread_id, prompt, status, budget_json, created_at, updated_at, project_id)"
-                " VALUES (?,?,?,?,?,?,?,?)",
+                "INSERT INTO runs (id, thread_id, prompt, status, created_at, updated_at, project_id)"
+                " VALUES (?,?,?,?,?,?,?)",
                 (
                     run.id,
                     run.thread_id,
                     run.prompt,
                     run.status,
-                    run.budget.model_dump_json(),
                     run.created_at.isoformat(),
                     run.updated_at.isoformat(),
                     run.project_id,

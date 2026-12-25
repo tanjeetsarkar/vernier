@@ -15,7 +15,7 @@ It complements the reference documents:
 2. [Codebase map](#2-codebase-map)
 3. [How a question flows through the system](#3-how-a-question-flows-through-the-system)
 4. [Source routing internals](#4-source-routing-internals)
-5. [The harness: budgets, HITL, recovery](#5-the-harness-budgets-hitl-recovery)
+5. [The harness: timeout, HITL, recovery](#5-the-harness-timeout-hitl-recovery)
 6. [Events and the activity timeline](#6-events-and-the-activity-timeline)
 7. [Writing plugins](#7-writing-plugins)
 8. [The MCP bridge](#8-the-mcp-bridge)
@@ -157,7 +157,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/harness/auto_visualizer.py` | `ensure_mandatory_view`: deterministic fallback `ViewSpec` synthesizer (`kpi_strip`, `chart`, `table`, or `brief`) guaranteeing zero text-only runs. |
 | `omni_bi/harness/prompts.py` | Stability-ordered prompt assembly: static rules → approved knowledge → project memory → profiles → history → source plan → question (§5.1). |
 | `omni_bi/harness/reflector.py` | Asynchronous, deduplicated lessons and playbook drafts from execution events and explicit user feedback. |
-| `omni_bi/harness/engine.py` | `RunEngine`: the 5-stage bounded loop (`Probe -> Auto-Acquire/Organize -> Analyze -> Mandatory View Gate -> Action/Complete`), budgets and final synthesis. |
+| `omni_bi/harness/engine.py` | `RunEngine`: the 5-stage loop (`Probe -> Auto-Acquire/Organize -> Analyze -> Mandatory View Gate -> Action/Complete`) with an active safety timeout. |
 | `omni_bi/harness/dispatch.py` | Runs one tool or action call as a visible, timed step; creates approval requests; feeds each result to the provenance collector. |
 | `omni_bi/harness/provenance.py` | `ProvenanceCollector`: harvests SQL, row coverage, verbatim passages, freshness and uncertainty flags from real tool results (§5). |
 | `omni_bi/harness/runner.py` | `RunManager`: start, cancel, decide (exactly-once), and crash recovery. |
@@ -254,7 +254,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `web/src/api/learningTypes.ts` | Typed adaptations, source scores, playbooks, and decision outcome inputs. |
 | `web/src/lib/timeline.ts` | Pure reducer: events → `RunView` (steps, plan, approvals, views, answer). |
 | `web/src/lib/useRun.ts` | Hook: follows a run's stream and exposes `decide` and `cancel`. |
-| `web/src/lib/citations.ts` | `linkCitations`: evidence IDs → `#cite-<id>` links. |
+| `web/src/lib/citations.ts` | `linkCitations`: evidence IDs → `#cite-<id>` links (skips code spans, fenced blocks, URLs, and existing links). |
 | `web/src/lib/provenance.ts` | `FLAG_META` (uncertainty flag labels/help), `passageFor` (pill [N] → passage, matched on index *and* source ID), `timeAgo`. |
 | `web/src/lib/sheet.ts` | `SheetContext` / `useSheet`: open or close the single app-wide sheet. |
 | `web/src/lib/useMediaQuery.ts` | `useMediaQuery`, `useIsMobile` (below 768px) and `useIsCompact` (below 640px); safe when `matchMedia` is missing. |
@@ -294,7 +294,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `web/src/components/RunCard.tsx` | One run: status, the "Now:" banner, timeline, answer and the **Endorse Query** button. |
 | `web/src/components/ActivityTimeline.tsx` | Step rows, source plan and expandable request/result/evidence. |
 | `web/src/components/ApprovalCard.tsx` | Approve or reject, with an optional note. |
-| `web/src/components/CitedMarkdown.tsx` | Markdown with numbered `[N]` citation pills, the source badge strip, passage popovers (desktop) or sheets (mobile), and the unverified-ID warning. |
+| `web/src/components/CitedMarkdown.tsx` | GFM Markdown (`remark-gfm`: tables with horizontal scroll and alignment, task lists, strikethrough, autolinks, footnotes), theme-aware element styling, numbered `[N]` citation pills, the source badge strip, passage popovers (desktop) or sheets (mobile), and the unverified-ID warning. |
 | `web/src/components/BottomSheet.tsx` | `SheetProvider`: one sheet at a time (bottom sheet on phones, right drawer on desktop); closes on ✕, Escape, backdrop or browser Back. |
 | `web/src/components/FreshnessStrip.tsx` | One-line sources, row coverage, "Updated …" and uncertainty pills under an answer or view. |
 | `web/src/components/TrustDrawer.tsx` | "How was this calculated?": exact SQL with Copy, coverage, filters, cited passages and caveats; `PassageCard`. |
@@ -331,7 +331,7 @@ sequenceDiagram
     E->>R: plan_sources(prompt)
     R->>S: probes (schemas, values, hybrid search)
     R-->>UI: step_started / sources_planned / step_completed
-    loop until answer or budget
+    loop until answer or timeout
         E->>E: LLM call (step kind "llm")
         E->>P: tool call (step kind "tool")
         P->>S: read-only SQL, search, persist views/decisions
@@ -347,7 +347,7 @@ The reference scenario (`tests/fixtures/mock_script_northeast.json`) produces th
 
 | Phase | Events |
 | :--- | :--- |
-| Start | `run_started {model, web_search, budget}` |
+| Start | `run_started {model, web_search}` |
 | Routing | `step_started(routing)`, nested `step_started/completed(probe)` for documents and datasets, `sources_planned`, `step_completed(routing)` |
 | Each model turn | `step_started(llm)` → optional `thinking` → `step_completed(llm, "Next: duckdb_sql, doc_search")` |
 | Each tool | `step_started(tool)` → `tool_call` → `tool_result` (+ `view_spec` / `decision_created`) → `step_completed` |
@@ -376,9 +376,9 @@ The full recorded log is `web/src/lib/__fixtures__/northeast_events.json`.
 
 Every `reason` string is user-facing, so write it in plain English. Skipped reasons start with `Skipped:`.
 
-## 5. The harness: budgets, HITL, recovery
+## 5. The harness: timeout, HITL, recovery
 
-- **Budgets** (`RunBudget`): `max_steps`, `max_total_tokens`, `max_tool_calls` and `timeout_seconds`. They are checked before every model call and tool dispatch. Time counts only while the run is active (`Run.active_ms`); waiting for approval doesn't count. When a budget is nearly exhausted, the engine performs one tool-less `synthesis` step.
+- **Safety timeout & usage telemetry:** Step, token, and tool-call limits are not enforced. `DEFAULT_TIMEOUT_SECONDS` enforces a per-run active wall-clock safety timeout (`Run.active_ms`); waiting for approval does not count. On timeout, the run fails with `timeout: exceeded active time limit (<N>s)`. `steps_used`, `tokens_used`, `tool_calls_used`, and `active_ms` are still recorded as read-only telemetry.
 - **Evidence tracking:** `PluginContext.observed_ids` collects every ID a tool returned. `record_decision` refuses evidence that was not observed. `run_completed.unverified_ids` lists IDs cited in the answer that were never observed.
 - **Provenance:** `ToolDispatcher` hands every `duckdb_sql`, `doc_search` and `web_fetch` result to `ProvenanceCollector.observe()`. It keeps the exact (redacted) SQL, `WHERE` filters, rows analysed, truncation (`sampled` + `partial_coverage`), one verbatim passage per source (first result rows for datasets, the FTS snippet for documents, the fetched excerpt for pages) and each source's `ingested_at`. Views get `for_view(source_ids)`; the answer gets `finalize(cited_ids, unverified)`, which numbers passages so pill `[N]` is `citations[N-1]` and adds `unverified_claim` / `stale_source` (older than 30 days). The raw state is stored on the run across an approval pause. Provenance only comes from tool results, never from model text.
 - **HITL:** any plugin with `requires_approval=True` is never executed inline. `dispatch.py` persists an `ApprovalRequest` with `args_digest = sha256(canonical_json(args))`, emits `approval_required` and ends the segment. `RunManager.decide()` verifies the digest and claims execution atomically (`execution_status`: `not_started` → `running` → `succeeded`/`failed`), then resumes. A crash mid-action leaves the status `uncertain`, which is never retried automatically.
@@ -600,7 +600,7 @@ If `OMNI_API_KEY` is set, add `-H "X-API-Key: $KEY"` to every call.
 | Layer | Location | Command | What it proves |
 | :--- | :--- | :--- | :--- |
 | Unit | `tests/unit/` | `uv run pytest tests/unit` | Models, stores, SQL guard, egress/SSRF, registry, routing, MCP adapter, CLI, docs sync. |
-| Integration | `tests/integration/` | `uv run pytest tests/integration` | Full API runs with the mock model: SSE replay, HITL approve/reject, budgets, cancel, recovery, the hybrid BI scenario, and the v0.2 scenario (`test_v02_scenario.py`: digest → hybrid answer with metric, provenance and every v0.2 view kind). |
+| Integration | `tests/integration/` | `uv run pytest tests/integration` | Full API runs with the mock model: SSE replay, HITL approve/reject, timeout, cancel, recovery, the hybrid BI scenario, and the v0.2 scenario (`test_v02_scenario.py`: digest → hybrid answer with metric, provenance and every v0.2 view kind). |
 | v0.3 release | `tests/integration/test_v03_investigation_learning.py` | `uv run pytest tests/integration/test_v03_investigation_learning.py` | One offline scenario using HTTP fixtures, a mocked ExifTool result, real DuckDB recovery, persisted graph evidence, an endorsed playbook, approval and rollback, and a reopened SQLite database. |
 | Contract | `tests/integration/test_web_contract.py` | (part of pytest) | Backend event shapes still match the UI fixture. |
 | Live | `tests/integration/test_live_llm.py` | `uv run pytest -m live` | The scenario works against a configured real model (e.g. Ollama or OpenRouter). |

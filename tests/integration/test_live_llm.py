@@ -6,7 +6,7 @@ Skipped by default. Run with::
     uv run pytest -m live
 
 Model behaviour varies, so this checks the harness contract, not exact wording: the run routes,
-uses real tools, stays within budget, and ends paused for approval or completed with an answer.
+uses real tools, stays within the safety timeout, and ends paused for approval or completed with an answer.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ import pytest
 
 from omni_bi.config import Settings
 from omni_bi.harness.runner import RunManager
-from omni_bi.models import RunBudget
 from omni_bi.services import build_services
 from tests.conftest import FIXTURES
 from tests.integration.test_hybrid_bi_scenario import SCENARIO_PROMPT
@@ -35,7 +34,7 @@ async def test_live_hybrid_scenario(tmp_path: Path) -> None:
         await services.ingest("rss_news", {"path": str(FIXTURES / "sample_news.xml")})
         runs = RunManager(services)
         thread = await services.store.create_thread("live")
-        run = await runs.start(thread.id, SCENARIO_PROMPT, RunBudget(max_steps=10))
+        run = await runs.start(thread.id, SCENARIO_PROMPT)
         await runs.wait(run.id)
         final = await services.store.get_run(run.id)
         assert final is not None

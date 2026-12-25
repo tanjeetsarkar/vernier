@@ -84,7 +84,7 @@ class ToolDispatcher:
         ]
 
     async def report_error(self, call_id: str, name: str, error: str) -> dict[str, Any]:
-        """Show a rejected call (unknown tool, bad args, budget) as a failed step."""
+        """Show a rejected call (unknown tool, bad args) as a failed step."""
         async with self.recorder.step("tool", f"Calling {name[:60]}") as step:
             await self.bus.publish(
                 self.run_id,

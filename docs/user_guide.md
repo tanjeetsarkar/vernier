@@ -152,7 +152,7 @@ Every completed run is guaranteed to emit at least one visual (`view_created` be
 | `llm` | Chooses the next tool or drafts the answer. | `error` | Failed; outcome notes why. |
 | `tool` | Runs SQL, search, fetch, view creation, or decision recording. | `skipped` | Skipped by policy or relevance. |
 | `action` | Requests approval or runs an approved side effect. | `cancelled` | Stopped by the user. |
-| `synthesis` | Writes the final answer when a budget limit nears. | — | — |
+| `synthesis` | Legacy step kind kept for historical run logs (no longer emitted for new runs). | — | — |
 
 ### Views
 
@@ -192,7 +192,7 @@ Open **`Evidence Graph`** in `InsightStage` (or from the Settings menu before st
 
 - **Opt-in web search:** Disabled by default. Requires both a configured provider (`WEB_SEARCH_PROVIDER`) and toggling **Allow public web search** in the Settings menu. Queries are minimized (dataset names, column names, URLs, emails, IPs, and secret-like tokens are stripped). When coverage is `MISSING` or `PARTIAL`, Vernier fetches 3–5 public pages, stores raw Bronze blobs, indexes Silver documents, and extracts quantitative tables into `web_extracted_<run_id>`.
 - **Blocked sources:** Respects `robots.txt` and rate limits; paywalls, logins, and challenges are recorded without bypassing. Supply permitted HTML/PDF/image copies via the Evidence Graph card or `POST /v1/projects/{id}/manual-clip`.
-- **Read-only SQL & budgets:** Queries are restricted to `SELECT`/`WITH`, capped at `SQL_ROW_LIMIT`, and executed in isolated read-only DuckDB connections. Runs respect `DEFAULT_MAX_*` budgets and can be cancelled anytime.
+- **Read-only SQL & timeout:** Queries are restricted to `SELECT`/`WITH`, capped at `SQL_ROW_LIMIT`, and executed in isolated read-only DuckDB connections. Runs enforce `DEFAULT_TIMEOUT_SECONDS` (active time) and can be cancelled anytime.
 - **Auth modes (`OMNI_BI_AUTH_MODE`):**
   - `local` *(default)*: open on localhost when `OMNI_ADMIN_PASSWORD_HASH` is unset and `OMNI_AUTH_REQUIRED=false`; enforces Argon2 login + signed session cookie once configured (or `OMNI_API_KEY` for programmatic access).
   - `forward_auth`: trusts `Remote-User` / `Remote-Email` / `Remote-Groups` from **Authelia**, **Authentik**, or **Caddy** (restricted to `OMNI_TRUSTED_PROXY_IPS` when set).
@@ -295,8 +295,7 @@ All settings load from environment variables or `.env` (see `.env.example` for a
 | `EMBEDDING_MODEL` / `EMBEDDING_DIM` | `nomic-embed-text` / `768` | Embedding model and vector size. |
 | `EMBEDDING_BASE_URL` / `EMBEDDING_API_KEY` | *(unset)* | Optional separate OpenAI-compatible embeddings endpoint/key. |
 | `OMNI_MOCK_SCRIPT` / `OMNI_MOCK_DELAY_MS` | *(unset)* / `0` | Mock script path and per-turn delay (ms). |
-| `DEFAULT_MAX_STEPS` / `DEFAULT_MAX_TOTAL_TOKENS` | `12` / `64000` | Per-run step and token budgets. |
-| `DEFAULT_TIMEOUT_SECONDS` / `DEFAULT_MAX_TOOL_CALLS` | `180` / `24` | Per-run active time and tool-call budgets. |
+| `DEFAULT_TIMEOUT_SECONDS` | `180` | Per-run active safety timeout (seconds). |
 | `TOOL_TIMEOUT_SECONDS` | `30` | Per-tool execution timeout. |
 | `SQL_ROW_LIMIT` / `SQL_TIMEOUT_SECONDS` | `500` / `10` | Read-only SQL row cap and timeout. |
 | `OMNI_AUTO_DIGEST_LLM` | `false` | Optional LLM polish for source digests (8 s cap). |
@@ -341,4 +340,4 @@ All settings load from environment variables or `.env` (see `.env.example` for a
 | `403 insufficient role` | The current role lacks permission (`viewer` → `analyst` → `approver` → `admin`). |
 | OpenRouter + local Ollama embeddings | Keep `LLM_PROVIDER=openrouter` and set `EMBEDDING_BASE_URL=http://localhost:11434/v1`, `EMBEDDING_MODEL=nomic-embed-text`, `EMBEDDING_DIM=768`. |
 | `webhook` / `trigger_workflow` / `notify` unavailable | Set `WEBHOOK_URL`, `WORKFLOW_WEBHOOK_URL`, or `APPRISE_URLS` in `.env` and restart. |
-| `docker compose` can't reach host Ollama | Set `LLM_BASE_URL=http://host.docker.internal:11434/v1` in `.env` (Linux: add `extra_hosts: host.docker.internal:host-gateway` or run Ollama on a shared network). |
+| `docker compose` can't reach host Ollama | Keep `EMBEDDING_BASE_URL` / `LLM_BASE_URL` for local runs, and set `DOCKER_EMBEDDING_BASE_URL=http://host.docker.internal:11434/v1` in `.env` (`compose.yaml` already maps `host.docker.internal:host-gateway`). For chat on host Ollama, set `LLM_BASE_URL=http://host.docker.internal:11434/v1`. |

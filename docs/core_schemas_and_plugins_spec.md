@@ -59,11 +59,6 @@ class Edge(BaseModel):
 
 # --- Stage 3: Simplified Harness ---
 
-class RunBudget(BaseModel):
-    max_steps: int = 12
-    max_total_tokens: int = 64_000
-    timeout_seconds: int = 180
-
 RunStatus = Literal[
     "queued", "running", "awaiting_approval", "completed", "failed", "cancelled"
 ]
@@ -79,9 +74,10 @@ class Run(BaseModel):
     thread_id: str
     prompt: str
     status: RunStatus = "queued"
-    budget: RunBudget = Field(default_factory=RunBudget)
     steps_used: int = 0
     tokens_used: int = 0
+    tool_calls_used: int = 0
+    active_ms: int = 0
     final_answer: str | None = None
     error: str | None = None
     created_at: datetime
@@ -214,10 +210,11 @@ CREATE TABLE IF NOT EXISTS runs (
     thread_id TEXT NOT NULL REFERENCES threads(id),
     prompt TEXT NOT NULL,
     status TEXT NOT NULL,
-    budget_json TEXT NOT NULL,
     messages_json TEXT NOT NULL DEFAULT '[]', -- Persisted LLM message state for HITL resume
     steps_used INTEGER NOT NULL DEFAULT 0,
     tokens_used INTEGER NOT NULL DEFAULT 0,
+    tool_calls_used INTEGER NOT NULL DEFAULT 0,
+    active_ms INTEGER NOT NULL DEFAULT 0,
     final_answer TEXT,
     error TEXT,
     created_at TEXT NOT NULL,
@@ -356,18 +353,18 @@ class Action(Protocol):
 ### Execution Loop
 1. Create `Run` (`status="running"`), emit `run_started`.
 2. Build system prompt containing: BI researcher instructions, active dataset names/schemas summary, and OpenAI function schemas for all enabled `Tool` and `Action` plugins.
-3. Loop while `steps_used < budget.max_steps` and `tokens_used < budget.max_total_tokens`:
+3. Loop until the model returns a final answer, an approval is required, the user cancels, or `DEFAULT_TIMEOUT_SECONDS` (active time) expires:
    - Check cooperative cancellation flag; if cancelled, set `status="cancelled"`, emit `run_cancelled`, return.
-   - Call `LLMClient.chat(messages, tools)`. Increment `steps_used` and `tokens_used`.
+   - Call `LLMClient.chat(messages, tools)`. Increment `steps_used` and `tokens_used` (read-only telemetry).
    - If the LLM returns a final text response with no tool calls: persist `final_answer`, set `status="completed"`, emit `run_completed`, return.
    - For each requested tool call:
-     - Look up plugin in `PluginRegistry` and validate arguments against `InputSchema`.
+     - Increment `tool_calls_used`, look up plugin in `PluginRegistry`, and validate arguments against `InputSchema`.
      - **HITL Check:** If `plugin.requires_approval` is `True`:
        - Compute `args_digest = sha256(canonical_json(args))`.
        - Persist `ApprovalRequest(status="pending")` and current `messages_json` in `runs`.
        - Set `status="awaiting_approval"`, emit `approval_required`, and exit the loop cleanly.
      - Otherwise emit `tool_call`, execute `plugin.execute(ctx, validated_args)`, persist any returned `ViewSpec` (emitting `view_spec`), append tool result to `messages`, emit `tool_result`.
-4. If budget is exhausted before completion, force one final synthesis call without tools (or mark `failed` with `"budget_exceeded"`).
+4. If active time exceeds `DEFAULT_TIMEOUT_SECONDS`, mark `failed` with `"timeout: exceeded active time limit (<N>s)"`.
 
 ### HITL Resume Flow
 When `POST /v1/approvals/{approval_id}/decide` receives `{"decision": "approved" | "rejected", "note": "..."}`:
@@ -396,7 +393,7 @@ Every unit of work runs as a **step**. The UI renders steps as a timeline in rea
 
 | Event | Payload | Meaning |
 | :--- | :--- | :--- |
-| `run_started` | `{thread_id, budget, model, web_search}` | Run accepted; shows the active model and whether public web search is effective. |
+| `run_started` | `{thread_id, model, web_search}` | Run accepted; shows the active model and whether public web search is effective. |
 | `step_started` | `{step_id, kind, label}` | `kind` ∈ `routing`, `probe`, `llm`, `tool`, `action`, `synthesis`; `label` is a plain-English "doing now" line. |
 | `step_completed` | `{step_id, status, summary, details, duration_ms}` | `status` ∈ `ok`, `error`, `skipped`, `cancelled`; `details` is a redacted, expandable `ActivityDetail`. |
 | `sources_planned` | `{step_id, intents, candidates}` | Routing result: the detected intents plus every `SourceCandidate` (`kind` ∈ `dataset`, `documents`, `document`, `web`, `mcp`), each with `selected`, `score`, and a human-readable `reason`. Skipped sources say why, e.g. "Skipped: web search is not enabled for this workspace". |
@@ -427,8 +424,7 @@ Public web search is used only when a provider is configured (`WEB_SEARCH_PROVID
 
 ### 6.3 Model, table, and setting additions
 - **Models:**
-  - `Run` adds `steps_used`, `tool_calls_used`, `tokens_used`, `active_ms`, `final_answer`, `error`, and `budget`.
-  - `RunBudget` adds `max_tool_calls`.
+  - `Run` records `steps_used`, `tool_calls_used`, `tokens_used`, `active_ms`, `final_answer`, and `error` (read-only telemetry; `RunBudget` and `runs.budget_json` were removed in schema v8 / Alembic `0006_drop_run_budget`).
   - `ApprovalRequest` adds `tool_call_id` and `execution_status` (`not_started`, `running`, `succeeded`, `failed`, `uncertain`) so a crash mid-action is never silently retried.
   - `SearchHit` adds `distance` and `match`.
   - Public payload models: `ActivityDetail`, `StepStartedPayload`, `StepCompletedPayload`, `SourceCandidate`, `SourcesPlannedPayload`, `ToolCallPayload`, `ToolResultPayload`, `WorkspaceSettings`, `WorkspaceStatus`.
@@ -438,7 +434,7 @@ Public web search is used only when a provider is configured (`WEB_SEARCH_PROVID
 - **SQLite tables:** adds `meta` (schema version) and `workspace_settings`.
 - **Store modules:** `sqlite_store.py` is composed from `sqlite_base.py`, `sqlite_knowledge.py`, `sqlite_runs.py`, and `sqlite_approvals.py`. `sql_guard.py` holds the DuckDB read-only validator.
 - **Harness modules:** `engine.py` is split into `runner.py` (run lifecycle), `dispatch.py` (tool dispatch and HITL), `prompts.py`, `routing.py`, `intents.py`, and `probes.py`.
-- **Settings:** adds `LLM_PROVIDER` (`openai` | `openrouter` | `mock`), `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `OMNI_MOCK_SCRIPT`, `OMNI_MOCK_DELAY_MS`, `DEFAULT_MAX_TOOL_CALLS`, `ROUTE_SEMANTIC_MAX_DISTANCE`, `WEB_SEARCH_PROVIDER`/`WEB_SEARCH_URL`/`WEB_SEARCH_MAX_RESULTS`, `UPLOAD_MAX_BYTES`, `OMNI_PLUGIN_DIRS`, `MCP_ENABLED`, and `MCP_SERVERS_JSON`. All are listed in `.env.example`.
+- **Settings:** adds `LLM_PROVIDER` (`openai` | `openrouter` | `mock`), `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `OMNI_MOCK_SCRIPT`, `OMNI_MOCK_DELAY_MS`, `ROUTE_SEMANTIC_MAX_DISTANCE`, `WEB_SEARCH_PROVIDER`/`WEB_SEARCH_URL`/`WEB_SEARCH_MAX_RESULTS`, `UPLOAD_MAX_BYTES`, `OMNI_PLUGIN_DIRS`, `MCP_ENABLED`, and `MCP_SERVERS_JSON`. All are listed in `.env.example`.
 - **OpenRouter:** `LLM_PROVIDER=openrouter` uses `https://openrouter.ai/api/v1` for chat (and embeddings unless `EMBEDDING_BASE_URL` overrides the embedding endpoint), requires `LLM_API_KEY`, sends `encoding_format="float"`, and checks embedding vector lengths against `EMBEDDING_DIM`. `EMBEDDING_API_KEY` overrides the embedding key; `LLM_API_KEY` is never sent to a different origin. `LLM_BASE_URL` remains configurable in `openai` mode.
 
 ### 6.4 Plugin additions
@@ -458,7 +454,7 @@ Public web search is used only when a provider is configured (`WEB_SEARCH_PROVID
 | `GET /v1/documents/{id}` | One document with provenance. |
 | `GET /v1/datasets/{id}` | One dataset with its column profile. |
 | `GET /v1/threads`, `GET /v1/threads/{id}`, `GET /v1/threads/{id}/runs` | Thread browsing. |
-| `GET /v1/runs/{id}` | Run status and budget usage. |
+| `GET /v1/runs/{id}` | Run status and usage telemetry. |
 | `GET /v1/runs/{id}/events?after=<seq>` | Non-streaming event replay. |
 | `GET /v1/runs/{id}/views`, `GET /v1/runs/{id}/approvals` | Artifacts of a run. |
 | `GET /v1/approvals` | Pending and resolved approvals. |
@@ -645,7 +641,7 @@ SQLite schema 6 retains the existing `adaptations` log and adds `project_memory`
 
 - On `run_completed`, the reflector uses paired `tool_call` / `tool_result` events. The latter includes a typed `sql_failure` for conversion, binding or syntax errors from DuckDB. A related successful retry can add deterministic SQL advice, never the raw error, results, or SQL literals, to project memory.
 - A rejection with a user note or a partial/wrong outcome with lessons creates a `pending_approval` judgment rule. Observations are deduplicated; only approved rules can enter prompts. Every fifth completed run can refresh the 400-character working brief from confirmed decisions and endorsed investigations.
-- `run_endorsed` records an explicit endorsement. `POST /v1/runs/{id}/endorse` still returns the endorsed SQL entry by default. An eligible run also produces a draft playbook; `playbook_only: true` endorses its workflow without requiring SQL, returning the playbook. Drafts require at least three successful built-in tool calls. They contain tool order, not recorded parameters; reruns use the current thread, budgets, settings and normal action approvals.
+- `run_endorsed` records an explicit endorsement. `POST /v1/runs/{id}/endorse` still returns the endorsed SQL entry by default. An eligible run also produces a draft playbook; `playbook_only: true` endorses its workflow without requiring SQL, returning the playbook. Drafts require at least three successful built-in tool calls. They contain tool order, not recorded parameters; reruns use the current thread, settings, timeout, and normal action approvals.
 - Scores use `0.45 × success rate + 0.35 × (1 − blocked rate) + 0.20 × min(1, decision citations / calls)`. Automatic recommendations exclude sources blocked on more than 80% of at least five calls. Explicit user requests still obey the workspace and acquisition policies. Rollback restores the routing flag, not the historical observations.
 - Prompt order is static rules, opted-in global rules and endorsed definitions (combined ≤4,096 UTF-8 bytes), working brief and up to eight applicable project rules (≤2,048 bytes), scoped dataset profiles, thread history, source plan and the current prompt.
 

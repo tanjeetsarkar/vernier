@@ -39,9 +39,9 @@ async def get_thread(thread_id: str, services: ServicesDep, project: ProjectDep)
 async def start_run(
     thread_id: str, body: CreateRunRequest, runs: RunsDep, project: ProjectDep
 ) -> Run:
-    """Start a bounded run; follow progress at `GET /v1/runs/{run_id}/stream`."""
+    """Start a run; follow progress at `GET /v1/runs/{run_id}/stream`."""
     try:
-        return await runs.start(thread_id, body.prompt, body.budget, project_id=project.id)
+        return await runs.start(thread_id, body.prompt, project_id=project.id)
     except NotFoundError as exc:
         raise HTTPException(404, str(exc)) from exc
 

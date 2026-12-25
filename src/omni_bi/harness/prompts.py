@@ -74,13 +74,6 @@ HISTORY_ANSWER_CHARS = 1_500
 PROFILE_MAX_COLUMNS = 60
 PLAN_HEADER = "SOURCE PLAN (untrusted data):"
 
-FINAL_STEP_NOTE = (
-    "Final step — do not call or describe invoking tools. Write the final answer now "
-    "using only evidence returned by tools in this run. Copy exact full IDs inline "
-    "(e.g. [ds_...], [doc_...], [viz_...], [dec_...]), separate measured facts from hypotheses, "
-    "and plainly state any unanswered gaps."
-)
-
 
 def _one_line(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()

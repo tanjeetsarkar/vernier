@@ -20,10 +20,13 @@ services:
     env_file:
       - path: .env
         required: false
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       OMNI_DATA_DIR: /data
       WEB_SEARCH_URL: "${DOCKER_WEB_SEARCH_URL:-http://searxng:8080}"
       WEB_SEARCH_ALLOW_PRIVATE_HOSTS: "${DOCKER_WEB_SEARCH_ALLOW_PRIVATE_HOSTS:-true}"
+      EMBEDDING_BASE_URL: "${DOCKER_EMBEDDING_BASE_URL:-${EMBEDDING_BASE_URL:-}}"
     volumes:
       - vernier_data:/data
     depends_on:
@@ -52,11 +55,14 @@ services:
     env_file:
       - path: .env
         required: false
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       OMNI_DATA_DIR: /data
       OMNI_READYZ_REQUIRE_WORKER: "true"
       WEB_SEARCH_URL: "${DOCKER_WEB_SEARCH_URL:-http://searxng:8080}"
       WEB_SEARCH_ALLOW_PRIVATE_HOSTS: "${DOCKER_WEB_SEARCH_ALLOW_PRIVATE_HOSTS:-true}"
+      EMBEDDING_BASE_URL: "${DOCKER_EMBEDDING_BASE_URL:-${EMBEDDING_BASE_URL:-}}"
     volumes:
       - vernier_data:/data
     depends_on:

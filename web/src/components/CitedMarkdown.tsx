@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import Markdown from 'react-markdown'
+import Markdown, { type Components } from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 
 import type { Citation, ExecutionProvenance } from '../api/types'
 import { linkCitations } from '../lib/citations'
@@ -10,6 +11,90 @@ import { useIsMobile } from '../lib/useMediaQuery'
 import { PassageCard } from './TrustDrawer'
 
 const KIND_ICON: Record<string, string> = { doc: '📄', ds: '🗂️', viz: '📊', dec: '✅' }
+const REMARK_PLUGINS = [remarkGfm]
+const ALIGN_CLASS: Record<string, string> = {
+  left: 'text-left',
+  center: 'text-center',
+  right: 'text-right',
+}
+
+const STATIC_COMPONENTS: Components = {
+  h1: ({ id, children }) => <h1 id={id} className="mt-3 mb-1.5 text-base font-semibold text-ink first:mt-0">{children}</h1>,
+  h2: ({ id, children }) => <h2 id={id} className="mt-3 mb-1 text-[15px] font-semibold text-ink first:mt-0">{children}</h2>,
+  h3: ({ id, children }) => <h3 id={id} className="mt-2.5 mb-1 text-sm font-semibold text-ink first:mt-0">{children}</h3>,
+  h4: ({ id, children }) => (
+    <h4 id={id} className="mt-2 mb-1 text-xs font-semibold uppercase tracking-wide text-ink-muted first:mt-0">{children}</h4>
+  ),
+  h5: ({ id, children }) => <h5 id={id} className="mt-2 mb-0.5 text-xs font-semibold text-ink-muted first:mt-0">{children}</h5>,
+  h6: ({ id, children }) => <h6 id={id} className="mt-2 mb-0.5 text-xs font-semibold text-ink-subtle first:mt-0">{children}</h6>,
+  p: ({ children }) => <p className="my-1.5 first:mt-0 last:mb-0">{children}</p>,
+  ul: ({ className, children }) => (
+    <ul className={className?.includes('contains-task-list') ? 'my-1.5 list-none space-y-1 pl-0.5' : 'my-1.5 list-disc space-y-0.5 pl-5'}>
+      {children}
+    </ul>
+  ),
+  ol: ({ start, children }) => <ol start={start} className="my-1.5 list-decimal space-y-0.5 pl-5">{children}</ol>,
+  li: ({ id, className, children }) => <li id={id} className={className?.includes('task-list-item') ? 'list-none' : undefined}>{children}</li>,
+  input: ({ type, checked, disabled }) =>
+    type === 'checkbox' ? (
+      <input type="checkbox" checked={Boolean(checked)} disabled={disabled} readOnly className="mr-1.5 align-middle accent-brand" />
+    ) : null,
+  blockquote: ({ children }) => <blockquote className="my-2 border-l-2 border-border-strong pl-3 text-ink-muted">{children}</blockquote>,
+  hr: () => <hr className="my-3 border-0 border-t border-border" />,
+  pre: ({ children }) => (
+    <pre className="my-2 max-w-full overflow-x-auto rounded-[var(--radius-control)] border border-border bg-surface-subtle p-2.5 font-mono text-xs leading-normal text-ink [&_code]:rounded-none [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">
+      {children}
+    </pre>
+  ),
+  code: ({ className, children }) => (
+    <code className={`rounded bg-surface-subtle px-1 py-0.5 font-mono text-[0.85em] text-ink ${className ?? ''}`}>{children}</code>
+  ),
+  strong: ({ children }) => <strong className="font-semibold text-ink">{children}</strong>,
+  del: ({ children }) => <del className="text-ink-muted line-through">{children}</del>,
+  img: ({ src, alt, title }) => (
+    <img src={src} alt={alt ?? ''} title={title} className="my-2 max-w-full rounded-[var(--radius-control)] border border-border" />
+  ),
+  table: ({ children }) => (
+    <div
+      className="my-2.5 w-full max-w-full overflow-x-auto rounded-[var(--radius-control)] border border-border bg-surface"
+      data-testid="markdown-table-wrap"
+    >
+      <table className="w-full border-collapse text-left text-xs leading-snug text-ink">{children}</table>
+    </div>
+  ),
+  thead: ({ children }) => <thead className="border-b border-border bg-surface-subtle text-ink">{children}</thead>,
+  tbody: ({ children }) => <tbody className="divide-y divide-border [&>tr:nth-child(even)]:bg-surface-subtle/35">{children}</tbody>,
+  th: ({ align, style, colSpan, rowSpan, children }) => (
+    <th
+      colSpan={colSpan}
+      rowSpan={rowSpan}
+      className={`px-2.5 py-1.5 align-bottom font-semibold text-ink ${ALIGN_CLASS[style?.textAlign ?? align ?? ''] ?? 'text-left'}`}
+    >
+      {children}
+    </th>
+  ),
+  td: ({ align, style, colSpan, rowSpan, children }) => (
+    <td
+      colSpan={colSpan}
+      rowSpan={rowSpan}
+      className={`px-2.5 py-1.5 align-top text-ink tabular-nums ${ALIGN_CLASS[style?.textAlign ?? align ?? ''] ?? 'text-left'}`}
+    >
+      {children}
+    </td>
+  ),
+  section: ({ id, className, children, ...props }) => {
+    const isFootnotes = 'data-footnotes' in props
+    return (
+      <section
+        id={id}
+        className={isFootnotes ? 'mt-3 border-t border-border pt-2 text-xs text-ink-muted' : className}
+        data-footnotes={isFootnotes ? '' : undefined}
+      >
+        {children}
+      </section>
+    )
+  },
+}
 
 interface Props {
   text: string
@@ -80,8 +165,10 @@ export function CitedMarkdown({ text, citations = [], unverified = [], provenanc
     setPopover({ n, top: rect.bottom + 4, left: Math.max(8, Math.min(rect.left, window.innerWidth - 344)) })
   }
 
+  const linkedText = useMemo(() => linkCitations(text), [text])
+
   return (
-    <div className="prose-sm max-w-none text-ink [&_li]:ml-5 [&_ol]:list-decimal [&_p]:my-1.5 [&_ul]:list-disc">
+    <div className="min-w-0 max-w-none break-words text-sm leading-relaxed text-ink">
       {citations.length > 0 && (
         <div className="mb-1 flex flex-wrap gap-1" data-testid="source-badges">
           {citations.map((c, i) => (
@@ -104,14 +191,16 @@ export function CitedMarkdown({ text, citations = [], unverified = [], provenanc
         </div>
       )}
       <Markdown
+        remarkPlugins={REMARK_PLUGINS}
         components={{
-          a: ({ href, children }) => {
+          ...STATIC_COMPONENTS,
+          a: ({ id: anchorId, href, children }) => {
             if (href?.startsWith('#cite-')) {
               const id = href.slice(6)
               const n = index.get(id)
               if (!n)
                 return (
-                  <span className="mx-0.5 rounded bg-surface-subtle px-1 text-xs text-ink-subtle" title={id}>
+                  <span className="mx-0.5 whitespace-nowrap rounded bg-surface-subtle px-1 text-xs text-ink-subtle" title={id}>
                     source
                   </span>
                 )
@@ -121,7 +210,7 @@ export function CitedMarkdown({ text, citations = [], unverified = [], provenanc
                   data-testid="citation"
                   data-index={n}
                   aria-label={`Source ${n}: ${citations[n - 1].title}`}
-                  className="mx-0.5 rounded-full bg-brand-soft px-1.5 py-0.5 text-xs font-semibold text-brand ring-1 ring-brand/30 hover:bg-brand-soft/80"
+                  className="mx-0.5 whitespace-nowrap rounded-full bg-brand-soft px-1.5 py-0.5 text-xs font-semibold text-brand ring-1 ring-brand/30 hover:bg-brand-soft/80"
                   onClick={(e) => {
                     e.stopPropagation()
                     show(n, e.currentTarget)
@@ -131,15 +220,22 @@ export function CitedMarkdown({ text, citations = [], unverified = [], provenanc
                 </button>
               )
             }
+            const external = Boolean(href && /^https?:\/\//.test(href))
             return (
-              <a href={href} target="_blank" rel="noreferrer" className="text-brand underline">
+              <a
+                id={anchorId}
+                href={href}
+                target={external ? '_blank' : undefined}
+                rel={external ? 'noreferrer' : undefined}
+                className="break-words text-brand underline underline-offset-2 hover:text-brand-hover"
+              >
                 {children}
               </a>
             )
           },
         }}
       >
-        {linkCitations(text)}
+        {linkedText}
       </Markdown>
       {unverified.length > 0 && (
         <p className="mt-2 text-xs text-warn">

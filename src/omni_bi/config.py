@@ -46,10 +46,7 @@ class Settings(BaseSettings):
     omni_mock_script: Path | None = None
     omni_mock_delay_ms: int = 0
 
-    default_max_steps: int = 12
-    default_max_total_tokens: int = 64_000
     default_timeout_seconds: int = 180
-    default_max_tool_calls: int = 24
     tool_timeout_seconds: float = 30.0
     route_semantic_max_distance: float = 0.55
     sql_row_limit: int = 500

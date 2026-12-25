@@ -1,7 +1,7 @@
-"""Bounded, observable agent loop with a human-in-the-loop gate for side-effecting actions.
+"""Observable agent loop with a human-in-the-loop gate for side-effecting actions.
 
 One `run()` call drives a run segment: route → (think → act)* → answer, or until an action
-needs approval, a budget is exhausted, the user cancels, or the model fails. Every unit of
+needs approval, the run times out, the user cancels, or the model fails. Every unit of
 work is wrapped in a visible step (see `events.StepRecorder`), and the full transcript is
 persisted after each turn so a paused run resumes exactly where it stopped.
 """
@@ -24,7 +24,6 @@ from omni_bi.harness.dispatch import EVIDENCE_ID_RE, CallError, ToolDispatcher, 
 from omni_bi.harness.events import EventBus, StepRecorder
 from omni_bi.harness.llm import LLMError, ToolCall
 from omni_bi.harness.prompts import (
-    FINAL_STEP_NOTE,
     assistant_message,
     error_message,
     opening_messages,
@@ -38,10 +37,6 @@ from omni_bi.redact import redact_text
 from omni_bi.services import Services, WebPolicy
 
 log = logging.getLogger(__name__)
-
-
-class BudgetExceededError(RuntimeError):
-    pass
 
 
 def args_digest(args: dict[str, Any]) -> str:
@@ -64,10 +59,11 @@ class RunEngine:
         if run is None:
             raise KeyError(run_id)
         started = time.monotonic()
+        timeout_seconds = self.services.settings.default_timeout_seconds
         try:
-            remaining = run.budget.timeout_seconds - run.active_ms / 1000
+            remaining = timeout_seconds - run.active_ms / 1000
             if remaining <= 0:
-                raise BudgetExceededError("time budget exhausted")
+                raise TimeoutError
             async with asyncio.timeout(remaining):
                 await self._segment(run, resume_approval_id)
         except asyncio.CancelledError:
@@ -81,11 +77,7 @@ class RunEngine:
                 started,
                 "failed",
                 "run_failed",
-                error="budget_exceeded: time budget exhausted",
-            )
-        except BudgetExceededError as exc:
-            await self._end(
-                run_id, started, "failed", "run_failed", error=f"budget_exceeded: {exc}"
+                error=f"timeout: exceeded active time limit ({timeout_seconds}s)",
             )
         except LLMError as exc:
             await self._end(
@@ -131,7 +123,6 @@ class RunEngine:
                 "run_started",
                 {
                     "thread_id": run.thread_id,
-                    "budget": run.budget.model_dump(),
                     "model": self.services.llm.model,
                     "web_search": "enabled"
                     if policy.search_effective
@@ -158,20 +149,10 @@ class RunEngine:
         while True:
             current = await self.store.get_run(run.id)
             assert current is not None
-            budget = current.budget
-            if current.tokens_used >= budget.max_total_tokens:
-                raise BudgetExceededError("token budget exhausted")
-            if current.steps_used >= budget.max_steps:
-                raise BudgetExceededError("step budget exhausted")
-            final = current.steps_used >= budget.max_steps - 1
-            tools = [] if final else self.services.registry.tool_schemas(offered)
-            convo = (
-                [*messages, {"role": "system", "content": FINAL_STEP_NOTE}] if final else messages
-            )
-            label = "Writing the final answer" if final else "Deciding the next step"
-            async with recorder.step("synthesis" if final else "llm", label) as step:
-                response = await self.services.llm.chat(convo, tools)
-                calls = [] if final else response.tool_calls
+            tools = self.services.registry.tool_schemas(offered)
+            async with recorder.step("llm", "Deciding the next step") as step:
+                response = await self.services.llm.chat(messages, tools)
+                calls = response.tool_calls
                 step.summary = (
                     f"Next: {', '.join(c.name for c in calls)}"
                     if calls
@@ -180,9 +161,7 @@ class RunEngine:
                     else "No answer produced"
                 )
                 step.details = [
-                    ActivityDetail(
-                        label="Step", value=f"{current.steps_used + 1} of {budget.max_steps}"
-                    ),
+                    ActivityDetail(label="Step", value=str(current.steps_used + 1)),
                     ActivityDetail(label="Tokens", value=str(response.total_tokens)),
                 ]
             await self.store.update_run(
@@ -198,8 +177,6 @@ class RunEngine:
             if not calls:
                 await self.store.set_run_messages(run.id, messages)
                 if not response.content:
-                    if final:
-                        raise BudgetExceededError("step budget exhausted before an answer")
                     raise LLMError("model returned an empty response")
                 await self._complete(run.id, ctx, dispatcher, response.content, messages)
                 return
@@ -249,11 +226,6 @@ class RunEngine:
                 continue
             run = await self.store.get_run(run_id)
             assert run is not None
-            if run.tool_calls_used >= run.budget.max_tool_calls:
-                messages.append(
-                    await dispatcher.report_error(call.id, call.name, "tool call budget exhausted")
-                )
-                continue
             await self.store.update_run(run_id, tool_calls_used=run.tool_calls_used + 1)
             try:
                 plugin, params = dispatcher.resolve(call.name, call.arguments, offered)

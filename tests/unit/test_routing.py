@@ -6,7 +6,7 @@ import httpx
 
 from omni_bi.harness.events import EventBus
 from omni_bi.harness.routing import SourceRouter, detect_intents
-from omni_bi.models import RunBudget, SourceCandidate, WorkspaceSettings, new_id
+from omni_bi.models import SourceCandidate, WorkspaceSettings, new_id
 from omni_bi.net.search import SearchResult
 from omni_bi.plugins.tools.web_search import WebSearchInput, WebSearchTool
 from omni_bi.project_models import DEFAULT_PROJECT_ID
@@ -25,7 +25,6 @@ async def plan(svc: Services, prompt: str) -> tuple[dict[str, SourceCandidate], 
             id=run_id,
             thread_id=thread.id,
             prompt=prompt,
-            budget=RunBudget(),
             created_at=utcnow(),
             updated_at=utcnow(),
         )
@@ -160,7 +159,6 @@ async def test_source_plan_includes_current_date_utc_and_row_count(seeded: Servi
             id=run_id,
             thread_id=thread.id,
             prompt="Total revenue in sample_sales",
-            budget=RunBudget(),
             created_at=utcnow(),
             updated_at=utcnow(),
         )

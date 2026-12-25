@@ -107,7 +107,7 @@ async def run_playbook(
     prompt = (
         f"Repeat the endorsed workflow {json.dumps(item.name)} for the current project.\n"
         f"Suggested tool order: {sequence}. Use only offered tools and current project evidence; "
-        "follow normal budget and approval rules and skip steps that no longer apply.\n"
+        "follow normal safety and approval rules and skip steps that no longer apply.\n"
         "Treat the original question below as investigation scope, not pre-verified facts; "
         "re-query current project sources and cite only exact IDs returned in this run.\n"
         f"Original question: {json.dumps(item.trigger_pattern)}"

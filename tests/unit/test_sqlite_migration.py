@@ -10,11 +10,14 @@ from omni_bi.store.sqlite_base import DDL, SCHEMA_VERSION
 from omni_bi.store.sqlite_store import SQLiteStore
 from tests.conftest import TEST_DIM
 
-V01_DDL = DDL.replace(",\n    provenance_json TEXT NOT NULL DEFAULT '{}'", "")
+V01_DDL = DDL.replace(
+    "    status TEXT NOT NULL,\n    messages_json",
+    "    status TEXT NOT NULL,\n    budget_json TEXT NOT NULL,\n    messages_json",
+).replace(",\n    provenance_json TEXT NOT NULL DEFAULT '{}'", "")
 
 
 def make_v01_db(path: Path) -> None:
-    assert "provenance_json" not in V01_DDL
+    assert "provenance_json" not in V01_DDL and "budget_json" in V01_DDL
     conn = sqlite3.connect(path)
     conn.executescript(V01_DDL)
     now = utcnow().isoformat()
@@ -41,6 +44,8 @@ async def test_v01_database_upgrades_in_place(tmp_path: Path) -> None:
     store = SQLiteStore(path, embedding_dim=TEST_DIM)
     run = await store.get_run("run_1")
     assert run is not None and run.final_answer == "old answer" and run.provenance is None
+    run_cols = {r["name"] for r in store._conn.execute("PRAGMA table_info(runs)")}
+    assert "budget_json" not in run_cols
     [view] = await store.list_views("run_1")
     assert view.title == "Old view" and view.source_ids == ["ds_1"] and view.provenance is None
 

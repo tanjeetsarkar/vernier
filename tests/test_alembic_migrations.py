@@ -57,6 +57,8 @@ async def test_alembic_fresh_db_and_sqlite_store_parity(tmp_path: Path) -> None:
     sqlite_schema = _schema_map(sqlite_db)
 
     assert set(alembic_schema) >= V1_TABLES
+    assert "budget_json" not in alembic_schema["runs"]
+    assert "budget_json" not in sqlite_schema["runs"]
     baseline_from_alembic = {k: v for k, v in alembic_schema.items() if k not in V1_TABLES}
     baseline_from_sqlite = {k: v for k, v in sqlite_schema.items() if k not in V1_TABLES}
     assert baseline_from_alembic == baseline_from_sqlite
@@ -103,6 +105,8 @@ def test_alembic_downgrade_and_reupgrade_v1_revisions(tmp_path: Path) -> None:
 
     command.downgrade(cfg, "0001_v0_3_baseline")
     assert not (V1_TABLES & set(_schema_map(db_path)))
+    assert "budget_json" in _schema_map(db_path)["runs"]
 
     command.upgrade(cfg, "head")
     assert set(_schema_map(db_path)) >= V1_TABLES
+    assert "budget_json" not in _schema_map(db_path)["runs"]

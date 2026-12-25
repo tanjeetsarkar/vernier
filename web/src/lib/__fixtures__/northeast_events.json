@@ -1,86 +1,80 @@
 [
  {
   "seq": 1,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "run_started",
   "payload": {
-   "thread_id": "thr_b2545178d3c647699b316b005ace6e37",
-   "budget": {
-    "max_steps": 12,
-    "max_total_tokens": 64000,
-    "timeout_seconds": 180,
-    "max_tool_calls": 24
-   },
+   "thread_id": "thr_13c4aa92f0f24f699cc5d8132d20af01",
    "model": "mock",
    "web_search": "public web access is not enabled for this workspace"
   },
-  "created_at": "2026-12-24T08:14:03.228726Z"
+  "created_at": "2026-12-24T10:22:08.341202Z"
  },
  {
   "seq": 2,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_started",
   "payload": {
-   "step_id": "stp_7ac6a7324c2a4952ad1bda38faa9b085",
+   "step_id": "stp_5fe10ab51f2747f099bff27dc3664768",
    "kind": "routing",
    "label": "Deciding where to look"
   },
-  "created_at": "2026-12-24T08:14:03.229306Z"
+  "created_at": "2026-12-24T10:22:08.341860Z"
  },
  {
   "seq": 3,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_started",
   "payload": {
-   "step_id": "stp_45353776f158416c8bcbe0c8d872ebbb",
-   "kind": "probe",
-   "label": "Searching workspace documents"
-  },
-  "created_at": "2026-12-24T08:14:03.229859Z"
- },
- {
-  "seq": 4,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
-  "event_type": "step_started",
-  "payload": {
-   "step_id": "stp_5db4baef1c6e40418e2ca2c4678e4abc",
+   "step_id": "stp_c349b326abe546c28228f6063bb48abc",
    "kind": "probe",
    "label": "Matching the question to dataset columns and values"
   },
-  "created_at": "2026-12-24T08:14:03.229563Z"
+  "created_at": "2026-12-24T10:22:08.342155Z"
+ },
+ {
+  "seq": 4,
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
+  "event_type": "step_started",
+  "payload": {
+   "step_id": "stp_9389ebad4d7d4d949ade5945c9620a5d",
+   "kind": "probe",
+   "label": "Searching workspace documents"
+  },
+  "created_at": "2026-12-24T10:22:08.342201Z"
  },
  {
   "seq": 5,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_completed",
   "payload": {
-   "step_id": "stp_45353776f158416c8bcbe0c8d872ebbb",
+   "step_id": "stp_9389ebad4d7d4d949ade5945c9620a5d",
    "status": "ok",
    "summary": "3 relevant document(s); ignored 1 weak semantic match(es)",
    "details": [
     {
-     "label": "doc_0199df35917841d5b6c8f4e392d6f7bc",
+     "label": "doc_6af4f3416b894542b572bb4774c2491f",
      "value": "Acme Logistics warns Q3 backlog will persist into September"
     },
     {
-     "label": "doc_e2870720de364508b3d76bfbc897299f",
+     "label": "doc_27e5246610cc44ceb69eeb73c27488b0",
      "value": "Prairie Supply expands Midwest distribution capacity"
     },
     {
-     "label": "doc_c656c331041d40559a28e58f17fa021d",
+     "label": "doc_a802c91193e14e15ae873b2268da80a7",
      "value": "Port strike disrupts Acme Logistics deliveries across the Northeast"
     }
    ],
-   "duration_ms": 24
+   "duration_ms": 32
   },
-  "created_at": "2026-12-24T08:14:03.254968Z"
+  "created_at": "2026-12-24T10:22:08.375728Z"
  },
  {
   "seq": 6,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_completed",
   "payload": {
-   "step_id": "stp_5db4baef1c6e40418e2ca2c4678e4abc",
+   "step_id": "stp_c349b326abe546c28228f6063bb48abc",
    "status": "ok",
    "summary": "1 of 1 dataset(s) match",
    "details": [
@@ -89,16 +83,16 @@
      "value": "columns: region, revenue, supplier; values: Northeast"
     }
    ],
-   "duration_ms": 67
+   "duration_ms": 83
   },
-  "created_at": "2026-12-24T08:14:03.298683Z"
+  "created_at": "2026-12-24T10:22:08.425640Z"
  },
  {
   "seq": 7,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "sources_planned",
   "payload": {
-   "step_id": "stp_7ac6a7324c2a4952ad1bda38faa9b085",
+   "step_id": "stp_5fe10ab51f2747f099bff27dc3664768",
    "intents": [
     "quantitative",
     "explanatory",
@@ -106,7 +100,7 @@
    ],
    "candidates": [
     {
-     "source_id": "ds_1a8fc0482ef841e591591e0999917036",
+     "source_id": "ds_0d681335c641413b8ad198692948667a",
      "kind": "dataset",
      "name": "sample_sales",
      "selected": true,
@@ -122,7 +116,7 @@
      "score": 3.0
     },
     {
-     "source_id": "doc_0199df35917841d5b6c8f4e392d6f7bc",
+     "source_id": "doc_6af4f3416b894542b572bb4774c2491f",
      "kind": "document",
      "name": "Acme Logistics warns Q3 backlog will persist into September",
      "selected": true,
@@ -130,7 +124,7 @@
      "score": 0.0323
     },
     {
-     "source_id": "doc_e2870720de364508b3d76bfbc897299f",
+     "source_id": "doc_27e5246610cc44ceb69eeb73c27488b0",
      "kind": "document",
      "name": "Prairie Supply expands Midwest distribution capacity",
      "selected": true,
@@ -138,7 +132,7 @@
      "score": 0.0323
     },
     {
-     "source_id": "doc_c656c331041d40559a28e58f17fa021d",
+     "source_id": "doc_a802c91193e14e15ae873b2268da80a7",
      "kind": "document",
      "name": "Port strike disrupts Acme Logistics deliveries across the Northeast",
      "selected": true,
@@ -155,14 +149,14 @@
     }
    ]
   },
-  "created_at": "2026-12-24T08:14:03.299166Z"
+  "created_at": "2026-12-24T10:22:08.426097Z"
  },
  {
   "seq": 8,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_completed",
   "payload": {
-   "step_id": "stp_7ac6a7324c2a4952ad1bda38faa9b085",
+   "step_id": "stp_5fe10ab51f2747f099bff27dc3664768",
    "status": "ok",
    "summary": "Looking in: sample_sales, Workspace documents",
    "details": [
@@ -171,33 +165,33 @@
      "value": "quantitative, explanatory, decision"
     }
    ],
-   "duration_ms": 70
+   "duration_ms": 84
   },
-  "created_at": "2026-12-24T08:14:03.299539Z"
+  "created_at": "2026-12-24T10:22:08.426387Z"
  },
  {
   "seq": 9,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_started",
   "payload": {
-   "step_id": "stp_47c5d8b5a2f044bfa6b3d3ec6d91f2d2",
+   "step_id": "stp_87e5880989ee4933b08d030ce56e9af2",
    "kind": "llm",
    "label": "Deciding the next step"
   },
-  "created_at": "2026-12-24T08:14:03.304339Z"
+  "created_at": "2026-12-24T10:22:08.430144Z"
  },
  {
   "seq": 10,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_completed",
   "payload": {
-   "step_id": "stp_47c5d8b5a2f044bfa6b3d3ec6d91f2d2",
+   "step_id": "stp_87e5880989ee4933b08d030ce56e9af2",
    "status": "ok",
    "summary": "Next: list_sources",
    "details": [
     {
      "label": "Step",
-     "value": "1 of 12"
+     "value": "1"
     },
     {
      "label": "Tokens",
@@ -206,37 +200,37 @@
    ],
    "duration_ms": 0
   },
-  "created_at": "2026-12-24T08:14:03.304764Z"
+  "created_at": "2026-12-24T10:22:08.430468Z"
  },
  {
   "seq": 11,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_started",
   "payload": {
-   "step_id": "stp_63bf492854074a70aff39cafe674a6ca",
+   "step_id": "stp_23d7e6a2429e4a509511f5198b283bb1",
    "kind": "tool",
    "label": "Listing workspace sources"
   },
-  "created_at": "2026-12-24T08:14:03.305878Z"
+  "created_at": "2026-12-24T10:22:08.431444Z"
  },
  {
   "seq": 12,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "tool_call",
   "payload": {
-   "step_id": "stp_63bf492854074a70aff39cafe674a6ca",
+   "step_id": "stp_23d7e6a2429e4a509511f5198b283bb1",
    "tool": "list_sources",
    "label": "Listing workspace sources",
    "details": []
   },
-  "created_at": "2026-12-24T08:14:03.306077Z"
+  "created_at": "2026-12-24T10:22:08.431694Z"
  },
  {
   "seq": 13,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "tool_result",
   "payload": {
-   "step_id": "stp_63bf492854074a70aff39cafe674a6ca",
+   "step_id": "stp_23d7e6a2429e4a509511f5198b283bb1",
    "tool": "list_sources",
    "ok": true,
    "summary": "1 dataset(s) and 4 document(s) available",
@@ -248,44 +242,44 @@
    ],
    "citations": []
   },
-  "created_at": "2026-12-24T08:14:03.307266Z"
+  "created_at": "2026-12-24T10:22:08.432542Z"
  },
  {
   "seq": 14,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_completed",
   "payload": {
-   "step_id": "stp_63bf492854074a70aff39cafe674a6ca",
+   "step_id": "stp_23d7e6a2429e4a509511f5198b283bb1",
    "status": "ok",
    "summary": "1 dataset(s) and 4 document(s) available",
    "details": [],
    "duration_ms": 1
   },
-  "created_at": "2026-12-24T08:14:03.307535Z"
+  "created_at": "2026-12-24T10:22:08.432714Z"
  },
  {
   "seq": 15,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_started",
   "payload": {
-   "step_id": "stp_252b55b6305a450fad6860cee8b6645c",
+   "step_id": "stp_ca146fb1aa274f3082e32688b76266fa",
    "kind": "llm",
    "label": "Deciding the next step"
   },
-  "created_at": "2026-12-24T08:14:03.309751Z"
+  "created_at": "2026-12-24T10:22:08.434755Z"
  },
  {
   "seq": 16,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_completed",
   "payload": {
-   "step_id": "stp_252b55b6305a450fad6860cee8b6645c",
+   "step_id": "stp_ca146fb1aa274f3082e32688b76266fa",
    "status": "ok",
    "summary": "Next: duckdb_sql, doc_search",
    "details": [
     {
      "label": "Step",
-     "value": "2 of 12"
+     "value": "2"
     },
     {
      "label": "Tokens",
@@ -294,34 +288,34 @@
    ],
    "duration_ms": 0
   },
-  "created_at": "2026-12-24T08:14:03.310200Z"
+  "created_at": "2026-12-24T10:22:08.435163Z"
  },
  {
   "seq": 17,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "thinking",
   "payload": {
    "text": "Measuring Q3 revenue by region, then checking news for causes."
   },
-  "created_at": "2026-12-24T08:14:03.310735Z"
+  "created_at": "2026-12-24T10:22:08.435534Z"
  },
  {
   "seq": 18,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_started",
   "payload": {
-   "step_id": "stp_62c1ec4a0d5e4a4899e9cc8b64fe6777",
+   "step_id": "stp_88dddc08dc4e44938f93c86347706f7f",
    "kind": "tool",
    "label": "Querying datasets with read-only SQL"
   },
-  "created_at": "2026-12-24T08:14:03.311577Z"
+  "created_at": "2026-12-24T10:22:08.436223Z"
  },
  {
   "seq": 19,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "tool_call",
   "payload": {
-   "step_id": "stp_62c1ec4a0d5e4a4899e9cc8b64fe6777",
+   "step_id": "stp_88dddc08dc4e44938f93c86347706f7f",
    "tool": "duckdb_sql",
    "label": "Querying datasets with read-only SQL",
    "details": [
@@ -335,14 +329,14 @@
     }
    ]
   },
-  "created_at": "2026-12-24T08:14:03.311896Z"
+  "created_at": "2026-12-24T10:22:08.436817Z"
  },
  {
   "seq": 20,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "tool_result",
   "payload": {
-   "step_id": "stp_62c1ec4a0d5e4a4899e9cc8b64fe6777",
+   "step_id": "stp_88dddc08dc4e44938f93c86347706f7f",
    "tool": "duckdb_sql",
    "ok": true,
    "summary": "4 row(s) from sample_sales",
@@ -357,45 +351,45 @@
     },
     {
      "label": "Datasets",
-     "value": "ds_1a8fc0482ef841e591591e0999917036"
+     "value": "ds_0d681335c641413b8ad198692948667a"
     }
    ],
    "citations": [
-    "ds_1a8fc0482ef841e591591e0999917036"
+    "ds_0d681335c641413b8ad198692948667a"
    ]
   },
-  "created_at": "2026-12-24T08:14:03.359115Z"
+  "created_at": "2026-12-24T10:22:08.486761Z"
  },
  {
   "seq": 21,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_completed",
   "payload": {
-   "step_id": "stp_62c1ec4a0d5e4a4899e9cc8b64fe6777",
+   "step_id": "stp_88dddc08dc4e44938f93c86347706f7f",
    "status": "ok",
    "summary": "4 row(s) from sample_sales",
    "details": [],
-   "duration_ms": 47
+   "duration_ms": 50
   },
-  "created_at": "2026-12-24T08:14:03.359340Z"
+  "created_at": "2026-12-24T10:22:08.487021Z"
  },
  {
   "seq": 22,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_started",
   "payload": {
-   "step_id": "stp_dd4230caa8c44010ad4d3f3c5c12e8d5",
+   "step_id": "stp_468252fa79cd44f4bfacbc8ae02fdd2b",
    "kind": "tool",
    "label": "Searching workspace documents"
   },
-  "created_at": "2026-12-24T08:14:03.359907Z"
+  "created_at": "2026-12-24T10:22:08.487577Z"
  },
  {
   "seq": 23,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "tool_call",
   "payload": {
-   "step_id": "stp_dd4230caa8c44010ad4d3f3c5c12e8d5",
+   "step_id": "stp_468252fa79cd44f4bfacbc8ae02fdd2b",
    "tool": "doc_search",
    "label": "Searching workspace documents",
    "details": [
@@ -405,14 +399,14 @@
     }
    ]
   },
-  "created_at": "2026-12-24T08:14:03.360078Z"
+  "created_at": "2026-12-24T10:22:08.487771Z"
  },
  {
   "seq": 24,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "tool_result",
   "payload": {
-   "step_id": "stp_dd4230caa8c44010ad4d3f3c5c12e8d5",
+   "step_id": "stp_468252fa79cd44f4bfacbc8ae02fdd2b",
    "tool": "doc_search",
    "ok": true,
    "summary": "3 matching document(s)",
@@ -422,62 +416,62 @@
      "value": "keyword + semantic"
     },
     {
-     "label": "doc_c656c331041d40559a28e58f17fa021d",
+     "label": "doc_a802c91193e14e15ae873b2268da80a7",
      "value": "Port strike disrupts Acme Logistics deliveries across the Northeast"
     },
     {
-     "label": "doc_0199df35917841d5b6c8f4e392d6f7bc",
+     "label": "doc_6af4f3416b894542b572bb4774c2491f",
      "value": "Acme Logistics warns Q3 backlog will persist into September"
     },
     {
-     "label": "doc_e2870720de364508b3d76bfbc897299f",
+     "label": "doc_27e5246610cc44ceb69eeb73c27488b0",
      "value": "Prairie Supply expands Midwest distribution capacity"
     }
    ],
    "citations": [
-    "doc_c656c331041d40559a28e58f17fa021d",
-    "doc_0199df35917841d5b6c8f4e392d6f7bc",
-    "doc_e2870720de364508b3d76bfbc897299f"
+    "doc_a802c91193e14e15ae873b2268da80a7",
+    "doc_6af4f3416b894542b572bb4774c2491f",
+    "doc_27e5246610cc44ceb69eeb73c27488b0"
    ]
   },
-  "created_at": "2026-12-24T08:14:03.361717Z"
+  "created_at": "2026-12-24T10:22:08.489749Z"
  },
  {
   "seq": 25,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_completed",
   "payload": {
-   "step_id": "stp_dd4230caa8c44010ad4d3f3c5c12e8d5",
+   "step_id": "stp_468252fa79cd44f4bfacbc8ae02fdd2b",
    "status": "ok",
    "summary": "3 matching document(s)",
    "details": [],
-   "duration_ms": 1
+   "duration_ms": 2
   },
-  "created_at": "2026-12-24T08:14:03.361925Z"
+  "created_at": "2026-12-24T10:22:08.490006Z"
  },
  {
   "seq": 26,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_started",
   "payload": {
-   "step_id": "stp_f840bf6e2bb04bfb94a97c41ecaad44b",
+   "step_id": "stp_1dc4c12bf17243479a46386ae001c067",
    "kind": "llm",
    "label": "Deciding the next step"
   },
-  "created_at": "2026-12-24T08:14:03.364246Z"
+  "created_at": "2026-12-24T10:22:08.492719Z"
  },
  {
   "seq": 27,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_completed",
   "payload": {
-   "step_id": "stp_f840bf6e2bb04bfb94a97c41ecaad44b",
+   "step_id": "stp_1dc4c12bf17243479a46386ae001c067",
    "status": "ok",
    "summary": "Next: create_view",
    "details": [
     {
      "label": "Step",
-     "value": "3 of 12"
+     "value": "3"
     },
     {
      "label": "Tokens",
@@ -486,25 +480,25 @@
    ],
    "duration_ms": 0
   },
-  "created_at": "2026-12-24T08:14:03.364707Z"
+  "created_at": "2026-12-24T10:22:08.493278Z"
  },
  {
   "seq": 28,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_started",
   "payload": {
-   "step_id": "stp_88c702ac283b434a8be12516aa189f51",
+   "step_id": "stp_5341e04377314849870991a016ad1d95",
    "kind": "tool",
    "label": "Building a visualization"
   },
-  "created_at": "2026-12-24T08:14:03.365585Z"
+  "created_at": "2026-12-24T10:22:08.494084Z"
  },
  {
   "seq": 29,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "tool_call",
   "payload": {
-   "step_id": "stp_88c702ac283b434a8be12516aa189f51",
+   "step_id": "stp_5341e04377314849870991a016ad1d95",
    "tool": "create_view",
    "label": "Building a visualization",
    "details": [
@@ -518,15 +512,15 @@
     }
    ]
   },
-  "created_at": "2026-12-24T08:14:03.365801Z"
+  "created_at": "2026-12-24T10:22:08.494336Z"
  },
  {
   "seq": 30,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "view_spec",
   "payload": {
-   "id": "viz_1262e0f3313f4094a34a942960d5ca53",
-   "run_id": "run_7814770dd7714916944e010a4f6fd550",
+   "id": "viz_061cb6f3fa6944bcb6d403adca657bed",
+   "run_id": "run_97de8b553155483482222004b95ecb8f",
    "kind": "chart",
    "title": "Northeast monthly revenue, 2024",
    "spec": {
@@ -578,7 +572,7 @@
     ]
    },
    "source_ids": [
-    "ds_1a8fc0482ef841e591591e0999917036"
+    "ds_0d681335c641413b8ad198692948667a"
    ],
    "provenance": {
     "sql_queries": [
@@ -591,79 +585,79 @@
     "passages": [
      {
       "citation_index": 1,
-      "source_id": "ds_1a8fc0482ef841e591591e0999917036",
+      "source_id": "ds_0d681335c641413b8ad198692948667a",
       "source_title": "sample_sales",
       "source_uri": "sample_sales.csv",
-      "ingested_at": "2026-12-24T08:14:03.019852Z",
+      "ingested_at": "2026-12-24T10:22:08.138311Z",
       "excerpt": "region | q2_revenue | q3_revenue\nMidwest | 271920.0 | 277200.0\nNortheast | 370800.0 | 279672.0\nSoutheast | 293550.0 | 299250.0\n\u2026 1 more row(s)"
      }
     ],
     "uncertainty_flags": [],
     "data_freshness": {
-     "ds_1a8fc0482ef841e591591e0999917036": "2026-12-24T08:14:03.019852Z"
+     "ds_0d681335c641413b8ad198692948667a": "2026-12-24T10:22:08.138311Z"
     }
    },
-   "created_at": "2026-12-24T08:14:03.365999Z"
+   "created_at": "2026-12-24T10:22:08.494557Z"
   },
-  "created_at": "2026-12-24T08:14:03.366557Z"
+  "created_at": "2026-12-24T10:22:08.495221Z"
  },
  {
   "seq": 31,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "tool_result",
   "payload": {
-   "step_id": "stp_88c702ac283b434a8be12516aa189f51",
+   "step_id": "stp_5341e04377314849870991a016ad1d95",
    "tool": "create_view",
    "ok": true,
    "summary": "Created chart: Northeast monthly revenue, 2024",
    "details": [
     {
      "label": "Sources",
-     "value": "ds_1a8fc0482ef841e591591e0999917036"
+     "value": "ds_0d681335c641413b8ad198692948667a"
     }
    ],
    "citations": [
-    "viz_1262e0f3313f4094a34a942960d5ca53"
+    "viz_061cb6f3fa6944bcb6d403adca657bed"
    ]
   },
-  "created_at": "2026-12-24T08:14:03.366828Z"
+  "created_at": "2026-12-24T10:22:08.495478Z"
  },
  {
   "seq": 32,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_completed",
   "payload": {
-   "step_id": "stp_88c702ac283b434a8be12516aa189f51",
+   "step_id": "stp_5341e04377314849870991a016ad1d95",
    "status": "ok",
    "summary": "Created chart: Northeast monthly revenue, 2024",
    "details": [],
    "duration_ms": 1
   },
-  "created_at": "2026-12-24T08:14:03.367001Z"
+  "created_at": "2026-12-24T10:22:08.495663Z"
  },
  {
   "seq": 33,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_started",
   "payload": {
-   "step_id": "stp_9c00fbe3ce7143aab135d8c083d9c1e3",
+   "step_id": "stp_b44d373ffb7f42e29499a0896b39b263",
    "kind": "llm",
    "label": "Deciding the next step"
   },
-  "created_at": "2026-12-24T08:14:03.369332Z"
+  "created_at": "2026-12-24T10:22:08.498006Z"
  },
  {
   "seq": 34,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_completed",
   "payload": {
-   "step_id": "stp_9c00fbe3ce7143aab135d8c083d9c1e3",
+   "step_id": "stp_b44d373ffb7f42e29499a0896b39b263",
    "status": "ok",
    "summary": "Next: record_decision",
    "details": [
     {
      "label": "Step",
-     "value": "4 of 12"
+     "value": "4"
     },
     {
      "label": "Tokens",
@@ -672,104 +666,104 @@
    ],
    "duration_ms": 0
   },
-  "created_at": "2026-12-24T08:14:03.369798Z"
+  "created_at": "2026-12-24T10:22:08.498569Z"
  },
  {
   "seq": 35,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_started",
   "payload": {
-   "step_id": "stp_58d46fdd0b70481aadcfbcba991c9684",
+   "step_id": "stp_170bf11b39844d98bdd245e0c71aed0b",
    "kind": "tool",
    "label": "Recording the decision"
   },
-  "created_at": "2026-12-24T08:14:03.370956Z"
+  "created_at": "2026-12-24T10:22:08.499377Z"
  },
  {
   "seq": 36,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "tool_call",
   "payload": {
-   "step_id": "stp_58d46fdd0b70481aadcfbcba991c9684",
+   "step_id": "stp_170bf11b39844d98bdd245e0c71aed0b",
    "tool": "record_decision",
    "label": "Recording the decision",
    "details": []
   },
-  "created_at": "2026-12-24T08:14:03.371107Z"
+  "created_at": "2026-12-24T10:22:08.499558Z"
  },
  {
   "seq": 37,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "decision_created",
   "payload": {
-   "decision_id": "dec_28cce69d75a04b479adc2784c375cbad",
+   "decision_id": "dec_5125ef0e58334fd88a568a7a5d692fec",
    "title": "Diversify Northeast logistics away from Acme",
    "confidence": "medium",
    "evidence_ids": [
-    "ds_1a8fc0482ef841e591591e0999917036",
-    "doc_c656c331041d40559a28e58f17fa021d",
-    "viz_1262e0f3313f4094a34a942960d5ca53"
+    "ds_0d681335c641413b8ad198692948667a",
+    "doc_a802c91193e14e15ae873b2268da80a7",
+    "viz_061cb6f3fa6944bcb6d403adca657bed"
    ]
   },
-  "created_at": "2026-12-24T08:14:03.372537Z"
+  "created_at": "2026-12-24T10:22:08.501250Z"
  },
  {
   "seq": 38,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "tool_result",
   "payload": {
-   "step_id": "stp_58d46fdd0b70481aadcfbcba991c9684",
+   "step_id": "stp_170bf11b39844d98bdd245e0c71aed0b",
    "tool": "record_decision",
    "ok": true,
    "summary": "Decision recorded (medium confidence)",
    "details": [
     {
      "label": "Evidence",
-     "value": "ds_1a8fc0482ef841e591591e0999917036, doc_c656c331041d40559a28e58f17fa021d, viz_1262e0f3313f4094a34a942960d5ca53"
+     "value": "ds_0d681335c641413b8ad198692948667a, doc_a802c91193e14e15ae873b2268da80a7, viz_061cb6f3fa6944bcb6d403adca657bed"
     }
    ],
    "citations": [
-    "dec_28cce69d75a04b479adc2784c375cbad"
+    "dec_5125ef0e58334fd88a568a7a5d692fec"
    ]
   },
-  "created_at": "2026-12-24T08:14:03.372733Z"
+  "created_at": "2026-12-24T10:22:08.501470Z"
  },
  {
   "seq": 39,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_completed",
   "payload": {
-   "step_id": "stp_58d46fdd0b70481aadcfbcba991c9684",
+   "step_id": "stp_170bf11b39844d98bdd245e0c71aed0b",
    "status": "ok",
    "summary": "Decision recorded (medium confidence)",
    "details": [],
-   "duration_ms": 1
+   "duration_ms": 2
   },
-  "created_at": "2026-12-24T08:14:03.372907Z"
+  "created_at": "2026-12-24T10:22:08.501661Z"
  },
  {
   "seq": 40,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_started",
   "payload": {
-   "step_id": "stp_771a0d590908422d88936cd0f79f33d5",
+   "step_id": "stp_18322d4fa79540eb8053bed8c1139376",
    "kind": "llm",
    "label": "Deciding the next step"
   },
-  "created_at": "2026-12-24T08:14:03.375069Z"
+  "created_at": "2026-12-24T10:22:08.504318Z"
  },
  {
   "seq": 41,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_completed",
   "payload": {
-   "step_id": "stp_771a0d590908422d88936cd0f79f33d5",
+   "step_id": "stp_18322d4fa79540eb8053bed8c1139376",
    "status": "ok",
    "summary": "Next: export_report",
    "details": [
     {
      "label": "Step",
-     "value": "5 of 12"
+     "value": "5"
     },
     {
      "label": "Tokens",
@@ -778,31 +772,31 @@
    ],
    "duration_ms": 0
   },
-  "created_at": "2026-12-24T08:14:03.375576Z"
+  "created_at": "2026-12-24T10:22:08.504863Z"
  },
  {
   "seq": 42,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_started",
   "payload": {
-   "step_id": "stp_d52f438f3d28407ca5dd1572a22c0fed",
+   "step_id": "stp_341a08910a8f485a8cca106a55529ff5",
    "kind": "action",
    "label": "Requesting approval: export_report"
   },
-  "created_at": "2026-12-24T08:14:03.377095Z"
+  "created_at": "2026-12-24T10:22:08.505948Z"
  },
  {
   "seq": 43,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_completed",
   "payload": {
-   "step_id": "stp_d52f438f3d28407ca5dd1572a22c0fed",
+   "step_id": "stp_341a08910a8f485a8cca106a55529ff5",
    "status": "ok",
    "summary": "Waiting for your approval",
    "details": [
     {
      "label": "Decision",
-     "value": "dec_28cce69d75a04b479adc2784c375cbad"
+     "value": "dec_5125ef0e58334fd88a568a7a5d692fec"
     },
     {
      "label": "Format",
@@ -811,21 +805,21 @@
    ],
    "duration_ms": 0
   },
-  "created_at": "2026-12-24T08:14:03.377272Z"
+  "created_at": "2026-12-24T10:22:08.506143Z"
  },
  {
   "seq": 44,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "approval_required",
   "payload": {
-   "approval_id": "apr_b3e531c60bf34c3ba33cdb651ce57912",
+   "approval_id": "apr_0fc7e07302cb4c358334d4e055a51928",
    "action": "export_report",
    "reason": "Export an existing recorded decision (by exact dec_* ID) as a local Markdown or HTML brief file. Call only when the user asks to export; pauses for user approval.",
    "label": "Exporting the decision brief",
    "details": [
     {
      "label": "Decision",
-     "value": "dec_28cce69d75a04b479adc2784c375cbad"
+     "value": "dec_5125ef0e58334fd88a568a7a5d692fec"
     },
     {
      "label": "Format",
@@ -833,53 +827,53 @@
     }
    ]
   },
-  "created_at": "2026-12-24T08:14:03.378043Z"
+  "created_at": "2026-12-24T10:22:08.506944Z"
  },
  {
   "seq": 45,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "approval_resolved",
   "payload": {
-   "approval_id": "apr_b3e531c60bf34c3ba33cdb651ce57912",
+   "approval_id": "apr_0fc7e07302cb4c358334d4e055a51928",
    "action": "export_report",
    "decision": "approved",
    "note": ""
   },
-  "created_at": "2026-12-24T08:14:03.397295Z"
+  "created_at": "2026-12-24T10:22:08.522111Z"
  },
  {
   "seq": 46,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "run_resumed",
   "payload": {
-   "approval_id": "apr_b3e531c60bf34c3ba33cdb651ce57912",
+   "approval_id": "apr_0fc7e07302cb4c358334d4e055a51928",
    "message": "Running the approved action"
   },
-  "created_at": "2026-12-24T08:14:03.398140Z"
+  "created_at": "2026-12-24T10:22:08.522899Z"
  },
  {
   "seq": 47,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_started",
   "payload": {
-   "step_id": "stp_0045d50dba4b48d78df1ab46d632e2bf",
+   "step_id": "stp_d30450e3126648c3a89db57227398985",
    "kind": "action",
    "label": "Exporting the decision brief"
   },
-  "created_at": "2026-12-24T08:14:03.404381Z"
+  "created_at": "2026-12-24T10:22:08.527464Z"
  },
  {
   "seq": 48,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "tool_call",
   "payload": {
-   "step_id": "stp_0045d50dba4b48d78df1ab46d632e2bf",
+   "step_id": "stp_d30450e3126648c3a89db57227398985",
    "tool": "export_report",
    "label": "Exporting the decision brief",
    "details": [
     {
      "label": "Decision",
-     "value": "dec_28cce69d75a04b479adc2784c375cbad"
+     "value": "dec_5125ef0e58334fd88a568a7a5d692fec"
     },
     {
      "label": "Format",
@@ -887,63 +881,63 @@
     }
    ]
   },
-  "created_at": "2026-12-24T08:14:03.405006Z"
+  "created_at": "2026-12-24T10:22:08.527849Z"
  },
  {
   "seq": 49,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "tool_result",
   "payload": {
-   "step_id": "stp_0045d50dba4b48d78df1ab46d632e2bf",
+   "step_id": "stp_d30450e3126648c3a89db57227398985",
    "tool": "export_report",
    "ok": true,
-   "summary": "Exported dec_28cce69d75a04b479adc2784c375cbad.md",
+   "summary": "Exported dec_5125ef0e58334fd88a568a7a5d692fec.md",
    "details": [
     {
      "label": "File",
-     "value": "dec_28cce69d75a04b479adc2784c375cbad.md"
+     "value": "dec_5125ef0e58334fd88a568a7a5d692fec.md"
     }
    ],
    "citations": []
   },
-  "created_at": "2026-12-24T08:14:03.409860Z"
+  "created_at": "2026-12-24T10:22:08.531722Z"
  },
  {
   "seq": 50,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_completed",
   "payload": {
-   "step_id": "stp_0045d50dba4b48d78df1ab46d632e2bf",
+   "step_id": "stp_d30450e3126648c3a89db57227398985",
    "status": "ok",
-   "summary": "Exported dec_28cce69d75a04b479adc2784c375cbad.md",
+   "summary": "Exported dec_5125ef0e58334fd88a568a7a5d692fec.md",
    "details": [],
-   "duration_ms": 5
+   "duration_ms": 4
   },
-  "created_at": "2026-12-24T08:14:03.410449Z"
+  "created_at": "2026-12-24T10:22:08.532278Z"
  },
  {
   "seq": 51,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_started",
   "payload": {
-   "step_id": "stp_859bdacc7055442b9e282fedf5940ca5",
+   "step_id": "stp_8f9625405af64e3fb1195a1cbd325e90",
    "kind": "llm",
    "label": "Deciding the next step"
   },
-  "created_at": "2026-12-24T08:14:03.416861Z"
+  "created_at": "2026-12-24T10:22:08.538127Z"
  },
  {
   "seq": 52,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "step_completed",
   "payload": {
-   "step_id": "stp_859bdacc7055442b9e282fedf5940ca5",
+   "step_id": "stp_8f9625405af64e3fb1195a1cbd325e90",
    "status": "ok",
    "summary": "Answer drafted",
    "details": [
     {
      "label": "Step",
-     "value": "6 of 12"
+     "value": "6"
     },
     {
      "label": "Tokens",
@@ -952,38 +946,38 @@
    ],
    "duration_ms": 0
   },
-  "created_at": "2026-12-24T08:14:03.418110Z"
+  "created_at": "2026-12-24T10:22:08.539297Z"
  },
  {
   "seq": 53,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "view_created",
   "payload": {
-   "view_id": "viz_1262e0f3313f4094a34a942960d5ca53",
+   "view_id": "viz_061cb6f3fa6944bcb6d403adca657bed",
    "kind": "chart",
    "title": "Northeast monthly revenue, 2024",
    "source_ids": [
-    "ds_1a8fc0482ef841e591591e0999917036"
+    "ds_0d681335c641413b8ad198692948667a"
    ],
    "synthesized": false
   },
-  "created_at": "2026-12-24T08:14:03.420357Z"
+  "created_at": "2026-12-24T10:22:08.542375Z"
  },
  {
   "seq": 54,
-  "run_id": "run_7814770dd7714916944e010a4f6fd550",
+  "run_id": "run_97de8b553155483482222004b95ecb8f",
   "event_type": "run_completed",
   "payload": {
-   "final_answer": "Northeast revenue dropped in Q3 [ds_1a8fc0482ef841e591591e0999917036], consistent with the Acme Logistics port strike [doc_c656c331041d40559a28e58f17fa021d]. The recommendation is recorded in Decisions.",
+   "final_answer": "Northeast revenue dropped in Q3 [ds_0d681335c641413b8ad198692948667a], consistent with the Acme Logistics port strike [doc_a802c91193e14e15ae873b2268da80a7]. The recommendation is recorded in Decisions.",
    "citations": [
     {
-     "id": "ds_1a8fc0482ef841e591591e0999917036",
+     "id": "ds_0d681335c641413b8ad198692948667a",
      "kind": "dataset",
      "title": "sample_sales",
      "source_uri": "sample_sales.csv"
     },
     {
-     "id": "doc_c656c331041d40559a28e58f17fa021d",
+     "id": "doc_a802c91193e14e15ae873b2268da80a7",
      "kind": "document",
      "title": "Port strike disrupts Acme Logistics deliveries across the Northeast",
      "source_uri": "https://news.example.com/2024/07/acme-port-strike"
@@ -1001,29 +995,29 @@
     "passages": [
      {
       "citation_index": 1,
-      "source_id": "ds_1a8fc0482ef841e591591e0999917036",
+      "source_id": "ds_0d681335c641413b8ad198692948667a",
       "source_title": "sample_sales",
       "source_uri": "sample_sales.csv",
-      "ingested_at": "2026-12-24T08:14:03.019852Z",
+      "ingested_at": "2026-12-24T10:22:08.138311Z",
       "excerpt": "region | q2_revenue | q3_revenue\nMidwest | 271920.0 | 277200.0\nNortheast | 370800.0 | 279672.0\nSoutheast | 293550.0 | 299250.0\n\u2026 1 more row(s)"
      },
      {
       "citation_index": 2,
-      "source_id": "doc_c656c331041d40559a28e58f17fa021d",
+      "source_id": "doc_a802c91193e14e15ae873b2268da80a7",
       "source_title": "Port strike disrupts Acme Logistics deliveries across the Northeast",
       "source_uri": "https://news.example.com/2024/07/acme-port-strike",
-      "ingested_at": "2026-12-24T08:14:03.160685Z",
+      "ingested_at": "2026-12-24T10:22:08.284940Z",
       "excerpt": "Port strike disrupts Acme Logistics deliveries across the Northeast A dockworker strike at Northeast ports left Acme Logistics unable to fulfil retail orders for \u2026"
      }
     ],
     "uncertainty_flags": [],
     "data_freshness": {
-     "ds_1a8fc0482ef841e591591e0999917036": "2026-12-24T08:14:03.019852Z",
-     "doc_c656c331041d40559a28e58f17fa021d": "2026-12-24T08:14:03.160685Z"
+     "ds_0d681335c641413b8ad198692948667a": "2026-12-24T10:22:08.138311Z",
+     "doc_a802c91193e14e15ae873b2268da80a7": "2026-12-24T10:22:08.284940Z"
     }
    },
    "view_spec_ids": [
-    "viz_1262e0f3313f4094a34a942960d5ca53"
+    "viz_061cb6f3fa6944bcb6d403adca657bed"
    ],
    "provenance_summary": {
     "rows_analyzed": 4,
@@ -1032,6 +1026,6 @@
     "uncertainty_flags": []
    }
   },
-  "created_at": "2026-12-24T08:14:03.422701Z"
+  "created_at": "2026-12-24T10:22:08.545345Z"
  }
 ]

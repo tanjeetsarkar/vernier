@@ -97,7 +97,6 @@ async def release_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> AsyncIterator[tuple[httpx.AsyncClient, MockLLMClient]]:
     settings.omni_contact_user_agent = "Vernier release fixtures fixtures@example.invalid"
-    settings.default_max_steps = 12
 
     def exif(executable: str, raw: bytes) -> dict[str, str | int | float]:
         assert executable == "/fixture/exiftool"
