@@ -10,9 +10,11 @@
 3. [Add data](#3-add-data)
 4. [Ask and verify](#4-ask-and-verify)
 5. [Act, watch, and decide](#5-act-watch-and-decide)
-6. [Privacy, web search, and auth](#6-privacy-web-search-and-auth)
-7. [Docker and operations](#7-docker-and-operations)
-8. [Reference](#8-reference)
+6. [Extensions & Research Packs](#6-extensions--research-packs)
+7. [Integrate external services](#7-integrate-external-services)
+8. [Privacy, web search, and auth](#8-privacy-web-search-and-auth)
+9. [Docker and operations](#9-docker-and-operations)
+10. [Reference](#10-reference)
 
 ---
 
@@ -84,13 +86,14 @@ Ask any question (or click a starter chip) to watch the run stream live. Restart
 
 ![AskSurface idle omnibox](images/workbench-empty.png)
 
-The header has **strictly 3 destinations**, a project switcher, `+ New`, and a Settings menu (`⋮`):
+The header has **strictly 3 destinations**, a project switcher, `+ New`, an **Extensions plug icon**, and a Settings menu (`⋮`):
 
 | Area | Purpose |
 | :--- | :--- |
-| **`Workspace`** *(default)* | Ask questions, drop files, paste URLs/RSS, inspect auto-generated visuals, and verify SQL/citations. |
+| **`Workspace`** *(default)* | Ask questions, drop files, paste URLs/RSS, inspect the **Living Report** & **Ontology**, and verify SQL/citations. |
 | **`Data`** | Manage datasets, documents, URLs/feeds, Medallion sync health, DLQ quarantine replay, and **Metrics & Rules**. |
 | **`Actions`** | Approve pending HITL actions, manage recurring **Watches**, audit **Decisions & check-ins**, and view action channels. |
+| **Extensions icon (plug)** | Open **Extensions & Research Packs** to toggle/create domain research packs, check connector readiness, test MCP tool servers, and inspect approval-gated actions. |
 | **Settings menu (`⋮`)** | Rename project, toggle **Include Global Knowledge**, opt in to public web search, switch **Light / Dark** theme, open **System Learning**, open **Evidence Graph**, or enter an optional `OMNI_API_KEY`. |
 
 ![Vernier header bar](images/workspace-bar.png)
@@ -131,16 +134,35 @@ Each dataset in **`Data`** shows its latest Medallion stage (`ready`, `degraded`
 
 Submitting a question, URL, or file transitions smoothly from the centered omnibox to the split workbench:
 
-- **Left `AnalysisRail` (collapsible):** compact live status pill, step timeline, concise cited summary, inline approval card, and follow-up box (supports drag-and-drop).
-- **Right `InsightStage`:** segmented switch for **`Insights`** (mandatory visuals), **`Evidence Graph`**, and **`Data`** (read-only table preview backed by Silver Parquet).
+- **Left `AnalysisRail` (collapsible):** compact live status pill, **Research angles checklist** (when multi-facet research runs: `✓` covered/done, `⟳` pending, `○` skipped/blocked, plus `+ Add angle`), optional dismissible **domain-pack suggestion pill** (*Enable & enrich* / *Dismiss*), step timeline, concise cited summary, inline approval card, and follow-up box (*"Ask a follow-up to update this report & ontology…"* — supports drag-and-drop).
+- **Right `InsightStage`:** segmented switch for **`Report`** *(default)*, **`Ontology · N`** (with live entity count badge), and **`Data`** (read-only table preview backed by Silver Parquet), plus a **version dropdown** (`v1..vN`) and **Export** (`Markdown` / `HTML`) button.
 
 ![WorkspaceSplit completed run with chart](images/run-completed.png)
 
-Every completed run is guaranteed to emit at least one visual (`view_created` before `run_completed`). If the model doesn't call `create_view`, Vernier deterministically synthesizes a `kpi_strip`, `chart`, `table`, or `brief`.
+Every completed run is guaranteed to emit at least one visual (`view_created` before `run_completed`) and updates the project's versioned **Living Report** (`report_patched`). If the model doesn't call `create_view`, Vernier deterministically synthesizes a `kpi_strip`, `chart`, `table`, or `brief`.
+
+### Living Report (`Report` tab)
+The default `Report` view displays a coordinated multi-block editorial dossier built across turns (never overwritten from scratch on follow-ups):
+
+- **Blocks:** `executive_summary`, `kpi_strip`, `comparison_matrix`, `chart`, `pros_cons` (2-column **Strengths** vs. **Risks & Cons**), `narrative_section`, and `ontology_snapshot` (top connected entities with **`Open full Ontology →`**). Any extra run visuals not already inside the report (such as `table`, `graph`, `card_list`, `ego_explorer`, or `anomaly_card`) appear below the report under **Additional Run Visuals**.
+- **Incremental updates:** When a follow-up run patches the report from `v1` to `v2`, untouched `v1` blocks stay intact and updated/appended blocks display a brass **`Updated in v2`** badge (auto-clears after 10 seconds or click to dismiss).
+- **Version history & export:** Switch between `v1`, `v2`, … using the version selector in the stage header, or click **`Export`** to download the active (or historical) report as **Markdown** (`.md`) or self-contained, escaped **HTML** (`.html`).
+- **Block actions:** Each block footer offers **`Verify`** (opens the Trust Drawer scoped to that block's sources) and **`Ask about this`** (prefills the follow-up box with that section's title).
+
+### Ontology Explorer (`Ontology` tab)
+Click **`Ontology`** in `InsightStage` to explore typed domain entities and directed semantic relationships extracted across turns (without raw document/snippet clutter):
+
+- **Concentric radial layout:** Focal **`Subject`** sits at the center (`Ring 0`), direct market/ecosystem relations (`Competitor`, `Organization`, `Feature`, `Ingredient`, `Product`) on `Ring 1`, and supporting attributes (`Strength`, `Risk`, `Metric`, `Person`, `Attribute`) on `Ring 2`.
+- **Anti-hairball cap:** Shows at most **25 entities** ranked by mentions and connections (displays a `Showing top 25 of N entities` pill when more exist).
+- **Filters & Cross-Topic bridging:** Filter by `All`, `Competitors`, `Pros & Cons`, or `Ecosystem`, and toggle **`Cross-Topic`** to highlight entities shared with other Vernier projects.
+- **Inspect & expand:** Click any entity node to open its slide-over inspector with aliases, *Outgoing*/*Incoming* labeled relationships (`COMPETES_WITH`, `HAS_RISK`, `MADE_BY`, …), verbatim source quotes, and **`Research deeper on "<label>"`** (starts a targeted follow-up run that updates both the report and ontology).
+- **Legacy Evidence Board:** Click **`Evidence Board`** in the toolbar (or open **Settings → Evidence Graph**) to access the full raw-evidence investigation board.
+
+![Focal radial Ontology Explorer](images/ontology-canvas.png)
 
 ### Citations & Trust Drawer
 - Click any numbered pill (`[1]`, `[2]`) to see the exact retrieved SQL rows or document excerpt.
-- Click **`Verify sources & SQL`** (or **`Verify`** in the stage header) to open the slide-over drawer with executed read-only SQL (**Copy**), row coverage, applied filters, passages, and caveats (`partial_coverage`, `stale_source`, `low_confidence`, `source_blocked`, `unverified_claim`).
+- Click **`Verify sources & SQL`** (or **`Verify`** in the stage header / block footer) to open the slide-over drawer with executed read-only SQL (**Copy**), row coverage, applied filters, passages, and caveats (`partial_coverage`, `stale_source`, `low_confidence`, `source_blocked`, `unverified_claim`).
 - Click **`Save as trusted metric`** on a completed SQL run to endorse its query for reuse.
 
 ### Step kinds & statuses
@@ -188,7 +210,146 @@ Open **`Evidence Graph`** in `InsightStage` (or from the Settings menu before st
 
 ---
 
-## 6. Privacy, web search, and auth
+## 6. Extensions & Research Packs
+
+Click the **plug icon** (`Extensions & Packs`) in the top-right header bar to open the Extensions Catalog slide-over. It organizes Vernier's extensibility into **4 plain-English categories**:
+
+1. **Research Packs (Domain Blueprints):** Pre-built angles, entity types, and transform suggestions matched automatically to your query. Toggle any pack on/off (persisted in SQLite) or click **`+ Create Custom Pack`** (4 fields: Pack name, Trigger keywords, Research angles, Entity types):
+
+   | Pack | Trigger examples | Focus angles |
+   | :--- | :--- | :--- |
+   | **General Intelligence** | *(default fallback)* | Overview, key metrics, alternatives, reviews, pros/cons. |
+   | **Medicine & Healthcare** | `medicine`, `drug`, `tablet`, `mg`, `dosage`, `therapy`, `vaccine` | Mechanism, clinical efficacy, generics, patient reviews, side effects. |
+   | **Software & SaaS** | `software`, `saas`, `framework`, `database`, `tool`, `platform`, `api` | Capabilities, benchmarks, competitors, pricing/integrations, developer reviews. |
+   | **Companies & Markets** | `company`, `stock`, `revenue`, `market`, `earnings`, `startup`, `valuation` | Business model, financials, competitors, analyst sentiment, strengths/risks. |
+
+2. **Data Connectors:** Live status dots (`Ready`, `Connected`, `Local fallback`, `Search not configured`, `Optional profile`) for Local Files, Web & RSS Monitors, `dlt` Connectors, and Docling PDF/Office Parser.
+3. **External Tools (MCP):** Lists configured MCP servers and provides a **Test an MCP Server** form (`Server name` + `URL` → **`Test & Discover Tools`**). Vernier checks read-only annotations and flags any mutating/destructive tools as `Blocked (mutating)`.
+4. **Actions & Alerts:** Displays status for **n8n / Windmill Workflows**, **Apprise Notifications**, and **Report Exports** — each clearly labeled *Requires human approval before running*.
+
+> **Just-in-time suggestions:** When a research run matches a domain pack with suggested enrichment transforms, `AnalysisRail` shows a single dismissible banner (*`<Pack>` pack matches this topic. `Enable & enrich` · `Dismiss`*).
+
+![Extensions & Research Packs catalog](images/extensions-catalog.png)
+
+---
+
+## 7. Integrate external services
+
+All outbound actions (`trigger_workflow`, `notify`, `webhook`, `export_report`) always pause for human approval (HITL). For sensitive values (`workflow_webhook_url`, `workflow_webhook_secret`, `apprise_urls`), you can store them in `.env` **or** as Fernet-encrypted secret overrides (`OMNI_BI_MASTER_KEY`).
+
+### n8n (Workflow automation with HMAC verification)
+1. **Start n8n alongside Vernier** (or point at an existing n8n instance):
+   ```bash
+   docker compose --profile actions up -d
+   ```
+   Open `http://127.0.0.1:5678` and finish n8n's initial owner setup.
+2. **Create a Webhook workflow in n8n:**
+   - Add a **Webhook** trigger node: **HTTP Method** `POST`, **Path** `vernier-insight`, **Respond** `Immediately` (or `Using 'Respond to Webhook' Node`).
+   - Activate the workflow and note the **Production URL** (inside Docker Compose, use the service hostname `http://n8n:5678/webhook/vernier-insight`; for a local `uv run omni-bi serve` process, use `http://127.0.0.1:5678/webhook/vernier-insight`).
+3. **Configure Vernier (`.env`) and restart `vernier-api` / `vernier-worker`:**
+   ```dotenv
+   WORKFLOW_WEBHOOK_URL=http://n8n:5678/webhook/vernier-insight
+   WORKFLOW_WEBHOOK_SECRET=replace-with-a-long-random-secret
+   WORKFLOW_ALLOW_PRIVATE_HOSTS=true   # required for localhost / Docker-network targets
+   ```
+   For a public HTTPS n8n endpoint, leave `WORKFLOW_ALLOW_PRIVATE_HOSTS=false`.
+4. **Payload sent by Vernier** (after you click **Approve** on `trigger_workflow`):
+   ```json
+   {
+     "approval_id": "apr_...",
+     "decision_id": "dec_...",
+     "event": "vernier.insight",
+     "metrics": {"q3_revenue": 279672},
+     "project_id": "prj_default",
+     "provenance_urls": ["https://news.example.com/2024/07/acme-port-strike"],
+     "sent_at": "2026-12-25T10:00:00.000000+00:00",
+     "summary": "Northeast Q3 revenue dipped 24.6% following port delays."
+   }
+   ```
+   Vernier serializes keys sorted with compact separators (`sort_keys=True, separators=(",", ":")`) and sends the HMAC-SHA256 digest in header **`X-Vernier-Signature: sha256=<hex>`**.
+5. **Verify the signature in an n8n `Code` node** (requires raw body enabled in the Webhook node options → *Raw Body*):
+   ```javascript
+   const crypto = require('crypto');
+   const secret = $env.VERNIER_WEBHOOK_SECRET;
+   const sig = ($input.first().json.headers['x-vernier-signature'] || '').trim();
+   const rawBody = $input.first().binary?.data
+     ? Buffer.from($input.first().binary.data.data, 'base64')
+     : Buffer.from(JSON.stringify($input.first().json.body));
+   const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+   if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
+     throw new Error('Invalid X-Vernier-Signature');
+   }
+   return $input.all();
+   ```
+   *(Prefer forwarding raw UTF-8 bytes without re-serializing JSON, since key ordering and whitespace affect the HMAC digest.)*
+6. **Connect downstream nodes** in n8n (Slack, Jira, Linear, Google Sheets, HubSpot, email) and verify delivery in **n8n → Executions**. In Vernier, **Extensions → Actions & Alerts** shows `n8n / Windmill Workflows: Ready`.
+
+### Windmill
+Use a Windmill webhook URL with the same `.env` variables (`WORKFLOW_WEBHOOK_URL`, `WORKFLOW_WEBHOOK_SECRET`, and `WORKFLOW_ALLOW_PRIVATE_HOSTS=true` for private hosts). Verify `X-Vernier-Signature` in Python:
+
+```python
+import hashlib, hmac
+
+def verify_vernier_signature(raw_body: bytes, header_value: str, secret: str) -> bool:
+    expected = "sha256=" + hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(header_value.strip(), expected)
+```
+
+### Apprise notifications (Slack, Discord, Telegram, Teams, Email, PagerDuty)
+Set one or more comma- or newline-separated [Apprise](https://github.com/caronc/apprise) URLs in `APPRISE_URLS`:
+
+```dotenv
+# Examples (combine multiple with commas):
+APPRISE_URLS=slack://TokenA/TokenB/TokenC/#analytics,discord://webhook_id/webhook_token
+# Telegram:  tgram://bot_token/chat_id
+# Email:     mailtos://user:pass@smtp.example.com?to=ops@example.com
+# Teams:     msteams://TokenA/TokenB/TokenC/
+```
+
+Once configured, the `notify` action becomes available (still approval-gated) and **Extensions → Actions & Alerts** shows `Apprise Notifications: Ready`.
+
+### MCP tool servers (Streamable HTTP, read-only)
+1. Test any server first from **Extensions (plug icon) → External Tools (MCP) → Test & Discover Tools** (or `POST /v1/extensions/mcp/test`). Only tools without `destructiveHint=true` and without `readOnlyHint=false` are allowed.
+2. Add the trusted server allowlist to `.env` and restart Vernier:
+   ```dotenv
+   MCP_ENABLED=true
+   MCP_SERVERS_JSON='[{"name":"crm","url":"http://127.0.0.1:9000/mcp","allowed_tools":["lookup_account","search_notes"],"timeout_seconds":20,"max_output_chars":8000,"headers":{}}]'
+   ```
+   Approved tools register automatically as `mcp_<server>_<tool>` and appear as read-only candidates during routing.
+
+### dlt Connectors (REST API, GitHub, Stripe, SQL, Filesystem)
+Ingest incremental structured data into the Medallion Bronze → Silver Parquet pipeline via CLI or `POST /v1/ingest`:
+
+```bash
+# REST API
+uv run omni-bi ingest dlt_connector --params '{
+  "source_type": "rest_api",
+  "dataset_name": "pricing_api",
+  "source_config": {"url": "https://api.example.com/v1/plans", "data_path": "items", "cursor_field": "updated_at"}
+}'
+
+# GitHub issues (add Authorization header via encrypted secrets or env)
+uv run omni-bi ingest dlt_connector --params '{
+  "source_type": "github",
+  "dataset_name": "repo_issues",
+  "source_config": {"repo": "owner/repo", "resource": "issues"}
+}'
+
+# Stripe charges
+uv run omni-bi ingest dlt_connector --params '{
+  "source_type": "stripe",
+  "dataset_name": "stripe_charges",
+  "source_config": {"resource": "charges", "headers": {"Authorization": "Bearer sk_live_..."}}
+}'
+```
+
+### Docling Serve & Web Search (SearXNG / Tavily / Exa)
+- **Docling Serve (PDF/DOCX/PPTX layout parsing):** run `docker compose --profile docs up -d` and set `DOCLING_URL=http://docling:5001` (or `http://127.0.0.1:5001` locally). Without it, Vernier falls back cleanly to local `pypdf`/DOCX XML extraction.
+- **Public web search:** run `docker compose --profile search up -d` with `WEB_SEARCH_PROVIDER=searxng` (Compose sets `WEB_SEARCH_URL=http://searxng:8080` automatically), **or** configure `WEB_SEARCH_PROVIDER=tavily` + `TAVILY_API_KEY` / `WEB_SEARCH_PROVIDER=exa` + `EXA_API_KEY`. Remember to also enable **Allow public web search** in the Settings menu (`⋮`).
+
+---
+
+## 8. Privacy, web search, and auth
 
 - **Opt-in web search:** Disabled by default. Requires both a configured provider (`WEB_SEARCH_PROVIDER`) and toggling **Allow public web search** in the Settings menu. Queries are minimized (dataset names, column names, URLs, emails, IPs, and secret-like tokens are stripped). When coverage is `MISSING` or `PARTIAL`, Vernier fetches 3–5 public pages, stores raw Bronze blobs, indexes Silver documents, and extracts quantitative tables into `web_extracted_<run_id>`.
 - **Blocked sources:** Respects `robots.txt` and rate limits; paywalls, logins, and challenges are recorded without bypassing. Supply permitted HTML/PDF/image copies via the Evidence Graph card or `POST /v1/projects/{id}/manual-clip`.
@@ -202,7 +363,7 @@ Open **`Evidence Graph`** in `InsightStage` (or from the Settings menu before st
 
 ---
 
-## 7. Docker and operations
+## 9. Docker and operations
 
 The default Compose stack runs `migrate` (`alembic upgrade head`) → `vernier-worker` → `vernier-api`, sharing the `vernier_data` volume at `/data`.
 
@@ -232,7 +393,7 @@ Use `docker compose down -v` **only** if you want to permanently delete all stor
 
 ---
 
-## 8. Reference
+## 10. Reference
 
 ### Plugins
 List active plugins and availability with `uv run omni-bi plugins` (or `docker compose exec vernier-api omni-bi plugins`).

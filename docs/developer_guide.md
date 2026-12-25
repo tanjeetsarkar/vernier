@@ -27,6 +27,7 @@ It complements the reference documents:
 14. [Keeping the guides in sync](#14-keeping-the-guides-in-sync)
 15. [Definition of done](#15-definition-of-done)
 16. [Troubleshooting for developers](#16-troubleshooting-for-developers)
+17. [v1.1 Intelligence Layer & service integrations](#17-v11-intelligence-layer--service-integrations)
 
 ---
 
@@ -143,6 +144,9 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/store/sqlite_digests.py` | `source_digests` upsert (one digest per source) and recent-digest listing. |
 | `omni_bi/store/sqlite_approvals.py` | Approvals (digest-bound, exactly-once) and workspace settings. |
 | `omni_bi/store/sqlite_pipeline.py` | `pipeline_runs`, `sync_schedules`, and `dlq_records` persistence (matches Alembic `0002`). |
+| `omni_bi/store/sqlite_reports.py` | `ReportsMixin`: versioned `living_reports` and `report_versions` persistence (tables from Alembic `0007`). |
+| `omni_bi/store/sqlite_ontology.py` | `OntologyMixin`: typed `ontology_nodes`, `ontology_edges`, cross-project links, and `thread_memory` persistence (tables from Alembic `0007`). |
+| `omni_bi/store/sqlite_packs.py` | `PacksMixin`: persisted `enabled` toggles and custom `ResearchPack` blueprints (table from Alembic `0007`). |
 | `omni_bi/store/duckdb_store.py` | Lock-free `:memory:` read-only DuckDB query runner over immutable Silver Parquet snapshots. |
 | `omni_bi/store/duckdb_entities.py` | Parameterized candidate name and country blocking. |
 | `omni_bi/store/sql_guard.py` | Static SQL validator (single `SELECT`/`WITH`; no DDL/DML/`COPY`/`ATTACH`/…). |
@@ -153,7 +157,9 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/harness/intents.py` | Tokenization and keyword intent detection. |
 | `omni_bi/harness/probes.py` | Dataset, document and web probes used by routing. |
 | `omni_bi/harness/routing.py` | `SourceRouter` & `compute_data_coverage`: builds and emits the source plan and classifies workspace coverage (`SUFFICIENT`, `PARTIAL`, `MISSING`). |
-| `omni_bi/harness/web_organizer.py` | `WebOrganizer`: Stage 2 search-first acquisition, Bronze/Silver indexing, and deterministic table/metric extraction into `web_extracted_<run_id>`. |
+| `omni_bi/harness/web_organizer.py` | `WebOrganizer`: Stage 2 search-first acquisition, Bronze/Silver indexing, and deterministic table/metric extraction into `web_extracted_<run_id>` (plus shared `materialize_extracted_table()`). |
+| `omni_bi/harness/research_planner.py` | `ResearchPlanner`: v1.1 local-first coverage audit, `ResearchPack` selection, 4–6 facet planning, semaphore-bounded parallel acquisition, and `research_compare_<run_id>` extraction. |
+| `omni_bi/harness/context_manager.py` | `ContextManager`: 3-tier token-budgeted persistent context (`<= 700` project state, `<= 500` thread memory + last 3 turns, dynamic turn evidence) and 4-turn rolling compression (LLM in dev/prod, deterministic fallback). |
 | `omni_bi/harness/auto_visualizer.py` | `ensure_mandatory_view`: deterministic fallback `ViewSpec` synthesizer (`kpi_strip`, `chart`, `table`, or `brief`) guaranteeing zero text-only runs. |
 | `omni_bi/harness/prompts.py` | Stability-ordered prompt assembly: static rules → approved knowledge → project memory → profiles → history → source plan → question (§5.1). |
 | `omni_bi/harness/reflector.py` | Asynchronous, deduplicated lessons and playbook drafts from execution events and explicit user feedback. |
@@ -163,6 +169,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/harness/runner.py` | `RunManager`: start, cancel, decide (exactly-once), and crash recovery. |
 | `omni_bi/plugins/__init__.py` | Plugin package. |
 | `omni_bi/plugins/protocols.py` | `Ingestor`, `Tool`, `Visualizer`, `Action`, `Transform`, and shared context and results. |
+| `omni_bi/plugins/packs.py` | `ResearchPack`, `BUILTIN_PACKS` (`general`, `pharma_medicine`, `software_tech`, `finance_market`), and deterministic `select_pack_for_query()`. |
 | `omni_bi/plugins/registry.py` | Discovery (built-ins, `OMNI_PLUGIN_DIRS`, entry points), validation and OpenAI tool schemas. |
 | `omni_bi/plugins/mcp_adapter.py` | Read-only MCP bridge (§8). |
 | `omni_bi/plugins/ingestors/__init__.py` | Built-in ingestors package. |
@@ -214,6 +221,17 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/api/routes/decisions.py` | Decision log, decision detail and view lookup. |
 | `omni_bi/api/routes/plugins.py` | Plugin catalogue with schemas and availability. |
 | `omni_bi/api/routes/projects.py` | Project settings, archival, and shared source links. |
+| `omni_bi/api/routes/reports.py` | Living report read, version history, and Markdown/HTML export (`/v1/projects/{project_id}/report*`). |
+| `omni_bi/api/routes/ontology.py` | Domain ontology subgraph query and targeted entity expand (`/v1/projects/{project_id}/ontology*`). |
+| `omni_bi/api/routes/extensions.py` | Extensions Catalog, custom Research Pack CRUD, and MCP server probe (`/v1/extensions*`). |
+| `omni_bi/ontology/__init__.py` | Typed domain ontology package exports. |
+| `omni_bi/ontology/schema.py` | `OntologyNode`, `OntologyEdge`, `ExtractedTriple`, `CrossProjectLink`, and API models. |
+| `omni_bi/ontology/resolver.py` | `canonical_key()`, alias-merging dedup, edge remapping, and top-N centrality subgraph ranker. |
+| `omni_bi/ontology/extractor.py` | Small-model-safe strict JSON triple extractor (`<= 2500` chars, `<= 8` triples, pack coercion). |
+| `omni_bi/reports/__init__.py` | Living multi-block report package exports. |
+| `omni_bi/reports/models.py` | `BlockKind`, `ReportBlock`, `LivingReport`, `ReportPatch`, `ReportVersionSummary`, `ReportExportRequest`. |
+| `omni_bi/reports/patcher.py` | Pure-Python `apply_report_patches()`, `export_report_markdown()`, and XSS-safe `export_report_html()`. |
+| `omni_bi/reports/synthesizer.py` | Deterministic Turn 1 report builder, follow-up `ReportPatch` generator, and optional LLM JSON patch parser. |
 | `omni_bi/api/routes/investigation.py` | Canvas, evidence, reversible judgement, clip, and job/stream routes. |
 | `omni_bi/api/routes/learning.py` | Adaptation review, source reliability, playbooks, and decision outcomes. |
 | `omni_bi/api/routes/semantic.py` | Semantic CRUD (`/v1/semantic`) and `POST /v1/runs/{id}/endorse`. |
@@ -248,6 +266,12 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | :--- | :--- |
 | `web/src/main.tsx` | React entry; wraps the app in `SheetProvider`. |
 | `web/src/App.tsx` | Workspace-wide settings, header, and project workbench selection. |
+| `web/src/api/reportTypes.ts` | TypeScript mirrors for Living Reports, Domain Ontology, Research Packs, and Extensions Catalog APIs. |
+| `web/src/components/ReportCanvas.tsx` | Editorial 12-column Living Report canvas with `Updated in vN` badges, block Verify/Ask footers, and live view fallback. |
+| `web/src/components/views/ProsConsCard.tsx` | Balanced 2-column Strengths vs. Risks/Cons card using semantic ok/danger tokens. |
+| `web/src/components/investigation/OntologyNodeCard.tsx` | Compact 2-line type-coded ontology node card for `@xyflow/react`. |
+| `web/src/components/investigation/OntologyCanvas.tsx` | Focal radial ontology graph (max 25 nodes, filter pills, Cross-Topic links, node inspector + deep-expand trigger). |
+| `web/src/components/ExtensionsCatalog.tsx` | 4-section plain-English Extensions Catalog slide-over (Research Packs, Connectors, MCP Test, Actions). |
 | `web/src/api/types.ts` | TypeScript mirrors of the backend models and event payloads. |
 | `web/src/api/client.ts` | `api.*` REST calls, `apiKey`, `parseSseChunk` and `followRun` (fetch-based SSE with resume and back-off). |
 | `web/src/api/investigationTypes.ts` | Typed canvas, evidence and transform job API contracts. |
@@ -541,12 +565,12 @@ MCP tools appear as 🔌 candidates in the source plan. Tests use an in-process 
 
 | Store | File | Holds |
 | :--- | :--- | :--- |
-| `SQLiteStore` | `data/omni.db` (WAL) | Documents + `documents_fts` (FTS5) + `document_chunks_vec` (`sqlite-vec`), dataset metadata (incl. `active_snapshot_path`), entities/edges, threads, runs, `run_events`, views, decisions, approvals, `semantic_entries`, `pipeline_runs`, `sync_schedules`, `dlq_records`, `worker_jobs`, `watches`, `project_memberships`, `encrypted_secrets`, and `meta`. |
+| `SQLiteStore` | `data/omni.db` (WAL) | Documents + `documents_fts` (FTS5) + `document_chunks_vec` (`sqlite-vec`), dataset metadata (incl. `active_snapshot_path`), entities/edges, threads, runs, `run_events`, views, decisions, approvals, `semantic_entries`, `pipeline_runs`, `sync_schedules`, `dlq_records`, `worker_jobs`, `watches`, `project_memberships`, `encrypted_secrets`, `living_reports`, `report_versions`, `ontology_nodes`, `ontology_edges`, `thread_memory`, `research_packs`, and `meta`. |
 | `DuckDBAnalyticsStore` | `data/silver/<dataset_id>/<snapshot_id>.parquet` | Immutable Silver Parquet snapshots written exclusively by `vernier-worker` / pipeline code. `vernier-api` executes queries in ephemeral `:memory:` DuckDB connections with `allowed_paths`, `enable_external_access=false`, `lock_configuration=true`, `sql_guard` validation, row caps, and timeouts — zero DuckDB write locks. |
 | `LocalBlobStore` | `data/blobs/<sha256>` | Immutable content-addressed Bronze raw payloads (saved before any parsing or transformation). |
 | exports | `data/exports/` | Briefs written by `export_report`. |
 
-Schema changes use Alembic migrations under `alembic/versions/` (`0001_v0_3_baseline` through `0005_project_memberships_and_secrets`); `compose.yaml` runs `alembic upgrade head` in the `migrate` service before starting `vernier-worker` and `vernier-api`.
+Schema changes use Alembic migrations under `alembic/versions/` (`0001_v0_3_baseline` through `0007_v1_1_intelligence_layer`, matching `SCHEMA_VERSION = 9` in `sqlite_base.py`); `compose.yaml` runs `alembic upgrade head` in the `migrate` service before starting `vernier-worker` and `vernier-api`.
 
 All blocking I/O runs in `asyncio.to_thread`. A schema change requires:
 - bumping the version in `sqlite_base.py`, with an idempotent migration;
@@ -563,11 +587,11 @@ Transforms are user-invoked, not model-callable tools. Return new evidence, don'
 
 The UI is a thin client. It never decides anything; it renders events and `ViewSpec`s.
 
-- **Data flow:** `followRun()` (fetch + `ReadableStream`) → `parseSseChunk()` → `reduceEvent()` (incl. `data_organized` & `view_created`, with `useRun` hydrating synthesized views via `GET /v1/runs/{id}/views`) → `RunView` → components (`AskSurface`, `WorkspaceSplit`, `DataHub`, `ActionHub`). Replays are idempotent because the reducer ignores `seq <= lastSeq`.
+- **Data flow:** `followRun()` (fetch + `ReadableStream`) → `parseSseChunk()` → `reduceEvent()` (incl. `data_organized`, `view_created`, `research_plan_ready`, `facet_completed`, `ontology_updated`, and `report_patched`, with `useRun` hydrating synthesized views via `GET /v1/runs/{id}/views`) → `RunView` → components (`AskSurface`, `WorkspaceSplit`, `ReportCanvas`, `OntologyCanvas`, `ExtensionsCatalog`, `DataHub`, `ActionHub`). Replays are idempotent because the reducer ignores `seq <= lastSeq`.
 - **Why fetch, not `EventSource`:** fetch can send `X-API-Key` / session cookies, and handles resume via `?after=`.
 - **Styling:** Tailwind v4 `@theme` Vernier design tokens (`web/src/index.css`, light + `.dark`) and ECharts theme (`web/src/lib/chartTheme.ts`).
-- **Navigation & responsive rules:** Strictly 3 top-level destinations (`Workspace`, `Data`, `Actions`) on desktop (`WorkspaceBar`) and mobile (`MobileNav`, `< 768px`). Inside `Workspace`, `AskSurface` transitions to `WorkspaceSplit` (`AnalysisRail` + `InsightStage` with `Insights | Evidence Graph | Data`). On phones, `InsightStage` renders on top and the thread opens in a live-updating bottom drawer (`mobile-rail-sheet`). Below 640px (`useIsCompact`), tables become cards, charts use a fixed readout bar, and comparison matrices use two-entity accordions.
-- **Test IDs:** e2e tests and screenshots rely on `data-testid` attributes (`primary-nav`, `nav-tab-*`, `ask-surface`, `ask-upload-input`, `workspace-split`, `pane-rail`, `insight-stage`, `stage-mode-*`, `data-hub`, `action-hub`, `timeline-step`, `source-plan`, `approval-card`, `run-status`, `now-doing`, `final-answer`, `citation`, `view-card`, `web-toggle`, `decisions-log`, `decision-evidence`, …). Keep them when refactoring.
+- **Navigation & responsive rules:** Strictly 3 top-level destinations (`Workspace`, `Data`, `Actions`) on desktop (`WorkspaceBar`) and mobile (`MobileNav`, `< 768px`), plus the subtle **Extensions** plug icon button (`extensions-open`) on the right utility bar. Inside `Workspace`, `AskSurface` transitions to `WorkspaceSplit` (`AnalysisRail` + `InsightStage` with `Report | Ontology · N | Data`). On phones, `InsightStage` renders on top and the thread opens in a live-updating bottom drawer (`mobile-rail-sheet`). Below 640px (`useIsCompact`), tables become cards, charts use a fixed readout bar, and comparison matrices use two-entity accordions.
+- **Test IDs:** e2e tests and screenshots rely on `data-testid` attributes (`primary-nav`, `nav-tab-*`, `extensions-open`, `extensions-catalog`, `ask-surface`, `ask-upload-input`, `workspace-split`, `pane-rail`, `insight-stage`, `stage-mode-report`, `stage-mode-ontology`, `stage-mode-data`, `report-canvas`, `report-version-select`, `report-export-button`, `updated-version-badge`, `ontology-canvas`, `research-plan-checklist`, `pack-suggestion-pill`, `data-hub`, `action-hub`, `timeline-step`, `source-plan`, `approval-card`, `run-status`, `now-doing`, `final-answer`, `citation`, `view-card`, `web-toggle`, `decisions-log`, `decision-evidence`, …). Keep them when refactoring.
 
 ![Completed run in WorkspaceSplit](images/run-completed.png)
 
@@ -684,3 +708,69 @@ The doc checks fail if either half is missing.
 | Screenshots differ on every run | Expected: IDs, timestamps and durations change. Review visually and commit them with the UI change. |
 | `ruff format` rewrites Markdown code blocks | Markdown is excluded in `pyproject.toml` (`extend-exclude`); don't remove that. |
 | The commit is rejected by the guide hook | Update the guides, or add a `Guides-not-needed: <reason>` trailer when the change truly has no documentation impact. |
+
+## 17. v1.1 Intelligence Layer & service integrations
+
+Milestones M6–M10 extend Vernier on top of v1.0 (`0007_v1_1_intelligence_layer.py`, `SCHEMA_VERSION = 9`) without adding external brokers, databases, or extra top-level nav tabs.
+
+### Architecture summary (M6–M10)
+
+| Milestone | Key modules | Contract & invariants |
+| :--- | :--- | :--- |
+| **M6** | `plugins/packs.py`, `harness/research_planner.py`, `alembic/versions/0007_v1_1_intelligence_layer.py` | Local-first coverage audit (`max_age_days=30`, `min_local_sources=2`), deterministic pack selection (`use_llm_pack_fallback=False` default), 4–6 orthogonal facets, `research_plan_ready` → semaphore-bounded (`3`) parallel `WebOrganizer(extract_table=False, facet_id=...)` acquisition → `facet_completed` → unified `research_compare_<run_id>` Silver Parquet extraction. |
+| **M7** | `reports/{models,patcher,synthesizer}.py`, `store/sqlite_reports.py`, `api/routes/reports.py` | Multi-block `LivingReport` v1 synthesized deterministically on Turn 1; follow-up turns apply 1–3 incremental `ReportPatch` ops (`append_block`, `update_block`, `upsert_matrix_row`, `remove_block`), bumping `version` only on actual changes and emitting `report_patched`. `export_report_html()` escapes all dynamic text. |
+| **M8** | `ontology/{schema,resolver,extractor}.py`, `store/sqlite_ontology.py`, `api/routes/ontology.py`, `harness/context_manager.py` | Clean DAG `schema` ← `resolver` ← `extractor` (`<= 2500` chars, `<= 8` triples, unknown types coerced to `Attribute`/`RELATED_TO`). Composite PK `(project_id, node_id)` + `canonical_key` index enable alias merging inside projects and cross-project bridging across projects. `ContextManager` caps Tier 1 `<= 700` approx tokens, Tier 2 `<= 500` approx tokens, compresses every 4th turn into `<= 120` words (using live LLM for non-`MockLLMClient`, deterministic fallback otherwise). |
+| **M9** | `ReportCanvas.tsx`, `ProsConsCard.tsx`, `OntologyCanvas.tsx`, `OntologyNodeCard.tsx`, updated `NodeDetails.tsx` & `WorkspaceSplit.tsx` | Default `Report` stage tab renders all 7 `BlockKind`s (normalizing minimal KPI items and rendering `FreshnessStrip` + unembedded active-run `ViewSpec`s). `OntologyCanvas` renders max 25 nodes in 3 concentric rings with `Cross-Topic` bridging and deep-expand trigger (`POST .../expand`). |
+| **M10** | `store/sqlite_packs.py`, `api/routes/extensions.py`, `ExtensionsCatalog.tsx`, updated `WorkspaceBar.tsx` | `PacksMixin` persists toggles and custom packs in `research_packs`. Plug icon opens the 4-section catalog (`Research Packs`, `Data Connectors`, `External Tools (MCP)`, `Actions & Alerts`) with Custom Pack creation and MCP tool discovery (`http`/`https`, `follow_redirects=False`, `<= 10s`). |
+
+### v1.1 API walkthrough (`curl`)
+
+```bash
+B=http://127.0.0.1:8000/v1
+P=prj_default
+
+# Living report, version history, and export
+curl -s "$B/projects/$P/report" | jq '{version, pack_id, blocks: [.blocks[].block_id]}'
+curl -s "$B/projects/$P/report?version=1" | jq '.version'
+curl -s "$B/projects/$P/report/versions" | jq
+curl -s -X POST "$B/projects/$P/report/export" -H 'content-type: application/json' \
+  -d '{"format":"markdown"}' -o report.md
+curl -s -X POST "$B/projects/$P/report/export" -H 'content-type: application/json' \
+  -d '{"format":"html","version":1}' -o report-v1.html
+
+# Domain ontology subgraph (<= 25 nodes) and targeted deep-expand run (202)
+curl -s "$B/projects/$P/ontology?limit=25&include_cross_project=true" | jq '{total_nodes, showing_count, cross_project_links}'
+curl -s -X POST "$B/projects/$P/ontology/subject:supabase/expand" -H 'content-type: application/json' -d '{}' | jq
+
+# Extensions Catalog, custom pack creation, and MCP server probe
+curl -s "$B/extensions" | jq '{packs: [.research_packs[].pack_id], connectors: [.connectors[].id]}'
+curl -s -X PUT "$B/extensions/packs/pharma_medicine" -H 'content-type: application/json' -d '{"enabled":false}' | jq '.enabled'
+curl -s -X POST "$B/extensions/packs" -H 'content-type: application/json' \
+  -d '{"name":"Climate & Energy","trigger_keywords":["solar","battery storage"],"default_facets":["Overview","Metrics","Competitors","Pros & Cons"],"entity_types":["Technology","Organization","Metric"]}' | jq
+curl -s -X POST "$B/extensions/mcp/test" -H 'content-type: application/json' \
+  -d '{"name":"crm_readonly","url":"http://127.0.0.1:9000/mcp"}' | jq
+```
+
+### Integrating external services (developer notes)
+
+For end-user setup recipes (n8n, Windmill, Apprise, MCP, `dlt`, Docling, SearXNG), see [user_guide.md §7](user_guide.md#7-integrate-external-services). Key implementation details for developers and integrators:
+
+- **n8n & Windmill (`src/omni_bi/plugins/actions/trigger_workflow.py`):**
+  - Canonical bytes signed with `sign_payload(body, secret)`: `json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")`.
+  - Header: `X-Vernier-Signature: sha256=<hex>`.
+  - Secret lookup order via `SecretsCipher`: project-scoped `encrypted_secrets` (`workflow_webhook_url`, `workflow_webhook_secret`) → `"global"` encrypted scope → `.env` (`WORKFLOW_WEBHOOK_URL`, `WORKFLOW_WEBHOOK_SECRET`).
+  - Private/Docker hostnames (e.g., `http://n8n:5678/...`) require `WORKFLOW_ALLOW_PRIVATE_HOSTS=true`; otherwise `ctx.fetcher.validate(url)` enforces SSRF egress blocking and `follow_redirects=False`.
+  - In offline tests, inject a mocked `httpx.MockTransport` on `ctx.fetcher.transport`.
+- **Apprise (`src/omni_bi/plugins/actions/notify.py`):**
+  - Reads `apprise_urls` from project/global `encrypted_secrets` before falling back to `APPRISE_URLS`.
+  - Runs blocking `apprise.Apprise().notify(...)` inside `asyncio.to_thread`. Maps `severity` (`info`, `warning`, `critical`) to `NotifyType`.
+- **MCP (`src/omni_bi/plugins/mcp_adapter.py`, `api/routes/extensions.py`):**
+  - `POST /v1/extensions/mcp/test` accepts `http`/`https` URLs only (allowing local `127.0.0.1` servers for development), disables redirects, caps timeout at `10s`, runs `initialize` + `tools/list`, and marks tools with `destructiveHint=true` or `readOnlyHint=false` as `read_only: false, allowed: false`.
+  - In tests (`tests/test_extensions_api.py`), monkeypatch `extensions_route.McpClient` to pass `httpx.MockTransport`.
+- **dlt (`src/omni_bi/plugins/ingestors/dlt_connector.py`):**
+  - Built-in presets cover `rest_api`, `sql_database`, `filesystem`, `github`, and `stripe`. Stages Parquet straight into `promote_to_silver()` with cursor state persisted in `sync_schedules`.
+- **Docling Serve (`src/omni_bi/plugins/ingestors/docling_parser.py`):**
+  - Lands raw bytes in Bronze first (`BlobStore`), posts to `DOCLING_URL` when configured, and falls back locally to `pypdf` / DOCX XML extraction when unset or unreachable.
+- **Avoid circular imports & mock-script interference:**
+  - `omni_bi/reports/synthesizer.py` imports `fmt_number` lazily inside `_kpi_payload()` because `omni_bi.digest` imports `omni_bi.store.base`.
+  - `RunEngine._complete()` gates automatic LLM triple extraction and LLM thread compression behind `not isinstance(self.services.llm, MockLLMClient)` so deterministic test scripts never lose scripted turns; real providers (`OpenAILLMClient` over Ollama, OpenAI, or OpenRouter) run both automatically.

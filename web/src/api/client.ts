@@ -6,6 +6,18 @@ import type {
 } from './investigationTypes'
 import type { AdaptationRecord, AdaptationStatus, Playbook, SourceTelemetry } from './learningTypes'
 import type {
+  CustomPackCreateInput,
+  ExtensionsCatalogResponse,
+  LivingReport,
+  McpTestRequest,
+  McpTestResponse,
+  OntologyExpandResponse,
+  OntologySubgraphResponse,
+  PackUpdateInput,
+  ReportVersionSummary,
+  ResearchPack,
+} from './reportTypes'
+import type {
   ApprovalRequest,
   Dataset,
   DatasetPreview,
@@ -242,6 +254,61 @@ export const api = {
       'POST',
       scoped(`/v1/watches/${encodeURIComponent(watchId)}/run`, projectId),
     ),
+  projectReport: (projectId: string, version?: number) =>
+    request<LivingReport>(
+      'GET',
+      `${projectPath(projectId)}/report${version !== undefined ? `?version=${version}` : ''}`,
+    ),
+  reportVersions: (projectId: string) =>
+    request<ReportVersionSummary[]>('GET', `${projectPath(projectId)}/report/versions`),
+  exportReport: async (
+    projectId: string,
+    format: 'markdown' | 'html',
+    version?: number,
+  ): Promise<{ content: string; filename: string; contentType: string }> => {
+    const response = await fetch(`${projectPath(projectId)}/report/export`, {
+      method: 'POST',
+      headers: headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(version !== undefined ? { format, version } : { format }),
+    })
+    if (!response.ok) throw new ApiError(response.status, response.statusText)
+    const disp = response.headers.get('content-disposition') ?? ''
+    const match = disp.match(/filename="([^"]+)"/)
+    const ext = format === 'html' ? 'html' : 'md'
+    return {
+      content: await response.text(),
+      filename: match?.[1] ?? `report.${ext}`,
+      contentType: response.headers.get('content-type') ?? (format === 'html' ? 'text/html' : 'text/markdown'),
+    }
+  },
+  projectOntology: (
+    projectId: string,
+    opts?: { limit?: number; types?: string[]; focalNodeId?: string; includeCrossProject?: boolean },
+  ) => {
+    const params = new URLSearchParams()
+    if (opts?.limit !== undefined) params.set('limit', String(opts.limit))
+    if (opts?.types?.length) params.set('types', opts.types.join(','))
+    if (opts?.focalNodeId) params.set('focal_node_id', opts.focalNodeId)
+    if (opts?.includeCrossProject) params.set('include_cross_project', 'true')
+    const qs = params.toString()
+    return request<OntologySubgraphResponse>(
+      'GET',
+      `${projectPath(projectId)}/ontology${qs ? `?${qs}` : ''}`,
+    )
+  },
+  expandOntologyNode: (projectId: string, nodeId: string, threadId?: string) =>
+    request<OntologyExpandResponse>(
+      'POST',
+      `${projectPath(projectId)}/ontology/${encodeURIComponent(nodeId)}/expand`,
+      threadId ? { thread_id: threadId } : {},
+    ),
+  extensions: () => request<ExtensionsCatalogResponse>('GET', '/v1/extensions'),
+  updatePack: (packId: string, patch: PackUpdateInput) =>
+    request<ResearchPack>('PUT', `/v1/extensions/packs/${encodeURIComponent(packId)}`, patch),
+  createCustomPack: (body: CustomPackCreateInput) =>
+    request<ResearchPack>('POST', '/v1/extensions/packs', body),
+  testMcpServer: (body: McpTestRequest) =>
+    request<McpTestResponse>('POST', '/v1/extensions/mcp/test', body),
 }
 
 /** Split an SSE byte stream into complete `data:` payloads; returns the unconsumed remainder. */

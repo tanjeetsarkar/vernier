@@ -55,10 +55,19 @@ test('upload data, watch a live investigation, approve the export', async ({ pag
   await expect(run.locator('[data-testid="timeline-step"][data-kind="action"]').last()).toContainText('Exported dec_')
   await expect(page.getByTestId('nav-tab-badge-actions')).toHaveCount(0)
 
-  // 5. Stage mode toggle switches between Insights, Evidence Graph, and Data.
+  // 5. Stage mode toggle switches between Report (default), Ontology, and Data.
+  await page.getByTestId('stage-mode-ontology').click()
+  await expect(page.getByTestId('ontology-canvas')).toBeVisible()
   await page.getByTestId('stage-mode-data').click()
   await expect(page.getByTestId('stage-data-table')).toBeVisible()
-  await page.getByTestId('stage-mode-insights').click()
+  await page.getByTestId('stage-mode-report').click()
+  await expect(page.getByTestId('report-canvas')).toBeVisible()
+
+  // Extensions plug icon opens the 4-section ExtensionsCatalog slide-over (still 3 primary nav tabs).
+  await page.getByTestId('extensions-open').click()
+  await expect(page.getByTestId('extensions-catalog')).toBeVisible()
+  await expect(page.getByTestId('extensions-section-packs')).toBeVisible()
+  await page.getByTestId('sheet-close').click()
 
   // 6. The answer cites real sources; TrustDrawer opens as a slide-over.
   const answer = run.getByTestId('final-answer')

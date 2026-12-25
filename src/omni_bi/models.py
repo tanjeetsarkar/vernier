@@ -115,6 +115,14 @@ class Thread(BaseModel):
     updated_at: datetime
 
 
+class ThreadMemory(BaseModel):
+    thread_id: str
+    project_id: str = DEFAULT_PROJECT_ID
+    rolling_summary: str = ""
+    summarized_up_to_turn: int = 0
+    updated_at: datetime
+
+
 UncertaintyFlag = Literal[
     "partial_coverage",
     "source_blocked",
@@ -172,6 +180,10 @@ EventType = Literal[
     "tool_call",
     "tool_result",
     "data_organized",
+    "research_plan_ready",
+    "facet_completed",
+    "ontology_updated",
+    "report_patched",
     "view_spec",
     "view_created",
     "approval_required",

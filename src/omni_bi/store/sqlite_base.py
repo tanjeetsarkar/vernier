@@ -18,7 +18,92 @@ from omni_bi.store.sqlite_project_schema import migrate_projects
 
 T = TypeVar("T")
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
+
+V1_1_INTELLIGENCE_STATEMENTS: tuple[str, ...] = (
+    """CREATE TABLE IF NOT EXISTS living_reports (
+        report_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id),
+        title TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        pack_id TEXT NOT NULL DEFAULT 'general',
+        version INTEGER NOT NULL DEFAULT 1,
+        covered_facets_json TEXT NOT NULL DEFAULT '[]',
+        blocks_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_living_reports_project "
+    "ON living_reports(project_id, updated_at)",
+    """CREATE TABLE IF NOT EXISTS report_versions (
+        report_id TEXT NOT NULL REFERENCES living_reports(report_id),
+        version INTEGER NOT NULL,
+        changed_block_ids_json TEXT NOT NULL DEFAULT '[]',
+        blocks_json TEXT NOT NULL,
+        patch_summary_json TEXT NOT NULL DEFAULT '[]',
+        run_id TEXT,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (report_id, version)
+    )""",
+    """CREATE TABLE IF NOT EXISTS ontology_nodes (
+        project_id TEXT NOT NULL REFERENCES projects(id),
+        node_id TEXT NOT NULL,
+        canonical_key TEXT NOT NULL,
+        label TEXT NOT NULL,
+        entity_type TEXT NOT NULL,
+        aliases_json TEXT NOT NULL DEFAULT '[]',
+        summary TEXT NOT NULL DEFAULT '',
+        source_ids_json TEXT NOT NULL DEFAULT '[]',
+        report_block_ids_json TEXT NOT NULL DEFAULT '[]',
+        mention_count INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, node_id)
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_ontology_nodes_project_type "
+    "ON ontology_nodes(project_id, entity_type)",
+    "CREATE INDEX IF NOT EXISTS idx_ontology_nodes_canonical_key "
+    "ON ontology_nodes(canonical_key)",
+    """CREATE TABLE IF NOT EXISTS ontology_edges (
+        project_id TEXT NOT NULL REFERENCES projects(id),
+        edge_id TEXT NOT NULL,
+        source_node_id TEXT NOT NULL,
+        target_node_id TEXT NOT NULL,
+        relation TEXT NOT NULL,
+        evidence_quote TEXT NOT NULL DEFAULT '',
+        source_id TEXT NOT NULL,
+        confidence REAL NOT NULL DEFAULT 0.85,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, edge_id),
+        FOREIGN KEY (project_id, source_node_id) REFERENCES ontology_nodes(project_id, node_id),
+        FOREIGN KEY (project_id, target_node_id) REFERENCES ontology_nodes(project_id, node_id)
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_ontology_edges_source "
+    "ON ontology_edges(project_id, source_node_id)",
+    "CREATE INDEX IF NOT EXISTS idx_ontology_edges_target "
+    "ON ontology_edges(project_id, target_node_id)",
+    """CREATE TABLE IF NOT EXISTS thread_memory (
+        thread_id TEXT PRIMARY KEY REFERENCES threads(id),
+        project_id TEXT NOT NULL REFERENCES projects(id),
+        rolling_summary TEXT NOT NULL DEFAULT '',
+        summarized_up_to_turn INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_thread_memory_project ON thread_memory(project_id)",
+    """CREATE TABLE IF NOT EXISTS research_packs (
+        pack_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        trigger_keywords_json TEXT NOT NULL DEFAULT '[]',
+        default_facets_json TEXT NOT NULL DEFAULT '[]',
+        entity_types_json TEXT NOT NULL DEFAULT '[]',
+        relation_types_json TEXT NOT NULL DEFAULT '[]',
+        suggested_transforms_json TEXT NOT NULL DEFAULT '[]',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        is_builtin INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+)
 
 DDL = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -258,6 +343,9 @@ class SQLiteBase:
             existing = {r["name"] for r in conn.execute("PRAGMA table_info(runs)")}
             if "budget_json" in existing:
                 conn.execute("ALTER TABLE runs DROP COLUMN budget_json")
+        if version < 9:
+            for statement in V1_1_INTELLIGENCE_STATEMENTS:
+                conn.execute(statement)
         conn.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
             (str(SCHEMA_VERSION),),

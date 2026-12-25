@@ -15,7 +15,7 @@ from collections import defaultdict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -68,6 +68,27 @@ def sse_format(event: RunEvent) -> str:
 
 
 SSE_PING = ": ping\n\n"
+
+FacetEventStatus = Literal["pending", "covered_locally", "completed", "skipped", "blocked", "failed"]
+
+
+class ResearchPlanFacetPayload(BaseModel):
+    facet_id: str
+    label: str
+    search_query: str
+    status: FacetEventStatus
+
+
+class ResearchPlanReadyPayload(BaseModel):
+    pack_id: str
+    subject: str
+    facets: list[ResearchPlanFacetPayload]
+
+
+class FacetCompletedPayload(BaseModel):
+    facet_id: str
+    sources_added: int
+    status: Literal["completed", "skipped", "blocked", "failed"]
 
 
 @dataclass

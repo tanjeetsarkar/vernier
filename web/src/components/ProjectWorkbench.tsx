@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { api } from '../api/client'
 import type { Playbook } from '../api/learningTypes'
+import type { OntologyExpandResponse } from '../api/reportTypes'
 import type { ApprovalRequest, Dataset, DocumentSummary } from '../api/types'
 import { useSheet } from '../lib/sheet'
 import { useProjectThread, type RunEntry } from '../lib/useProjectThread'
@@ -9,6 +10,7 @@ import { useRun, type RunSession } from '../lib/useRun'
 import { ActionHub } from './ActionHub'
 import { AskSurface } from './AskSurface'
 import { DataHub } from './DataHub'
+import { ExtensionsCatalog } from './ExtensionsCatalog'
 import { InvestigationBoard } from './investigation/InvestigationBoard'
 import { LearningDrawer } from './LearningDrawer'
 import { MobileNav } from './MobileNav'
@@ -27,6 +29,8 @@ interface Props {
   onProjectsChanged: () => void
   learningRequest: { projectId: string } | null
   boardRequest: { projectId: string; seq: number } | null
+  extensionsRequest: { projectId: string; seq: number } | null
+  onOpenExtensions: () => void
 }
 
 interface SubscriptionProps {
@@ -58,6 +62,8 @@ export function ProjectWorkbench({
   onProjectsChanged,
   learningRequest,
   boardRequest,
+  extensionsRequest,
+  onOpenExtensions,
 }: Props) {
   const [sources, setSources] = useState<{ datasets: Dataset[]; documents: DocumentSummary[] }>({
     datasets: [],
@@ -75,6 +81,7 @@ export function ProjectWorkbench({
   const [boardClosedForSeq, setBoardClosedForSeq] = useState(0)
   const { open } = useSheet()
   const handledLearning = useRef<typeof learningRequest>(null)
+  const handledExtensions = useRef<typeof extensionsRequest>(null)
   const standaloneBoard = Boolean(boardRequest && boardRequest.seq > boardClosedForSeq)
 
   useEffect(() => {
@@ -132,6 +139,26 @@ export function ProjectWorkbench({
       />,
     )
   }, [active, learningRequest, open, onProjectsChanged, projectId, startPlaybook])
+
+  useEffect(() => {
+    if (!active || !extensionsRequest || extensionsRequest === handledExtensions.current) return
+    handledExtensions.current = extensionsRequest
+    open('Extensions & Research Packs', <ExtensionsCatalog />)
+  }, [active, extensionsRequest, open])
+
+  const onOntologyRunStarted = useCallback(
+    (res: OntologyExpandResponse) => {
+      const entry: RunEntry = {
+        id: res.run_id,
+        prompt: `Research deeper on "${res.label}"`,
+      }
+      setRuns((prev) => (prev.some((r) => r.id === entry.id) ? prev : [...prev, entry]))
+      setSelected(entry.id)
+      onNavigate('workspace')
+      onProjectsChanged()
+    },
+    [onNavigate, onProjectsChanged],
+  )
 
   const onUpdate = useCallback((runId: string, session: RunSession) => {
     setSessions((prev) => ({ ...prev, [runId]: session }))
@@ -226,6 +253,8 @@ export function ProjectWorkbench({
                 sessions={sessions}
                 selectedRun={selected}
                 onSelectRun={setSelected}
+                onOntologyRunStarted={onOntologyRunStarted}
+                onOpenExtensions={onOpenExtensions}
                 thread={thread}
                 focusPrompt={focusPrompt}
                 onPromptFocused={onPromptFocused}

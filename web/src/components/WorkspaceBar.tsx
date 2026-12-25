@@ -29,6 +29,7 @@ interface Props {
   onPatchProject: (id: string, patch: ProjectPatch) => Promise<boolean>
   onOpenLearning: () => void
   onOpenBoard: () => void
+  onOpenExtensions: () => void
   destination: Destination
   onNavigate: (destination: Destination) => void
   pendingApprovals: number
@@ -53,6 +54,7 @@ export function WorkspaceBar({
   onPatchProject,
   onOpenLearning,
   onOpenBoard,
+  onOpenExtensions,
   destination,
   onNavigate,
   pendingApprovals,
@@ -176,6 +178,26 @@ export function WorkspaceBar({
           title="Create a new project"
         >
           {creatingProject ? '…' : '+ New'}
+        </button>
+
+        {/* Subtle Extensions plug icon button (keeps strictly 3 tabs in primary-nav) */}
+        <button
+          type="button"
+          aria-label="Extensions & Packs"
+          title="Extensions & Packs"
+          data-testid="extensions-open"
+          onClick={onOpenExtensions}
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-border bg-surface text-ink-muted hover:border-brand hover:bg-surface-subtle hover:text-brand"
+        >
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden>
+            <path
+              d="M6 2.5v3M10 2.5v3M4 5.5h8v2a4 4 0 0 1-8 0v-2ZM8 11.5v2.5"
+              stroke="currentColor"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
         </button>
 
         {/* Subtle theme + settings/profile menu */}

@@ -33,10 +33,13 @@ from omni_bi.models import (
     SemanticKind,
     SourceDigest,
     Thread,
+    ThreadMemory,
     ViewSpec,
     WorkspaceSettings,
 )
+from omni_bi.ontology.schema import CrossProjectLink, OntologyEdge, OntologyNode
 from omni_bi.pipeline.models import DlqRecord, PipelineRun, SyncSchedule
+from omni_bi.plugins.packs import ResearchPack
 from omni_bi.project_models import (
     DEFAULT_PROJECT_ID,
     AdaptationRecord,
@@ -48,6 +51,7 @@ from omni_bi.project_models import (
     ProjectStatus,
     ProjectSummary,
 )
+from omni_bi.reports.models import LivingReport, ReportVersionSummary
 from omni_bi.watch_models import Watch
 
 
@@ -342,6 +346,45 @@ class MetadataStore(Protocol):
     async def get_encrypted_secret(self, scope: str, key: str) -> str | None: ...
     async def list_encrypted_secret_keys(self, scope: str) -> list[dict[str, str]]: ...
     async def delete_encrypted_secret(self, scope: str, key: str) -> bool: ...
+
+    # Living multi-block reports
+    async def save_living_report(
+        self,
+        report: LivingReport,
+        *,
+        changed_block_ids: list[str] | None = None,
+        patch_summary: list[dict[str, Any]] | None = None,
+        run_id: str | None = None,
+    ) -> LivingReport: ...
+    async def get_latest_report(self, project_id: str) -> LivingReport | None: ...
+    async def get_report_by_id(
+        self, report_id: str, *, project_id: str | None = None
+    ) -> LivingReport | None: ...
+    async def list_report_versions(self, report_id: str) -> list[ReportVersionSummary]: ...
+    async def get_report_version(self, report_id: str, version: int) -> LivingReport | None: ...
+
+    # Domain ontology & rolling thread memory
+    async def upsert_ontology_graph(
+        self,
+        project_id: str,
+        nodes: list[OntologyNode],
+        edges: list[OntologyEdge],
+    ) -> tuple[int, int, int]: ...
+    async def list_ontology_nodes(
+        self, project_id: str, *, entity_types: list[str] | None = None
+    ) -> list[OntologyNode]: ...
+    async def list_ontology_edges(self, project_id: str) -> list[OntologyEdge]: ...
+    async def get_ontology_node(self, project_id: str, node_id: str) -> OntologyNode | None: ...
+    async def find_cross_project_nodes(
+        self, exclude_project_id: str, canonical_keys: list[str]
+    ) -> list[CrossProjectLink]: ...
+    async def get_thread_memory(self, thread_id: str) -> ThreadMemory | None: ...
+    async def upsert_thread_memory(self, memory: ThreadMemory) -> ThreadMemory: ...
+
+    # Research packs (M10 Extensions Catalog)
+    async def list_research_packs(self) -> list[ResearchPack]: ...
+    async def get_research_pack(self, pack_id: str) -> ResearchPack | None: ...
+    async def upsert_research_pack(self, pack: ResearchPack) -> ResearchPack: ...
 
 
 class AnalyticsStore(Protocol):

@@ -7,8 +7,11 @@ from omni_bi.store.sqlite_approvals import ApprovalMixin
 from omni_bi.store.sqlite_digests import DigestMixin
 from omni_bi.store.sqlite_investigation import InvestigationMixin
 from omni_bi.store.sqlite_learning import LearningMixin
+from omni_bi.store.sqlite_ontology import OntologyMixin
+from omni_bi.store.sqlite_packs import PacksMixin
 from omni_bi.store.sqlite_pipeline import PipelineMixin
 from omni_bi.store.sqlite_projects import ProjectMixin
+from omni_bi.store.sqlite_reports import ReportsMixin
 from omni_bi.store.sqlite_runs import RunStateMixin
 from omni_bi.store.sqlite_security import SecurityMixin
 from omni_bi.store.sqlite_semantic import SemanticMixin
@@ -33,5 +36,8 @@ class SQLiteStore(
     PipelineMixin,
     WatchesMixin,
     SecurityMixin,
+    ReportsMixin,
+    OntologyMixin,
+    PacksMixin,
 ):
     """Concrete metadata store. Construct with a path (or ':memory:') and the embedding dim."""

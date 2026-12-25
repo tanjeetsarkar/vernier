@@ -13,7 +13,7 @@ const PIVOTS: Record<string, string> = {
   OpenAlex: 'https://openalex.org/',
 }
 
-export function NodeDetails({ entity, node, projectId, board, plugins, webEnabled, onChange }: {
+export function NodeDetails({ entity, node, projectId, board, plugins, webEnabled, onChange, evidenceQuotes, onResearchDeeper }: {
   entity: BoardEntity
   node: CanvasNode
   projectId: string
@@ -21,6 +21,8 @@ export function NodeDetails({ entity, node, projectId, board, plugins, webEnable
   plugins: PluginInfo[]
   webEnabled: boolean
   onChange: () => void
+  evidenceQuotes?: { quote: string; source_id: string }[]
+  onResearchDeeper?: () => void
 }) {
   const [statements, setStatements] = useState<Statement[]>([])
   const [candidates, setCandidates] = useState<EvidenceCandidate[]>([])
@@ -135,6 +137,27 @@ export function NodeDetails({ entity, node, projectId, board, plugins, webEnable
         </section>
       )}
       <TransformPanel entity={entity} projectId={projectId} plugins={plugins} webEnabled={webEnabled} onChange={refresh} />
+      {onResearchDeeper && (
+        <button
+          type="button"
+          data-testid="node-research-deeper"
+          onClick={onResearchDeeper}
+          className="w-full rounded-[var(--radius-control)] bg-brand px-3 py-2 text-sm font-medium text-white hover:bg-brand-hover"
+        >
+          Research deeper on &ldquo;{entity.primary_name}&rdquo;
+        </button>
+      )}
+      {evidenceQuotes && evidenceQuotes.length > 0 && (
+        <section className="space-y-1.5" data-testid="node-evidence-quotes">
+          <h3 className="font-semibold">Source quotes</h3>
+          {evidenceQuotes.map((item, idx) => (
+            <blockquote key={idx} className="rounded border-l-2 border-border-strong bg-surface-subtle p-2 text-xs text-ink-muted">
+              &ldquo;{item.quote}&rdquo;
+              <span className="mt-0.5 block text-[10px] text-ink-subtle">Source: {item.source_id}</span>
+            </blockquote>
+          ))}
+        </section>
+      )}
       <section>
         <h3 className="mb-1 font-semibold">Evidence</h3>
         {statements.length === 0 && <p className="text-sm text-slate-500">No statements yet.</p>}

@@ -293,6 +293,74 @@ def extract_structured_rows(
     return metric_rows[:MAX_EXTRACTED_ROWS]
 
 
+async def materialize_extracted_table(
+    run_id: str,
+    rows: list[dict[str, Any]],
+    ctx: PluginContext,
+    *,
+    prefix: str = "web_extracted",
+    extra_metadata: dict[str, Any] | None = None,
+) -> ExtractedTableInfo | None:
+    """Promote extracted web rows to an immutable Silver Parquet snapshot and register Dataset."""
+    base = sanitize_table_name(f"{prefix}_{run_id}")
+    table_name, n = base, 2
+    while await ctx.store.get_dataset_by_name(table_name) is not None:
+        suffix = f"_{n}"
+        table_name, n = f"{base[: max(1, 63 - len(suffix))]}{suffix}", n + 1
+    ds_id = new_id("ds")
+    raw_bytes = json.dumps(rows, ensure_ascii=False, default=str).encode("utf-8")
+    promoted = await promote_to_silver(
+        raw_bytes=raw_bytes,
+        fmt="json",
+        dataset_id=ds_id,
+        source_id=ds_id,
+        project_id=ctx.project_id,
+        blobs=ctx.blobs,
+        silver_dir=ctx.settings.silver_dir,
+        store=ctx.store,
+    )
+    if (
+        promoted.pipeline_run.stage == PipelineStage.FAILED
+        or promoted.silver_snapshot_path is None
+    ):
+        log.warning(
+            "%s table failed quality gate: %s",
+            prefix,
+            promoted.pipeline_run.error_message,
+        )
+        return None
+    metadata: dict[str, Any] = {
+        "format": "json",
+        "web_extracted": True,
+        "ephemeral_run_id": run_id,
+        "pipeline_run_id": promoted.pipeline_run.run_id,
+        "pipeline_stage": str(promoted.pipeline_run.stage),
+    }
+    if extra_metadata:
+        metadata.update(extra_metadata)
+    dataset = Dataset(
+        id=ds_id,
+        name=table_name,
+        source_plugin="web_organizer",
+        source_uri=f"{prefix}://{run_id}",
+        blob_hash=promoted.bronze_hash,
+        row_count=promoted.row_count,
+        columns=promoted.columns,
+        ingested_at=utcnow(),
+        active_snapshot_path=str(promoted.silver_snapshot_path),
+        metadata=metadata,
+    )
+    await ctx.store.add_dataset(dataset, project_id=ctx.project_id)
+    ctx.observed_ids.add(ds_id)
+    return ExtractedTableInfo(
+        dataset_id=ds_id,
+        table_name=table_name,
+        row_count=promoted.row_count,
+        columns=[{"name": c.name, "dtype": c.dtype} for c in promoted.columns],
+        silver_snapshot_path=str(promoted.silver_snapshot_path),
+    )
+
+
 class WebOrganizer:
     """Acquires, organizes, and optionally tabulates public web evidence for a run."""
 
@@ -306,6 +374,8 @@ class WebOrganizer:
         prompt: str,
         plan: RoutingPlan,
         ctx: PluginContext,
+        facet_id: str | None = None,
+        extract_table: bool = True,
     ) -> OrganizedWebEvidence:
         if plan.data_coverage == "SUFFICIENT" or not ctx.web_search_effective:
             return OrganizedWebEvidence(
@@ -318,7 +388,9 @@ class WebOrganizer:
         entries: list[tuple[Document, str]] = []
         blocked_count = 0
         for url in urls:
-            outcome_pair, was_blocked = await self._fetch_and_index(url, ctx)
+            outcome_pair, was_blocked = await self._fetch_and_index(
+                url, ctx, facet_id=facet_id
+            )
             if was_blocked:
                 blocked_count += 1
             elif outcome_pair is not None:
@@ -335,10 +407,10 @@ class WebOrganizer:
             for d in docs
         ]
         extracted: ExtractedTableInfo | None = None
-        if docs and is_quantitative_or_comparative(prompt, plan.intents):
+        if extract_table and docs and is_quantitative_or_comparative(prompt, plan.intents):
             rows = extract_structured_rows(entries)
             if rows:
-                extracted = await self._materialize_parquet(run_id, rows, ctx)
+                extracted = await materialize_extracted_table(run_id, rows, ctx)
 
         return OrganizedWebEvidence(
             coverage=plan.data_coverage,
@@ -379,7 +451,7 @@ class WebOrganizer:
         return list(dict.fromkeys(candidates))[:limit]
 
     async def _fetch_and_index(
-        self, url: str, ctx: PluginContext
+        self, url: str, ctx: PluginContext, *, facet_id: str | None = None
     ) -> tuple[tuple[Document, str] | None, bool]:
         started = monotonic()
         key = domain_source_key(url)
@@ -402,6 +474,8 @@ class WebOrganizer:
             if not result.text.strip():
                 return None, False
             doc = await acquired_document(ctx, result, "web_organizer")
+            if facet_id is not None:
+                doc = doc.model_copy(update={"metadata": {**doc.metadata, "facet_id": facet_id}})
             inserted, _, _ = await persist_documents(ctx, [doc])
             stored = (
                 inserted[0]
@@ -428,59 +502,3 @@ class WebOrganizer:
             await observe_source_call(
                 ctx.telemetry, ctx.project_id, key, outcome, started, run_id=ctx.run_id
             )
-
-    async def _materialize_parquet(
-        self, run_id: str, rows: list[dict[str, Any]], ctx: PluginContext
-    ) -> ExtractedTableInfo | None:
-        base = sanitize_table_name(f"web_extracted_{run_id}")
-        table_name, n = base, 2
-        while await ctx.store.get_dataset_by_name(table_name) is not None:
-            table_name, n = f"{base[:58]}_{n}", n + 1
-        ds_id = new_id("ds")
-        raw_bytes = json.dumps(rows, ensure_ascii=False, default=str).encode("utf-8")
-        promoted = await promote_to_silver(
-            raw_bytes=raw_bytes,
-            fmt="json",
-            dataset_id=ds_id,
-            source_id=ds_id,
-            project_id=ctx.project_id,
-            blobs=ctx.blobs,
-            silver_dir=ctx.settings.silver_dir,
-            store=ctx.store,
-        )
-        if (
-            promoted.pipeline_run.stage == PipelineStage.FAILED
-            or promoted.silver_snapshot_path is None
-        ):
-            log.warning(
-                "web_extracted table failed quality gate: %s",
-                promoted.pipeline_run.error_message,
-            )
-            return None
-        dataset = Dataset(
-            id=ds_id,
-            name=table_name,
-            source_plugin="web_organizer",
-            source_uri=f"web_extracted://{run_id}",
-            blob_hash=promoted.bronze_hash,
-            row_count=promoted.row_count,
-            columns=promoted.columns,
-            ingested_at=utcnow(),
-            active_snapshot_path=str(promoted.silver_snapshot_path),
-            metadata={
-                "format": "json",
-                "web_extracted": True,
-                "ephemeral_run_id": run_id,
-                "pipeline_run_id": promoted.pipeline_run.run_id,
-                "pipeline_stage": str(promoted.pipeline_run.stage),
-            },
-        )
-        await ctx.store.add_dataset(dataset, project_id=ctx.project_id)
-        ctx.observed_ids.add(ds_id)
-        return ExtractedTableInfo(
-            dataset_id=ds_id,
-            table_name=table_name,
-            row_count=promoted.row_count,
-            columns=[{"name": c.name, "dtype": c.dtype} for c in promoted.columns],
-            silver_snapshot_path=str(promoted.silver_snapshot_path),
-        )

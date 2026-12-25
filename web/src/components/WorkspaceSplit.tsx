@@ -1,26 +1,25 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 
 import { api } from '../api/client'
+import type {
+  LivingReport,
+  OntologyExpandResponse,
+  ReportVersionSummary,
+  ResearchPack,
+} from '../api/reportTypes'
 import type { Dataset, DatasetPreview, DocumentSummary, ViewSpec } from '../api/types'
 import { useSheet } from '../lib/sheet'
 import { liveStatusLabel } from '../lib/timeline'
 import type { RunEntry, useProjectThread } from '../lib/useProjectThread'
 import type { RunSession } from '../lib/useRun'
 import { InvestigationBoard } from './investigation/InvestigationBoard'
+import { OntologyCanvas } from './investigation/OntologyCanvas'
+import { ReportCanvas } from './ReportCanvas'
 import { RunCard } from './RunCard'
 import { TrustDetails } from './TrustDrawer'
-import { ViewCard } from './ViewCanvas'
 import { TableView } from './views/TableView'
 
-type StageMode = 'insights' | 'graph' | 'data'
-
-const STAGE_MODES: { id: StageMode; label: string }[] = [
-  { id: 'insights', label: 'Insights' },
-  { id: 'graph', label: 'Evidence Graph' },
-  { id: 'data', label: 'Data' },
-]
-
-const PRIMARY_KINDS = new Set(['chart', 'comparison_matrix', 'graph', 'ego_explorer'])
+type StageMode = 'report' | 'ontology' | 'data'
 
 interface Props {
   projectId: string
@@ -33,6 +32,8 @@ interface Props {
   sessions: Record<string, RunSession | undefined>
   selectedRun: string | null
   onSelectRun: (runId: string) => void
+  onOntologyRunStarted: (res: OntologyExpandResponse) => void
+  onOpenExtensions: () => void
   thread: ReturnType<typeof useProjectThread>
   focusPrompt: boolean
   onPromptFocused: () => void
@@ -123,19 +124,22 @@ function BackingDataPane({
 
   return (
     <div className="rounded-[var(--radius-card)] border border-dashed border-border-strong bg-surface p-6 text-center text-sm text-ink-muted">
-      {error ? (
-        <p className="text-danger">{error}</p>
-      ) : (
-        <p>No structured dataset backs this visual yet.</p>
-      )}
+      {error ? <p className="text-danger">{error}</p> : <p>No structured dataset backs this visual yet.</p>}
     </div>
   )
 }
 
+function facetSymbol(status: string): string {
+  if (status === 'completed' || status === 'covered_locally') return '✓'
+  if (status === 'pending') return '⟳'
+  return '○'
+}
+
 /**
- * State B (Active Insight Split-Workbench) inside Workspace:
- * - Desktop: collapsible left AnalysisRail (380px) + primary right InsightStage (flex-1)
- * - Mobile: InsightStage rendered on top, conversation/follow-up accessible in a bottom sheet.
+ * Active Insight Split-Workbench (v1.1):
+ * - Left collapsible AnalysisRail: live research plan checklist, just-in-time pack suggestion,
+ *   conversation cards, and docked follow-up input.
+ * - Right InsightStage: Report (default) | Ontology · N | Data + Version pill + Export dropdown.
  */
 export function WorkspaceSplit({
   projectId,
@@ -148,6 +152,8 @@ export function WorkspaceSplit({
   sessions,
   selectedRun,
   onSelectRun,
+  onOntologyRunStarted,
+  onOpenExtensions,
   thread,
   focusPrompt,
   onPromptFocused,
@@ -155,11 +161,29 @@ export function WorkspaceSplit({
   onSourcesChanged,
   onOpenActions,
 }: Props) {
-  const [stageMode, setStageMode] = useState<StageMode>('insights')
+  const [stageMode, setStageMode] = useState<StageMode>('report')
+  const [showLegacyBoard, setShowLegacyBoard] = useState(false)
   const [railCollapsed, setRailCollapsed] = useState(false)
   const [railSheetOpen, setRailSheetOpen] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [uploadNote, setUploadNote] = useState<string | null>(null)
+
+  const [reportState, setReportState] = useState<{
+    key: string
+    report: LivingReport | null
+    versions: ReportVersionSummary[]
+  } | null>(null)
+  const [selectedVersion, setSelectedVersion] = useState<number | undefined>(undefined)
+  const [expiredPatchKey, setExpiredPatchKey] = useState<string>('')
+  const [dismissedBlocks, setDismissedBlocks] = useState<{ key: string; ids: Set<string> }>({
+    key: '',
+    ids: new Set(),
+  })
+  const [exportOpen, setExportOpen] = useState(false)
+  const [ontologyCount, setOntologyCount] = useState(0)
+  const [packs, setPacks] = useState<ResearchPack[]>([])
+  const [dismissedPacks, setDismissedPacks] = useState<Set<string>>(new Set())
+
   const sheet = useSheet()
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
@@ -181,10 +205,79 @@ export function WorkspaceSplit({
   const currentSession = selectedRun ? sessions[selectedRun] : undefined
   const current = currentSession?.state
   const views = current?.views ?? []
-  const primaryViews = views.filter((v) => PRIMARY_KINDS.has(v.kind))
-  const supportingViews = views.filter((v) => !PRIMARY_KINDS.has(v.kind))
   const statusPill = current ? liveStatusLabel(current) : null
   const provenance = current?.provenance ?? views.find((v) => v.provenance)?.provenance ?? null
+  const reportPatchSeq = `${current?.lastReportPatch?.version ?? 0}:${current?.status ?? ''}`
+  const reportFetchKey = `${projectId}:${keyRevision}:${reportPatchSeq}:${selectedVersion ?? 'latest'}`
+  const report = reportState?.key === reportFetchKey ? reportState.report : (reportState?.report ?? null)
+  const versions = reportState?.key === reportFetchKey ? reportState.versions : (reportState?.versions ?? [])
+  const reportLoading = reportState?.key !== reportFetchKey
+  const ontologySignal = `${current?.ontologyUpdate?.totalNodes ?? 0}:${current?.status ?? ''}`
+
+  // Load latest LivingReport (or chosen historical snapshot) + versions.
+  useEffect(() => {
+    let live = true
+    Promise.all([
+      api.projectReport(projectId, selectedVersion).catch(() => null),
+      api.reportVersions(projectId).catch(() => [] as ReportVersionSummary[]),
+    ]).then(([rep, vers]) => {
+      if (!live) return
+      setReportState({ key: reportFetchKey, report: rep, versions: vers })
+    })
+    return () => {
+      live = false
+    }
+  }, [projectId, selectedVersion, reportFetchKey])
+
+  // Load ontology entity count for the live stage tab badge.
+  useEffect(() => {
+    let live = true
+    api.projectOntology(projectId, { limit: 25 }).then(
+      (res) => {
+        if (live) setOntologyCount(res.total_nodes)
+      },
+      () => {
+        // leave count unchanged on error
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [projectId, keyRevision, ontologySignal])
+
+  // Load packs catalog for just-in-time suggestion pill.
+  useEffect(() => {
+    let live = true
+    api.extensions().then(
+      (res) => {
+        if (live) setPacks(res.research_packs)
+      },
+      () => {
+        // optional enhancement
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [keyRevision])
+
+  // Highlight patched blocks for 10 seconds when report_patched arrives (derived without sync setState).
+  const patchChangedKey =
+    selectedVersion === undefined && current?.lastReportPatch
+      ? `${current.lastReportPatch.version}:${current.lastReportPatch.changedBlockIds.join(',')}`
+      : ''
+  useEffect(() => {
+    if (!patchChangedKey) return
+    const id = window.setTimeout(() => setExpiredPatchKey(patchChangedKey), 10_000)
+    return () => window.clearTimeout(id)
+  }, [patchChangedKey])
+
+  const highlightedBlockIds = (() => {
+    if (!patchChangedKey || expiredPatchKey === patchChangedKey) return new Set<string>()
+    const raw = current?.lastReportPatch?.changedBlockIds ?? []
+    const hidden = dismissedBlocks.key === patchChangedKey ? dismissedBlocks.ids : new Set<string>()
+    return new Set(raw.filter((bid) => !hidden.has(bid)))
+  })()
 
   const onAsk = (text: string) => {
     thread.setPrompt(text)
@@ -212,14 +305,117 @@ export function WorkspaceSplit({
     }
   }
 
+  const handleExport = async (format: 'markdown' | 'html') => {
+    setExportOpen(false)
+    if (!report) return
+    try {
+      const file = await api.exportReport(projectId, format, selectedVersion)
+      const blob = new Blob([file.content], { type: file.contentType })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = file.filename
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch {
+      // handled silently if no report
+    }
+  }
+
+  const suggestedPack = (() => {
+    const planPackId = current?.researchPlan?.packId
+    if (!planPackId || planPackId === 'general' || dismissedPacks.has(planPackId)) return null
+    const match = packs.find((p) => p.pack_id === planPackId)
+    if (!match || match.suggested_transforms.length === 0) return null
+    return match
+  })()
+
   const verifyCurrent = () => {
     if (!provenance) return
     sheet.open('Verify sources & SQL', <TrustDetails provenance={provenance} />)
   }
 
+  const dismissHighlight = (blockId: string) => {
+    setDismissedBlocks((prev) => {
+      const nextIds = prev.key === patchChangedKey ? new Set(prev.ids) : new Set<string>()
+      nextIds.add(blockId)
+      return { key: patchChangedKey, ids: nextIds }
+    })
+  }
+
   const railBody = (
     <div className="flex h-full min-h-0 flex-col" data-testid="analysis-rail">
       <div className="flex-1 space-y-3 overflow-y-auto p-3">
+        {current?.researchPlan && (
+          <div
+            data-testid="research-plan-checklist"
+            className="rounded-[var(--radius-card)] border border-border bg-surface p-2.5 text-xs"
+          >
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="font-semibold text-ink">
+                Research angles · <span className="font-mono font-normal text-ink-muted">{current.researchPlan.packId}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => onAsk(`Add another angle to research on ${current.researchPlan?.subject ?? 'this topic'}: `)}
+                className="font-medium text-brand hover:underline"
+              >
+                + Add angle
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {current.researchPlan.facets.map((facet) => (
+                <span
+                  key={facet.facet_id}
+                  className={`inline-flex items-center gap-1 rounded-[var(--radius-pill)] px-2 py-0.5 text-[11px] ${
+                    facet.status === 'completed' || facet.status === 'covered_locally'
+                      ? 'bg-ok-soft text-ok'
+                      : facet.status === 'pending'
+                        ? 'bg-brand-soft text-brand'
+                        : 'bg-surface-subtle text-ink-muted'
+                  }`}
+                >
+                  <span>{facetSymbol(facet.status)}</span>
+                  <span className="max-w-44 truncate">{facet.label}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {suggestedPack && (
+          <div
+            data-testid="pack-suggestion-pill"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-card)] border border-accent/40 bg-accent-soft/50 px-3 py-2 text-xs text-ink"
+          >
+            <span>
+              <strong>{suggestedPack.name}</strong> pack matches this topic.
+            </span>
+            <span className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!suggestedPack.enabled) {
+                    void api.updatePack(suggestedPack.pack_id, { enabled: true }).then(() => onOpenExtensions())
+                  } else {
+                    onOpenExtensions()
+                  }
+                }}
+                className="rounded-[var(--radius-control)] bg-accent px-2 py-0.5 font-medium text-white"
+              >
+                Enable &amp; enrich
+              </button>
+              <button
+                type="button"
+                onClick={() => setDismissedPacks((prev) => new Set(prev).add(suggestedPack.pack_id))}
+                className="text-ink-muted hover:text-ink"
+              >
+                Dismiss
+              </button>
+            </span>
+          </div>
+        )}
+
         {runs.map((run) => {
           const session = sessions[run.id]
           return (
@@ -266,7 +462,7 @@ export function WorkspaceSplit({
                 void thread.ask(thread.prompt)
               }
             }}
-            placeholder="Ask a follow-up or drop data…"
+            placeholder="Ask a follow-up to update this report & ontology…"
             className="min-w-0 flex-1 resize-none rounded-[var(--radius-control)] border border-border bg-canvas px-2.5 py-1.5 text-sm text-ink placeholder:text-ink-subtle focus:border-brand focus:outline-none"
           />
           <button
@@ -284,7 +480,6 @@ export function WorkspaceSplit({
 
   return (
     <main className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row" data-testid="workspace-split">
-      {/* Desktop collapsible Left AnalysisRail */}
       {!mobile && (
         <aside
           className={`flex min-h-0 shrink-0 flex-col border-r border-border bg-surface-subtle/50 transition-[width] ${
@@ -319,48 +514,103 @@ export function WorkspaceSplit({
         </aside>
       )}
 
-      {/* Primary Right InsightStage (65–75% width desktop; full width on top on mobile) */}
       <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas" data-testid="insight-stage">
-        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface px-3 max-sm:px-2">
+        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface px-3 max-sm:gap-1 max-sm:px-2">
           <div
             role="tablist"
             aria-label="Stage view"
             className="inline-flex shrink-0 items-center gap-0.5 rounded-[var(--radius-control)] bg-surface-subtle p-0.5"
           >
-            {STAGE_MODES.map((m) => {
-              const active = stageMode === m.id
+            {(['report', 'ontology', 'data'] as const).map((id) => {
+              const active = stageMode === id
               return (
                 <button
-                  key={m.id}
+                  key={id}
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  data-testid={`stage-mode-${m.id}`}
-                  onClick={() => setStageMode(m.id)}
+                  data-testid={`stage-mode-${id}`}
+                  onClick={() => {
+                    setStageMode(id)
+                    if (id !== 'ontology') setShowLegacyBoard(false)
+                  }}
                   className={`whitespace-nowrap rounded-[calc(var(--radius-control)-2px)] px-2.5 py-1 text-xs font-medium transition-colors max-sm:px-2 ${
                     active ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
-                  {m.id === 'graph' ? (
-                    <>
-                      <span className="max-sm:hidden">Evidence Graph</span>
-                      <span className="sm:hidden">Graph</span>
-                    </>
-                  ) : (
-                    m.label
+                  {id === 'report' && 'Report'}
+                  {id === 'ontology' && (
+                    <span>
+                      Ontology{ontologyCount > 0 ? ` · ${ontologyCount}` : ''}
+                    </span>
                   )}
+                  {id === 'data' && 'Data'}
                 </button>
               )
             })}
           </div>
 
-          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 max-sm:gap-1">
+            {versions.length > 0 && stageMode === 'report' && (
+              <select
+                aria-label="Report version"
+                data-testid="report-version-select"
+                value={selectedVersion ?? report?.version ?? versions[versions.length - 1]?.version ?? 1}
+                onChange={(e) => {
+                  const chosen = Number(e.target.value)
+                  const latestVer = versions[versions.length - 1]?.version
+                  setSelectedVersion(chosen === latestVer ? undefined : chosen)
+                }}
+                className="h-7 rounded-[var(--radius-control)] border border-border bg-surface px-1.5 font-mono text-[11px] text-ink"
+              >
+                {versions.map((v) => (
+                  <option key={v.version} value={v.version}>
+                    v{v.version}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {report && stageMode === 'report' && (
+              <div className="relative">
+                <button
+                  type="button"
+                  data-testid="report-export-button"
+                  onClick={() => setExportOpen((o) => !o)}
+                  className="whitespace-nowrap rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:bg-surface-subtle max-sm:px-2"
+                >
+                  Export
+                </button>
+                {exportOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 z-20 mt-1 w-32 rounded-[var(--radius-control)] border border-border bg-surface p-1 text-xs shadow-md"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => void handleExport('markdown')}
+                      className="block w-full rounded px-2 py-1.5 text-left text-ink hover:bg-surface-subtle"
+                    >
+                      Markdown
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleExport('html')}
+                      className="block w-full rounded px-2 py-1.5 text-left text-ink hover:bg-surface-subtle"
+                    >
+                      HTML
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {provenance && (
               <button
                 type="button"
                 data-testid="stage-verify"
                 onClick={verifyCurrent}
-                className="whitespace-nowrap rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1 text-xs font-medium text-ink-muted hover:border-brand hover:text-brand max-sm:px-2"
+                className="whitespace-nowrap rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1 text-xs font-medium text-ink-muted hover:border-brand hover:text-brand max-sm:hidden"
               >
                 Verify
               </button>
@@ -371,65 +621,49 @@ export function WorkspaceSplit({
               onClick={onOpenActions}
               className="whitespace-nowrap rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:bg-surface-subtle max-sm:px-2"
             >
-              <span className="max-sm:hidden">Export / Act</span>
-              <span className="sm:hidden">Act</span>
+              Act
             </button>
           </div>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-4 max-md:p-3 max-md:pb-[calc(7.5rem+env(safe-area-inset-bottom))]">
-          {stageMode === 'insights' && (
-            <div className="space-y-4">
-              {!views.length ? (
-                <div className="flex min-h-48 flex-col items-center justify-center rounded-[var(--radius-card)] border border-dashed border-border-strong bg-surface p-8 text-center">
-                  <p className="text-sm font-medium text-ink">
-                    {statusPill ?? 'Visual insights will appear here'}
-                  </p>
-                  <p className="mt-1 text-xs text-ink-muted">
-                    Every completed run organizes evidence and renders at least one visual view automatically.
-                  </p>
-                </div>
-              ) : (
-                <>
-                  {primaryViews.map((view) => (
-                    <ViewCard
-                      key={view.id}
-                      view={view}
-                      citations={current?.citations}
-                      onAsk={onAsk}
-                      onPinWatch={onOpenActions}
-                    />
-                  ))}
-                  {supportingViews.length > 0 && (
-                    <div className="grid gap-4 lg:grid-cols-2">
-                      {supportingViews.map((view) => (
-                        <ViewCard
-                          key={view.id}
-                          view={view}
-                          citations={current?.citations}
-                          onAsk={onAsk}
-                          onPinWatch={onOpenActions}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
+          {stageMode === 'report' && (
+            <ReportCanvas
+              report={report}
+              loading={reportLoading}
+              highlightedBlockIds={highlightedBlockIds}
+              onDismissHighlight={dismissHighlight}
+              runViews={views}
+              citations={current?.citations}
+              provenance={provenance}
+              statusPill={statusPill}
+              onAsk={onAsk}
+              onOpenOntology={() => setStageMode('ontology')}
+              onPinWatch={onOpenActions}
+            />
           )}
 
-          {stageMode === 'graph' && (
+          {stageMode === 'ontology' && (
             <div className="h-[calc(100vh-11rem)] min-h-[420px]">
-              <InvestigationBoard
-                projectId={projectId}
-                mobile={mobile}
-                webEnabled={webEnabled}
-                documents={documents}
-                keyRevision={keyRevision}
-                embedded
-                onBack={() => setStageMode('insights')}
-                onSourcesChanged={onSourcesChanged}
-              />
+              {showLegacyBoard ? (
+                <InvestigationBoard
+                  projectId={projectId}
+                  mobile={mobile}
+                  webEnabled={webEnabled}
+                  documents={documents}
+                  keyRevision={keyRevision}
+                  embedded
+                  onBack={() => setShowLegacyBoard(false)}
+                  onSourcesChanged={onSourcesChanged}
+                />
+              ) : (
+                <OntologyCanvas
+                  projectId={projectId}
+                  refreshKey={keyRevision + (current?.ontologyUpdate?.totalNodes ?? 0)}
+                  onRunStarted={onOntologyRunStarted}
+                  onOpenEvidenceBoard={() => setShowLegacyBoard(true)}
+                />
+              )}
             </div>
           )}
 
@@ -439,7 +673,6 @@ export function WorkspaceSplit({
         </div>
       </section>
 
-      {/* Mobile bottom handle opening a live-updating AnalysisRail drawer */}
       {mobile && !railSheetOpen && (
         <button
           type="button"
@@ -447,9 +680,7 @@ export function WorkspaceSplit({
           onClick={() => setRailSheetOpen(true)}
           className="fixed inset-x-3 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 flex h-11 items-center justify-between rounded-[var(--radius-card)] border border-border-strong bg-surface px-3.5 text-xs font-medium text-ink shadow-md md:hidden"
         >
-          <span className="truncate">
-            {statusPill ?? 'Conversation & follow-up'}
-          </span>
+          <span className="truncate">{statusPill ?? 'Conversation & follow-up'}</span>
           <span className="ml-2 shrink-0 text-brand">Open thread</span>
         </button>
       )}

@@ -37,6 +37,24 @@ function renderWorkbench(projects: ProjectSummary[], route: Route) {
     if (url.pathname === '/v1/plugins') return Response.json([])
     if (url.pathname === '/v1/watches') return Response.json([])
     if (url.pathname === '/v1/semantic') return Response.json([])
+    if (url.pathname === '/v1/extensions') {
+      return Response.json({ research_packs: [], connectors: [], mcp_servers: [], actions: [] })
+    }
+    if (/^\/v1\/projects\/[^/]+\/report$/.test(url.pathname)) {
+      return Response.json({ detail: 'no living report' }, { status: 404 })
+    }
+    if (/^\/v1\/projects\/[^/]+\/report\/versions$/.test(url.pathname)) return Response.json([])
+    if (/^\/v1\/projects\/[^/]+\/ontology$/.test(url.pathname)) {
+      return Response.json({
+        project_id: first,
+        focal_node_id: null,
+        nodes: [],
+        edges: [],
+        total_nodes: 0,
+        showing_count: 0,
+        cross_project_links: [],
+      })
+    }
     if (url.searchParams.has('project_id')) {
       if (url.pathname === '/v1/datasets' || url.pathname === '/v1/documents') return Response.json([])
       if (url.pathname === '/v1/workspace/starter-state') return Response.json({ digests: [], starter_questions: [] })

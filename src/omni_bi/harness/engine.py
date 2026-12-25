@@ -20,9 +20,10 @@ from omni_bi.harness.auto_visualizer import (
     ensure_mandatory_view,
     extract_tool_outputs,
 )
+from omni_bi.harness.context_manager import ContextManager
 from omni_bi.harness.dispatch import EVIDENCE_ID_RE, CallError, ToolDispatcher, rebuild_observed
 from omni_bi.harness.events import EventBus, StepRecorder
-from omni_bi.harness.llm import LLMError, ToolCall
+from omni_bi.harness.llm import LLMError, MockLLMClient, ToolCall
 from omni_bi.harness.prompts import (
     assistant_message,
     error_message,
@@ -31,9 +32,25 @@ from omni_bi.harness.prompts import (
 from omni_bi.harness.reflector import Reflector
 from omni_bi.harness.routing import RoutingPlan, SourceRouter
 from omni_bi.harness.web_organizer import WebOrganizer
-from omni_bi.models import ActivityDetail, ApprovalRequest, Citation, Run, new_id, utcnow
+from omni_bi.models import (
+    ActivityDetail,
+    ApprovalRequest,
+    Citation,
+    ExecutionProvenance,
+    Run,
+    ViewSpec,
+    new_id,
+    utcnow,
+)
+from omni_bi.ontology import extract_triples_from_text, triples_to_ontology
+from omni_bi.plugins.packs import select_pack_for_query
 from omni_bi.plugins.protocols import PluginContext
 from omni_bi.redact import redact_text
+from omni_bi.reports import (
+    apply_report_patches,
+    build_followup_patches,
+    build_initial_report,
+)
 from omni_bi.services import Services, WebPolicy
 
 log = logging.getLogger(__name__)
@@ -53,6 +70,7 @@ class RunEngine:
         self.reflector = reflector
         self.router = SourceRouter(services.registry, bus)
         self.organizer = WebOrganizer()
+        self.context_manager = ContextManager(self.store)
 
     async def run(self, run_id: str, *, resume_approval_id: str | None = None) -> None:
         run = await self.store.get_run(run_id)
@@ -131,8 +149,22 @@ class RunEngine:
             )
             plan = await self.router.plan(run.id, run.prompt, ctx, policy.reason)
             plan_text = await self._auto_organize(run, plan, ctx, dispatcher)
+            prompt_ctx = await self.context_manager.build_prompt_context(
+                run.project_id,
+                run.thread_id,
+                run.prompt,
+                turn_evidence=plan_text,
+            )
             messages = await opening_messages(
-                self.store, run, plan_text, include_global=ctx.include_global_knowledge
+                self.store,
+                run,
+                prompt_ctx.tier3_evidence or plan_text,
+                include_global=ctx.include_global_knowledge,
+                project_context=(
+                    prompt_ctx.tier1_project_state if prompt_ctx.has_project_intelligence else ""
+                ),
+                thread_summary=prompt_ctx.tier2_thread_memory,
+                recent_history=prompt_ctx.recent_turns,
             )
             await self.store.set_run_messages(run.id, messages)
         else:
@@ -404,8 +436,26 @@ class RunEngine:
             if i not in unverified and (c := await self._citation(i, ctx.project_id))
         ]
         provenance = await dispatcher.provenance.finalize([c.id for c in citations], unverified)
+        await self._update_living_report(
+            run_id=run_id,
+            ctx=ctx,
+            query=query,
+            answer=answer,
+            views=persisted_views,
+            sql_results=sql_results,
+            doc_snippets=doc_snippets,
+            citations=citations,
+            provenance=provenance,
+        )
+        if not isinstance(self.services.llm, MockLLMClient):
+            await self._extract_ontology(run_id, ctx, query, answer, doc_snippets)
         await self.store.update_run(
             run_id, status="completed", final_answer=answer, provenance=provenance
+        )
+        await self.context_manager.maybe_compress_thread_memory(
+            ctx.project_id,
+            current_run.thread_id if current_run is not None else "",
+            llm=None if isinstance(self.services.llm, MockLLMClient) else self.services.llm,
         )
         await self.services.maybe_auto_name_project(ctx.project_id)
         await self.bus.publish(
@@ -426,6 +476,107 @@ class RunEngine:
             },
         )
         self.reflector.submit(self.reflector.on_run_finished(run_id))
+
+    async def _update_living_report(
+        self,
+        *,
+        run_id: str,
+        ctx: PluginContext,
+        query: str,
+        answer: str,
+        views: list[ViewSpec],
+        sql_results: list[dict[str, Any]],
+        doc_snippets: list[dict[str, Any]],
+        citations: list[Citation],
+        provenance: ExecutionProvenance,
+    ) -> None:
+        existing = await self.store.get_latest_report(ctx.project_id)
+        if existing is None:
+            report = build_initial_report(
+                project_id=ctx.project_id,
+                query=query,
+                answer=answer,
+                views=views,
+                sql_results=sql_results,
+                doc_snippets=doc_snippets,
+                citations=citations,
+                provenance=provenance,
+            )
+            changed = [b.block_id for b in report.blocks]
+            await self.store.save_living_report(
+                report,
+                changed_block_ids=changed,
+                patch_summary=[{"op": "init", "block_count": len(changed)}],
+                run_id=run_id,
+            )
+            await self.bus.publish(
+                run_id,
+                "report_patched",
+                {"version": report.version, "changed_block_ids": changed},
+            )
+            return
+
+        patches = build_followup_patches(
+            existing,
+            query=query,
+            answer=answer,
+            views=views,
+            citations=citations,
+            provenance=provenance,
+        )
+        result = apply_report_patches(existing, patches)
+        if not result.changed_block_ids:
+            return
+        await self.store.save_living_report(
+            result.report,
+            changed_block_ids=result.changed_block_ids,
+            patch_summary=[
+                {"op": p.op, "block_id": p.block_id} for p in result.applied_patches
+            ],
+            run_id=run_id,
+        )
+        await self.bus.publish(
+            run_id,
+            "report_patched",
+            {
+                "version": result.report.version,
+                "changed_block_ids": result.changed_block_ids,
+            },
+        )
+
+    async def _extract_ontology(
+        self,
+        run_id: str,
+        ctx: PluginContext,
+        query: str,
+        answer: str,
+        doc_snippets: list[dict[str, Any]],
+    ) -> None:
+        pack = select_pack_for_query(query)
+        snippet_text = "\n".join(
+            str(d.get("snippet") or "")[:400] for d in doc_snippets[:5] if isinstance(d, dict)
+        )
+        combined = f"{answer}\n\n{snippet_text}".strip()
+        triples = await extract_triples_from_text(combined, llm=self.services.llm, pack=pack)
+        if not triples:
+            return
+        source_id = next(iter(sorted(ctx.observed_ids)), run_id)
+        nodes, edges = triples_to_ontology(triples, project_id=ctx.project_id, source_id=source_id)
+        if not nodes:
+            return
+        nodes_added, edges_added, total_nodes = await self.store.upsert_ontology_graph(
+            ctx.project_id, nodes, edges
+        )
+        if nodes_added or edges_added:
+            await self.bus.publish(
+                run_id,
+                "ontology_updated",
+                {
+                    "nodes_added": nodes_added,
+                    "edges_added": edges_added,
+                    "total_nodes": total_nodes,
+                },
+            )
 
     async def _citation(self, evidence_id: str, project_id: str) -> Citation | None:
         prefix = evidence_id.split("_", 1)[0]

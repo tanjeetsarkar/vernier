@@ -399,6 +399,10 @@ Every unit of work runs as a **step**. The UI renders steps as a timeline in rea
 | `sources_planned` | `{step_id, intents, candidates}` | Routing result: the detected intents plus every `SourceCandidate` (`kind` ∈ `dataset`, `documents`, `document`, `web`, `mcp`), each with `selected`, `score`, and a human-readable `reason`. Skipped sources say why, e.g. "Skipped: web search is not enabled for this workspace". |
 | `tool_call` / `tool_result` | `{step_id, tool, label, details}` / `{step_id, tool, ok, summary, details, citations}` | Tool I/O tied to its step. |
 | `data_organized` | `{coverage, source_count, doc_ids, sources, blocked_count, extracted_table}` | Stage 2 auto-acquire and organize finished for a `MISSING`/`PARTIAL` query (when public web search is opted in). `extracted_table` describes `web_extracted_<run_id>` when structured rows were promoted to Silver Parquet. |
+| `research_plan_ready` | `{pack_id, subject, facets}` | v1.1 multi-facet research plan created before web acquisition begins (`facets` lists `{facet_id, label, search_query, status}`). |
+| `facet_completed` | `{facet_id, sources_added, status}` | v1.1 single research facet finished (`status` ∈ `completed`, `skipped`, `blocked`, `failed`). |
+| `ontology_updated` | `{nodes_added, edges_added, total_nodes}` | v1.1 domain ontology graph updated with newly extracted/resolved entities and edges. |
+| `report_patched` | `{version, changed_block_ids}` | v1.1 `LivingReport` incrementally patched to `version` without overwriting untouched blocks. |
 | `thinking` | `{text}` | Short model narration between tool calls. |
 | `view_spec` | the full `ViewSpec` | A visual is ready (emitted by `create_view`). |
 | `view_created` | `{view_id, kind, title, source_ids, synthesized}` | Stage 4 mandatory visual guarantee: emitted for every view before `run_completed` (`synthesized: true` for deterministic fallback views; metadata only, no raw rows or prompt text). |
@@ -466,6 +470,15 @@ Public web search is used only when a provider is configured (`WEB_SEARCH_PROVID
 | `GET /v1/pipelines/runs/{run_id}` | Fetches one `PipelineRun` with quality checks and snapshot metadata. |
 | `GET /v1/pipelines/dlq` | Lists quarantined `DlqRecord` items filtered by optional `source_id`, `pipeline_run_id`, and `replayed`. |
 | `POST /v1/pipelines/dlq/{dlq_id}/replay` | Enqueues an async `dlq_replay` job on `SQLiteJobQueue` and returns `202` (`404` unknown, `409` already replayed). |
+| `GET /v1/projects/{project_id}/report` | Returns the latest `LivingReport` for the project (optional `?version=` snapshot; `404` if none exists). |
+| `GET /v1/projects/{project_id}/report/versions` | Lists version summaries (`version`, `changed_block_ids`, `patch_summary`, `run_id`, `created_at`) for the project's report (`[]` if none). |
+| `POST /v1/projects/{project_id}/report/export` | Exports the latest (or specified `version`) `LivingReport` as downloadable Markdown or XSS-escaped HTML (`{"format": "markdown" | "html", "version": int | null}`). |
+| `GET /v1/projects/{project_id}/ontology` | Returns the ranked typed ontology subgraph (`limit=25`, `types`, `focal_node_id`, `include_cross_project`) plus `total_nodes`, `showing_count`, and `cross_project_links`. |
+| `POST /v1/projects/{project_id}/ontology/{node_id}/expand` | Enqueues a targeted follow-up research run (`202`) expanding the selected ontology entity (optional `thread_id` in body). |
+| `GET /v1/extensions` | Lists Research Packs, Data Connectors, MCP servers, and Actions with plain-English status and approval flags. |
+| `PUT /v1/extensions/packs/{pack_id}` | Toggles `enabled` or updates a custom `ResearchPack` (`404` if unknown). |
+| `POST /v1/extensions/packs` | Creates a custom `ResearchPack` (`201`; `409` on duplicate ID). |
+| `POST /v1/extensions/mcp/test` | Tests an `http`/`https` MCP server URL (`<= 10s`, `follow_redirects=False`) and lists discovered tools with read-only flags. |
 | `GET /healthz` | Liveness and version (no auth, `api/routes/health.py`). |
 | `GET /readyz` | Readiness check: database ping, optional worker heartbeat, and optional LLM `/models` probe (no auth, `200` or `503`). |
 

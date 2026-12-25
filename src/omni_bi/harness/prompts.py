@@ -187,17 +187,32 @@ def initial_messages(
     plan_text: str,
     system: str = SYSTEM_PROMPT,
     history: Sequence[dict[str, Any]] = (),
+    *,
+    project_context: str = "",
+    thread_summary: str = "",
 ) -> list[dict[str, Any]]:
-    return [
-        {"role": "system", "content": system},
-        *history,
-        {"role": "system", "content": f"{PLAN_HEADER}\n```json\n{plan_text}\n```"},
-        {"role": "user", "content": prompt},
-    ]
+    messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
+    if thread_summary:
+        messages.append(
+            {"role": "system", "content": f"THREAD SUMMARY (prior turns):\n{thread_summary}"}
+        )
+    messages.extend(history)
+    if project_context:
+        messages.append({"role": "system", "content": project_context})
+    messages.append({"role": "system", "content": f"{PLAN_HEADER}\n```json\n{plan_text}\n```"})
+    messages.append({"role": "user", "content": prompt})
+    return messages
 
 
 async def opening_messages(
-    store: MetadataStore, run: Run, plan_text: str, *, include_global: bool = False
+    store: MetadataStore,
+    run: Run,
+    plan_text: str,
+    *,
+    include_global: bool = False,
+    project_context: str = "",
+    thread_summary: str = "",
+    recent_history: Sequence[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     entries = await store.list_semantic_entries(
         endorsed_only=True, project_id=run.project_id, include_global=include_global
@@ -217,11 +232,15 @@ async def opening_messages(
     )
     await store.mark_memory_used(run.id, used_global + used_project)
     datasets = await store.list_datasets(project_id=run.project_id)
-    earlier = [
-        r
-        for r in await store.list_runs(run.thread_id)
-        if r.id != run.id and r.created_at <= run.created_at
-    ]
+    if recent_history is not None:
+        history = list(recent_history)
+    else:
+        earlier = [
+            r
+            for r in await store.list_runs(run.thread_id)
+            if r.id != run.id and r.created_at <= run.created_at
+        ]
+        history = history_messages(earlier)
     return initial_messages(
         run.prompt,
         plan_text,
@@ -231,7 +250,9 @@ async def opening_messages(
             global_rules=global_rules,
             project_memory=project_memory,
         ),
-        history=history_messages(earlier),
+        history=history,
+        project_context=project_context,
+        thread_summary=thread_summary,
     )
 
 

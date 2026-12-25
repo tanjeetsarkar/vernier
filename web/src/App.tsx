@@ -18,6 +18,7 @@ export default function App() {
   const [pendingByProject, setPendingByProject] = useState<Record<string, number>>({})
   const [learningRequest, setLearningRequest] = useState<{ projectId: string } | null>(null)
   const [boardRequest, setBoardRequest] = useState<{ projectId: string; seq: number } | null>(null)
+  const [extensionsRequest, setExtensionsRequest] = useState<{ projectId: string; seq: number } | null>(null)
   const workspaceRequest = useRef(0)
   const projects = useProjects()
   const mobile = useIsMobile()
@@ -71,6 +72,9 @@ export default function App() {
         onCreateProject={projects.create}
         onPatchProject={projects.patch}
         onOpenLearning={() => setLearningRequest({ projectId: projects.id })}
+        onOpenExtensions={() =>
+          setExtensionsRequest((prev) => ({ projectId: projects.id, seq: (prev?.seq ?? 0) + 1 }))
+        }
         onOpenBoard={() => {
           setDestination('workspace')
           setBoardRequest((prev) => ({ projectId: projects.id, seq: (prev?.seq ?? 0) + 1 }))
@@ -95,6 +99,10 @@ export default function App() {
           onProjectsChanged={projects.refresh}
           learningRequest={learningRequest?.projectId === id ? learningRequest : null}
           boardRequest={boardRequest?.projectId === id ? boardRequest : null}
+          extensionsRequest={extensionsRequest?.projectId === id ? extensionsRequest : null}
+          onOpenExtensions={() =>
+            setExtensionsRequest((prev) => ({ projectId: projects.id, seq: (prev?.seq ?? 0) + 1 }))
+          }
         />
       ))}
     </div>

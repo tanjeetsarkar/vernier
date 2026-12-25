@@ -79,6 +79,30 @@ export interface CreatedViewRef {
   synthesized: boolean
 }
 
+export interface ResearchPlanFacet {
+  facet_id: string
+  label: string
+  search_query: string
+  status: string
+}
+
+export interface ResearchPlanSummary {
+  packId: string
+  subject: string
+  facets: ResearchPlanFacet[]
+}
+
+export interface OntologyUpdateSummary {
+  nodesAdded: number
+  edgesAdded: number
+  totalNodes: number
+}
+
+export interface ReportPatchSummary {
+  version: number
+  changedBlockIds: string[]
+}
+
 export interface RunView {
   status: RunStatus
   lastSeq: number
@@ -88,6 +112,9 @@ export interface RunView {
   views: ViewSpec[]
   createdViews: CreatedViewRef[]
   organized: OrganizedWebSummary | null
+  researchPlan: ResearchPlanSummary | null
+  ontologyUpdate: OntologyUpdateSummary | null
+  lastReportPatch: ReportPatchSummary | null
   decisions: DecisionRef[]
   pendingApprovalId: string | null
   answer: string | null
@@ -106,6 +133,9 @@ export const emptyRun = (): RunView => ({
   views: [],
   createdViews: [],
   organized: null,
+  researchPlan: null,
+  ontologyUpdate: null,
+  lastReportPatch: null,
   decisions: [],
   pendingApprovalId: null,
   answer: null,
@@ -212,6 +242,46 @@ export function reduceEvent(state: RunView, event: RunEvent): RunView {
         ],
       }
     }
+    case 'research_plan_ready':
+      return {
+        ...next,
+        researchPlan: {
+          packId: str(p.pack_id),
+          subject: str(p.subject),
+          facets: list<ResearchPlanFacet>(p.facets),
+        },
+      }
+    case 'facet_completed': {
+      const facetId = str(p.facet_id)
+      const status = str(p.status) || 'completed'
+      if (!state.researchPlan || !facetId) return next
+      return {
+        ...next,
+        researchPlan: {
+          ...state.researchPlan,
+          facets: state.researchPlan.facets.map((f) =>
+            f.facet_id === facetId ? { ...f, status } : f,
+          ),
+        },
+      }
+    }
+    case 'ontology_updated':
+      return {
+        ...next,
+        ontologyUpdate: {
+          nodesAdded: num(p.nodes_added),
+          edgesAdded: num(p.edges_added),
+          totalNodes: num(p.total_nodes),
+        },
+      }
+    case 'report_patched':
+      return {
+        ...next,
+        lastReportPatch: {
+          version: num(p.version),
+          changedBlockIds: list<string>(p.changed_block_ids),
+        },
+      }
     case 'tool_call':
       return {
         ...next,

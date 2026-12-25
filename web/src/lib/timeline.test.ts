@@ -88,6 +88,56 @@ describe('timeline reducer', () => {
       { viewId: 'viz_1', kind: 'chart', title: 'GPU pricing', synthesized: true },
     ])
   })
+
+  it('tracks v1.1 research plan, facet progress, ontology updates, and report patches', () => {
+    const planned = reduceEvent(emptyRun(), {
+      seq: 1,
+      run_id: 'run_v11',
+      event_type: 'research_plan_ready',
+      created_at: '2026-12-25T10:00:00Z',
+      payload: {
+        pack_id: 'software_tech',
+        subject: 'Supabase',
+        facets: [
+          { facet_id: 'overview', label: 'Overview', search_query: 'Supabase overview', status: 'pending' },
+          { facet_id: 'competitors', label: 'Competitors', search_query: 'Supabase alternatives', status: 'pending' },
+        ],
+      },
+    })
+    expect(planned.researchPlan?.packId).toBe('software_tech')
+    expect(planned.researchPlan?.facets[0].status).toBe('pending')
+
+    const faceted = reduceEvent(planned, {
+      seq: 2,
+      run_id: 'run_v11',
+      event_type: 'facet_completed',
+      created_at: '2026-12-25T10:00:01Z',
+      payload: { facet_id: 'overview', sources_added: 2, status: 'completed' },
+    })
+    expect(faceted.researchPlan?.facets[0].status).toBe('completed')
+    expect(faceted.researchPlan?.facets[1].status).toBe('pending')
+
+    const onto = reduceEvent(faceted, {
+      seq: 3,
+      run_id: 'run_v11',
+      event_type: 'ontology_updated',
+      created_at: '2026-12-25T10:00:02Z',
+      payload: { nodes_added: 5, edges_added: 4, total_nodes: 12 },
+    })
+    expect(onto.ontologyUpdate).toEqual({ nodesAdded: 5, edgesAdded: 4, totalNodes: 12 })
+
+    const patched = reduceEvent(onto, {
+      seq: 4,
+      run_id: 'run_v11',
+      event_type: 'report_patched',
+      created_at: '2026-12-25T10:00:03Z',
+      payload: { version: 2, changed_block_ids: ['exec_summary', 'followup_v2'] },
+    })
+    expect(patched.lastReportPatch).toEqual({
+      version: 2,
+      changedBlockIds: ['exec_summary', 'followup_v2'],
+    })
+  })
 })
 
 describe('SSE parsing', () => {

@@ -1,55 +1,69 @@
-# README.md — Omni-BI (Simplified Hybrid Business Intelligence)
+# Vernier (Omni-BI) — Local-First Visual Intelligence
 
-`omni-bi` is a local-first, modular **Hybrid Business Intelligence** platform that combines unstructured intelligence (news, websites, articles) with structured analytics (CSV, Parquet, JSON datasets) inside a bounded, auditable LLM research harness.
+**Vernier** (`omni-bi`) is a self-hosted, local-first **Visual Intelligence & Hybrid BI** platform that combines unstructured intelligence (web pages, news, RSS, PDFs) with structured analytics (CSV, Parquet, JSON, APIs, databases) inside a bounded, auditable LLM research harness.
 
-Vernier v0.3 runs on a single Python process with embedded SQLite and DuckDB, five plugin protocols, declarative visualizations, and approval gates for external actions. Projects organize work and share sources by reference. The Investigation Board connects evidence and shows contradictions, and the Learning Drawer makes learned SQL advice, source reliability, judgment rules, and playbooks reviewable and reversible.
+Vernier **v1.1** runs on embedded SQLite (WAL + FTS5 + `sqlite-vec`) and read-only DuckDB over immutable Silver Parquet snapshots — with zero required message brokers or external graph/vector servers. It ships with **Research Packs & a Multi-Facet Planner**, **Living Multi-Block Reports** with incremental patching and Markdown/HTML export, a **Typed Domain Ontology** with a concentric radial explorer and cross-project bridging, a **3-Tier Fixed-Budget Context Manager**, a visible **Extensions Catalog**, and human-in-the-loop (HITL) approval gates for every external action.
 
 ## What it does
 
-1. **Ingest** CSV, Parquet, or JSON datasets (DuckDB), plus news feeds, web pages, and uploads (SQLite with FTS5 and vector search), all with provenance.
-2. **Route.** For each question, the app decides *where to look*: datasets, documents, the public web (opt-in), or MCP tools (opt-in). It explains each choice and each skipped source.
-3. **Investigate** with a bounded LLM harness using read-only SQL, hybrid document search, and web fetch. Every step streams live to the UI.
-4. **Visualize** with charts, tables, graphs, and cited briefs, rendered from declarative `ViewSpec`s.
-5. **Decide & act.** Decisions are recorded with their evidence. Side-effecting actions (export, webhook) pause for your approval.
-
-Public collection respects publisher restrictions. If a source is blocked, use an independent public source or attach an HTML, PDF, or image clip that you are permitted to provide. Chromium rendering and hosted services are optional.
+1. **Ingest & Organize.** Validate CSV, Parquet, JSON, and `dlt` connector syncs through a Medallion Bronze → Silver Parquet pipeline (with Pandera checks and DLQ replay). Parse PDF/Office files via Docling Serve (with local `pypdf`/DOCX fallback), index RSS/web sources with `ETag`/`Last-Modified`, and respect publisher `robots.txt`/paywall limits with manual clip support.
+2. **Plan & Route.** Check local project knowledge first, pick a matching **Research Pack** (`General Intelligence`, `Medicine & Healthcare`, `Software & SaaS`, `Companies & Markets`, or custom), plan 4–6 orthogonal angles, and fetch missing public web evidence in parallel (semaphore-bounded, opt-in).
+3. **Investigate & Remember.** Run read-only DuckDB SQL, hybrid FTS5 + vector document search, and allowlisted read-only MCP tools. A **3-tier context manager** enforces fixed token budgets (`<= 700` project state persisting across threads, `<= 500` rolling thread memory compressed every 4th turn, dynamic turn evidence).
+4. **Living Report & Ontology.** Turn 1 builds a coordinated multi-block **Living Report** (`executive_summary`, `kpi_strip`, `comparison_matrix`, `chart`, `pros_cons`, `narrative_section`, `ontology_snapshot`); follow-up turns apply incremental patches (`v1 → v2`) with `Updated in vN` badges, version history, and one-click Markdown/HTML export. Explore typed entities and labeled relationships in the focal radial **Ontology Explorer** (capped at 25 nodes, `Cross-Topic` bridging, verbatim quotes, and **"Research deeper"**).
+5. **Decide, Act & Extend.** Record decisions with provenance, attach recurring SQL **Watches**, review learned rules in **System Learning**, and gate every side-effecting action (`export_report`, `webhook`, `trigger_workflow` for n8n/Windmill, `notify` via Apprise) behind explicit HITL approvals. Manage packs, connectors, MCP servers, and actions from the **Extensions Catalog** plug icon.
 
 ## Quickstart
 
-Requirements: Python 3.12+ with [uv](https://docs.astral.sh/uv/), Node 20+ (only to build the UI), and an OpenAI-compatible model. The default is local [Ollama](https://ollama.com).
+### Option A — Docker Compose (recommended)
 
 ```bash
-cp .env.example .env                    # model, safety timeout, optional web search / MCP
+cp .env.example .env                    # set LLM_* values (or keep local Ollama)
+docker compose up -d --build            # migrate -> vernier-worker -> vernier-api (:8000)
+
+# Optional service profiles:
+docker compose --profile search up -d   # SearXNG web search
+docker compose --profile docs up -d     # Docling Serve PDF/DOCX parser
+docker compose --profile actions up -d  # n8n workflow automation (:5678)
+docker compose --profile team up -d     # PostgreSQL + pgvector
+```
+
+### Option B — Local (`uv`)
+
+Requirements: Python 3.12+ with [uv](https://docs.astral.sh/uv/), Node 20+ (to build the UI), and an OpenAI-compatible model (local [Ollama](https://ollama.com) by default, or OpenRouter / OpenAI).
+
+```bash
+cp .env.example .env
 ollama pull qwen2.5:3b && ollama pull nomic-embed-text
 uv sync
 (cd web && npm install && npm run build)  # FastAPI serves web/dist
-uv run omni-bi serve                      # http://localhost:8000 (API docs at /docs)
+uv run omni-bi serve                      # http://127.0.0.1:8000 (API docs at /docs)
+# Optional second terminal for async syncs, DLQ replay, and watches:
+uv run omni-bi worker
 ```
 
-Try it without a model by using the deterministic scripted LLM:
+### Demo mode (no model required)
 
 ```bash
 uv run omni-bi ingest local_dataset --params '{"path": "tests/fixtures/sample_sales.csv"}'
-uv run omni-bi ingest rss_news --params '{"path": "tests/fixtures/sample_news.xml"}'
+uv run omni-bi ingest rss_news      --params '{"path": "tests/fixtures/sample_news.xml"}'
 LLM_PROVIDER=mock OMNI_MOCK_SCRIPT=tests/fixtures/mock_script_northeast.json OMNI_MOCK_DELAY_MS=400 \
   uv run omni-bi serve
 # Ask: "Why did Q3 revenue dip in the Northeast region, visualize the monthly trend,
 #       and recommend whether to shift supplier allocation?"
 ```
 
-Other CLI commands:
-- `uv run omni-bi plugins` lists every plugin, whether it is available, and why not.
-- `uv run omni-bi schema` exports the OpenAPI document.
+UI development: `cd web && npm run dev` (proxies `/v1` and `/healthz` to `OMNI_API_URL`, default `http://127.0.0.1:8000`).  
+Other CLI commands: `omni-bi plugins`, `omni-bi schema`, `omni-bi semantic export/import`, `omni-bi backup`, `omni-bi restore`, `omni-bi worker`, `omni-bi version`.
 
-UI development: `cd web && npm run dev`. Vite proxies `/v1` to `OMNI_API_URL`, which defaults to `http://127.0.0.1:8000`.
+### Service integrations
 
-### Optional integrations
-- **Public web search:**
-  1. Set `WEB_SEARCH_PROVIDER=searxng` and `WEB_SEARCH_URL`.
-  2. Enable the "Web search" toggle in the UI (or `PUT /v1/workspace/settings`).
-  Only a minimized query (with workspace identifiers removed) is sent, and skips are shown in the timeline.
-- **MCP bridge:** set `MCP_ENABLED=true` and add allowlisted servers to `MCP_SERVERS_JSON`. Only read-only tools are registered, as `mcp_<server>_<tool>`.
-- **API key:** set `OMNI_API_KEY` when exposing the server beyond localhost. Enter the key in the UI's top bar.
+See [docs/user_guide.md §7](docs/user_guide.md#7-integrate-external-services) for copy-pasteable setup recipes:
+- **n8n & Windmill:** HMAC-SHA256 signed webhooks (`WORKFLOW_WEBHOOK_URL`, `WORKFLOW_WEBHOOK_SECRET`, `X-Vernier-Signature: sha256=<hex>`, `WORKFLOW_ALLOW_PRIVATE_HOSTS=true` for localhost/Docker).
+- **Apprise notifications:** Slack, Discord, Telegram, Teams, Email, PagerDuty via `APPRISE_URLS`.
+- **MCP tool servers:** Streamable HTTP JSON-RPC (`MCP_ENABLED=true`, `MCP_SERVERS_JSON`), testable directly in **Extensions → External Tools (MCP)** (`readOnlyHint`/`destructiveHint` enforced).
+- **`dlt` connectors:** Incremental `rest_api`, `github`, `stripe`, `sql_database`, and `filesystem` ingestion into Silver Parquet.
+- **Docling Serve & Web Search:** Optional `DOCLING_URL` for layout-aware PDF/Office parsing, and opt-in `WEB_SEARCH_PROVIDER` (`searxng`, `tavily`, `exa`) with minimized public queries.
+- **Auth & secrets:** `local` (Argon2 + cookie or `OMNI_API_KEY`), `forward_auth`, or `oidc` (PKCE + JWKS), hierarchical project RBAC, and Fernet-encrypted secrets (`OMNI_BI_MASTER_KEY`).
 
 ## Checks
 
@@ -57,18 +71,19 @@ UI development: `cd web && npm run dev`. Vite proxies `/v1` to `OMNI_API_URL`, w
 uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest -m 'not live'
 uv run pytest -m live                 # optional: configure a real model provider first
 cd web && npx playwright install chromium
-npm run lint && npm test && npm run build && npm run e2e && npm run e2e:mobile && npm run e2e:board
+npm run typecheck && npm run lint && npm test && npm run build && npm run e2e && npm run e2e:mobile && npm run e2e:board
 ```
 
-`pytest` also checks the documentation (`tests/unit/test_docs.py`): links must resolve; every event type, setting, and API route must be documented; and the user/developer guides must cover every setting, plugin, CLI command, module, and screenshot (their code examples are executed). After UI changes, refresh the guide screenshots with `cd web && npm run build && npm run screenshots`. Enable the guide-sync commit hook once per clone with `git config core.hooksPath .githooks`.
+`pytest` also runs `tests/unit/test_docs.py` to enforce sync between links, section anchors, events, routes, settings, plugins, CLI commands, module maps, npm scripts, and screenshots. After UI changes, refresh guide screenshots with `cd web && npm run build && npm run screenshots`. Enable the guide-sync commit hook once per clone with `git config core.hooksPath .githooks`.
 
 ## Documentation
 
-- [docs/user_guide.md](docs/user_guide.md): **start here as a user.** Illustrated walkthrough of the workbench, live activity timeline, approvals, decisions, configuration, and troubleshooting.
-- [docs/developer_guide.md](docs/developer_guide.md): **start here as a developer.** Setup, codebase map, how a question flows, writing plugins, testing, and keeping the guides in sync.
-- [agents.md](agents.md): operating manual, v1 guardrails, repo layout, and verification commands for coding agents.
-- [docs/architecture.md](docs/architecture.md): the 5-stage BI loop, module boundaries, source routing, the live activity timeline, and the API.
-- [docs/technical_glossary_and_decisions.md](docs/technical_glossary_and_decisions.md): every concept in v1 vs. future state, with upgrade triggers.
-- [docs/core_schemas_and_plugins_spec.md](docs/core_schemas_and_plugins_spec.md): models, DDL, plugin protocols, and the harness/SSE contract. §6 lists as-built additions.
-- [docs/implementation_roadmap.md](docs/implementation_roadmap.md): milestones M0–M5, with status and the tests that verify each.
-- [docs/v0_3_implementation_roadmap.md](docs/v0_3_implementation_roadmap.md): v0.3 milestones M11–M16 and the offline release scenario.
+- [docs/user_guide.md](docs/user_guide.md): **start here as a user.** Walkthrough of Living Reports, Ontology Explorer, Research Packs, Extensions Catalog, n8n/Windmill/Apprise/MCP/`dlt`/Docling integration guides, configuration, and troubleshooting.
+- [docs/developer_guide.md](docs/developer_guide.md): **start here as a developer.** Setup, codebase map, v1.1 architecture & `curl` API walkthrough, writing plugins, testing, and keeping the guides in sync.
+- [agents.md](agents.md): operating manual, simplicity guardrails, repo layout, and verification commands for coding agents.
+- [docs/architecture.md](docs/architecture.md): system boundaries, the 5-stage BI loop, source routing, and scaling path.
+- [docs/core_schemas_and_plugins_spec.md](docs/core_schemas_and_plugins_spec.md): canonical models, DDL, plugin protocols, and as-built SSE/REST contracts (§6).
+- [docs/technical_glossary_and_decisions.md](docs/technical_glossary_and_decisions.md): technical decisions and upgrade triggers.
+- [docs/v1_1_implementation_roadmap.md](docs/v1_1_implementation_roadmap.md): v1.1 Milestones M6–M10 roadmap and verification gates.
+- [docs/v1_1_spec_intelligence_engine.md](docs/v1_1_spec_intelligence_engine.md): v1.1 Intelligence Engine spec (planner, living report, ontology, 3-tier context).
+- [docs/v1_1_spec_ux_ontology_and_extensions.md](docs/v1_1_spec_ux_ontology_and_extensions.md): v1.1 UX spec (`ReportCanvas`, `OntologyCanvas`, `ExtensionsCatalog`).

@@ -1,4 +1,4 @@
-// Regenerates the 10 curated screenshots used by docs/user_guide.md and docs/developer_guide.md.
+// Regenerates the curated screenshots used by docs/user_guide.md and docs/developer_guide.md.
 // Run: `cd web && npm run build && npm run screenshots`. tests/unit/test_docs.py enforces exact
 // sync between this file, docs/images/*.png, and the Markdown guides.
 import { fileURLToPath } from 'node:url'
@@ -44,6 +44,47 @@ test('guide screenshots', async ({ page }, info) => {
   await expect(run.getByTestId('run-status')).toHaveText('completed', { timeout: 30_000 })
   await page.waitForTimeout(600)
   await shot(page, 'run-completed.png')
+
+  // v1.1 Extensions Catalog slide-over
+  await page.getByTestId('extensions-open').click()
+  await expect(page.getByTestId('extensions-section-packs')).toBeVisible()
+  await shot(page, 'extensions-catalog.png')
+  await page.getByTestId('sheet-close').click()
+
+  // v1.1 Focal Radial Ontology Explorer (seeded via route mock because mock LLM skips auto-extraction)
+  const ts = '2026-12-25T10:00:00Z'
+  await page.route('**/v1/projects/*/ontology*', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        project_id: 'prj_default',
+        focal_node_id: 'subject:northeast_sales',
+        total_nodes: 5,
+        showing_count: 5,
+        cross_project_links: [],
+        nodes: [
+          { node_id: 'subject:northeast_sales', project_id: 'prj_default', label: 'Northeast Q3 Sales', entity_type: 'Subject', aliases: [], summary: 'Q3 revenue dropped 24.6% due to port delays.', source_ids: ['ds_1', 'doc_1'], report_block_ids: ['exec_summary'], mention_count: 6, updated_at: ts },
+          { node_id: 'organization:acme_logistics', project_id: 'prj_default', label: 'Acme Logistics', entity_type: 'Organization', aliases: ['Acme'], summary: 'Primary Northeast carrier.', source_ids: ['doc_1'], report_block_ids: [], mention_count: 4, updated_at: ts },
+          { node_id: 'competitor:harbor_freight_co', project_id: 'prj_default', label: 'Harbor Freight Co', entity_type: 'Competitor', aliases: [], summary: 'Alternative regional carrier.', source_ids: ['doc_1'], report_block_ids: [], mention_count: 2, updated_at: ts },
+          { node_id: 'risk:port_strike', project_id: 'prj_default', label: 'Dockworker Strike', entity_type: 'Risk', aliases: [], summary: 'Delayed July-August fulfilment.', source_ids: ['doc_1'], report_block_ids: ['pros_cons'], mention_count: 3, updated_at: ts },
+          { node_id: 'strength:demand_stability', project_id: 'prj_default', label: 'Stable Baseline Demand', entity_type: 'Strength', aliases: [], summary: 'Other territories grew steadily in Q3.', source_ids: ['ds_1'], report_block_ids: ['pros_cons'], mention_count: 2, updated_at: ts },
+        ],
+        edges: [
+          { edge_id: 'e1', project_id: 'prj_default', source_node_id: 'subject:northeast_sales', target_node_id: 'organization:acme_logistics', relation: 'MADE_BY', evidence_quote: 'Acme Logistics handles primary Northeast deliveries.', source_id: 'doc_1', confidence: 0.9, created_at: ts },
+          { edge_id: 'e2', project_id: 'prj_default', source_node_id: 'subject:northeast_sales', target_node_id: 'competitor:harbor_freight_co', relation: 'ALTERNATIVE_TO', evidence_quote: 'Alternative regional carriers remain available.', source_id: 'doc_1', confidence: 0.85, created_at: ts },
+          { edge_id: 'e3', project_id: 'prj_default', source_node_id: 'subject:northeast_sales', target_node_id: 'risk:port_strike', relation: 'HAS_RISK', evidence_quote: 'Dockworker strike disrupted Q3 shipments.', source_id: 'doc_1', confidence: 0.95, created_at: ts },
+          { edge_id: 'e4', project_id: 'prj_default', source_node_id: 'subject:northeast_sales', target_node_id: 'strength:demand_stability', relation: 'HAS_STRENGTH', evidence_quote: 'Midwest and Southeast grew steadily in Q3.', source_id: 'ds_1', confidence: 0.9, created_at: ts },
+        ],
+      }),
+    }),
+  )
+  await page.getByTestId('stage-mode-ontology').click()
+  await expect(page.getByTestId('ontology-canvas')).toBeVisible()
+  await expect(page.getByTestId('ontology-node-card')).toHaveCount(5)
+  await page.waitForTimeout(400)
+  await shot(page, 'ontology-canvas.png')
+  await page.unroute('**/v1/projects/*/ontology*')
 
   await page.getByTestId('nav-tab-actions').click()
   await page.getByText('Diversify Northeast logistics away from Acme').click()
