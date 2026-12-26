@@ -496,3 +496,70 @@ export interface WatchCreate {
   cron_expr: string
   enabled?: boolean
 }
+
+export type Role = 'viewer' | 'analyst' | 'approver' | 'admin'
+
+export interface AuthMe {
+  user_id: string
+  subject: string
+  email: string | null
+  role: Role
+  groups: string[]
+  auth_mode: string
+  capabilities: string[]
+}
+
+export interface AuditEvent {
+  event_id: string
+  timestamp: string
+  actor_id: string
+  actor_role: string
+  action: string
+  target_type: string
+  target_id: string | null
+  project_id: string | null
+  outcome: 'ok' | 'denied' | 'error'
+  details: Record<string, unknown>
+}
+
+export interface BudgetStatus {
+  project_id: string
+  month: string
+  tokens_used: number
+  monthly_token_budget: number
+  percent_used: number
+  warn_at_percent: number
+  warn: boolean
+  exceeded: boolean
+}
+
+export interface UsageBucket {
+  key: string
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
+  estimated_cost_usd: number
+  event_count: number
+}
+
+export interface ProjectUsageBucket extends UsageBucket {
+  monthly_token_budget: number
+  percent_used: number
+  warn: boolean
+  exceeded: boolean
+}
+
+export interface UsageSummary {
+  month: string
+  total_prompt_tokens: number
+  total_completion_tokens: number
+  total_tokens: number
+  total_estimated_cost_usd: number
+  avg_run_latency_ms: number
+  dlq_rate: number
+  by_project: ProjectUsageBucket[]
+  by_user: UsageBucket[]
+  by_model: UsageBucket[]
+  models: Record<string, string>
+  default_project_monthly_tokens: number
+}

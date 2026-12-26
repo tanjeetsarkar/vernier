@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from omni_bi.api.deps import ServicesDep
 from omni_bi.models import utcnow
+from omni_bi.security.audit import record_audit_event
 from omni_bi.security.auth import (
     OIDC_STATE_COOKIE,
     SESSION_COOKIE,
@@ -28,7 +29,7 @@ from omni_bi.security.auth import (
     verify_oidc_id_token,
     verify_password,
 )
-from omni_bi.security.rbac import require_role
+from omni_bi.security.rbac import capabilities_for_role, require_role, resolve_effective_role
 from omni_bi.security.secrets import SecretsCipher, SecretsError
 
 public_router = APIRouter(tags=["auth"])
@@ -56,32 +57,89 @@ class SecretWriteInput(BaseModel):
     scope: str = Field(default="global", min_length=1, max_length=80)
 
 
-def _principal_json(principal: AuthPrincipal, mode: str) -> dict[str, object]:
+def _principal_json(
+    principal: AuthPrincipal,
+    mode: str,
+    *,
+    settings: object | None = None,
+    effective_role: Role | None = None,
+) -> dict[str, object]:
+    active_role = effective_role or principal.role
     return {
+        "user_id": principal.subject,
         "subject": principal.subject,
         "email": principal.email,
-        "role": principal.role,
+        "role": active_role,
         "groups": list(principal.groups),
         "auth_mode": mode,
+        "capabilities": capabilities_for_role(active_role, settings),  # type: ignore[arg-type]
     }
 
 
 @public_router.post("/auth/login")
 async def login(body: LoginRequest, request: Request, response: Response) -> dict[str, object]:
-    """Authenticate under `OMNI_BI_AUTH_MODE=local` using Argon2 password verification."""
-    settings = request.app.state.services.settings
+    """Authenticate under `OMNI_BI_AUTH_MODE=local` against `local_users` or bootstrap admin."""
+    services = request.app.state.services
+    settings = services.settings
     if settings.omni_bi_auth_mode != "local":
         raise HTTPException(400, f"password login is disabled in {settings.omni_bi_auth_mode} mode")
-    pw_hash = (
-        settings.omni_admin_password_hash.get_secret_value().strip()
-        if settings.omni_admin_password_hash
-        else ""
-    )
-    if not pw_hash:
-        raise HTTPException(400, "OMNI_ADMIN_PASSWORD_HASH is not configured")
-    if body.username != settings.omni_admin_username or not verify_password(body.password, pw_hash):
-        raise HTTPException(401, "invalid username or password")
-    principal = AuthPrincipal(subject=body.username, role="admin", auth_mode="local")
+
+    local_user = await services.store.get_local_user_by_email(body.username)
+    if local_user is not None:
+        if local_user["disabled"] or not verify_password(body.password, local_user["password_hash"]):
+            await record_audit_event(
+                services.store,
+                action="auth.failed",
+                actor_id=body.username.strip().lower(),
+                actor_role=str(local_user["role"]),
+                target_type="auth",
+                outcome="denied",
+                details={"reason": "invalid_credentials", "source": "local_users"},
+            )
+            raise HTTPException(401, "invalid username or password")
+        role_val: Role = (
+            local_user["role"]
+            if local_user["role"] in {"viewer", "analyst", "approver", "admin"}
+            else "viewer"
+        )
+        principal = AuthPrincipal(
+            subject=str(local_user["user_id"]),
+            email=str(local_user["email"]),
+            role=role_val,
+            auth_mode="local",
+        )
+    else:
+        pw_hash = (
+            settings.omni_admin_password_hash.get_secret_value().strip()
+            if settings.omni_admin_password_hash
+            else ""
+        )
+        if not pw_hash:
+            await record_audit_event(
+                services.store,
+                action="auth.failed",
+                actor_id=body.username,
+                actor_role="anonymous",
+                target_type="auth",
+                outcome="denied",
+                details={"reason": "password_not_configured"},
+            )
+            raise HTTPException(400, "OMNI_ADMIN_PASSWORD_HASH is not configured")
+        if body.username != settings.omni_admin_username or not verify_password(
+            body.password, pw_hash
+        ):
+            await record_audit_event(
+                services.store,
+                action="auth.failed",
+                actor_id=body.username,
+                actor_role="anonymous",
+                target_type="auth",
+                outcome="denied",
+                details={"reason": "invalid_credentials", "source": "env_admin"},
+            )
+            raise HTTPException(401, "invalid username or password")
+        principal = AuthPrincipal(subject=body.username, role="admin", auth_mode="local")
+
     token = create_session_token(principal, settings)
     response.set_cookie(
         key=SESSION_COOKIE,
@@ -91,7 +149,16 @@ async def login(body: LoginRequest, request: Request, response: Response) -> dic
         samesite="lax",
         secure=request.url.scheme == "https",
     )
-    return _principal_json(principal, "local")
+    await record_audit_event(
+        services.store,
+        action="auth.login",
+        actor_id=principal.subject,
+        actor_role=principal.role,
+        target_type="auth",
+        outcome="ok",
+        details={"auth_mode": "local"},
+    )
+    return _principal_json(principal, "local", settings=settings)
 
 
 @public_router.post("/auth/logout")
@@ -149,10 +216,20 @@ async def oidc_callback(code: str, state: str, request: Request) -> JSONResponse
         raise HTTPException(503, "OIDC configuration incomplete")
     raw_cookie = request.cookies.get(OIDC_STATE_COOKIE)
     stored = verify_cookie_payload(raw_cookie, settings) if raw_cookie else None
+    services = request.app.state.services
     if not stored or stored.get("state") != state:
+        await record_audit_event(
+            services.store,
+            action="auth.failed",
+            actor_id="oidc",
+            actor_role="anonymous",
+            target_type="auth",
+            outcome="denied",
+            details={"reason": "invalid_oidc_state"},
+        )
         raise HTTPException(400, "invalid or expired OIDC state")
 
-    transport = request.app.state.services.extras.get("oidc_transport")
+    transport = services.extras.get("oidc_transport")
     discovery = await fetch_oidc_discovery(settings.omni_oidc_issuer, transport=transport)
     token_data: dict[str, str] = {
         "grant_type": "authorization_code",
@@ -166,6 +243,15 @@ async def oidc_callback(code: str, state: str, request: Request) -> JSONResponse
     async with httpx.AsyncClient(timeout=10.0, transport=transport) as client:
         token_resp = await client.post(str(discovery["token_endpoint"]), data=token_data)
         if token_resp.status_code >= 400:
+            await record_audit_event(
+                services.store,
+                action="auth.failed",
+                actor_id="oidc",
+                actor_role="anonymous",
+                target_type="auth",
+                outcome="denied",
+                details={"reason": "token_exchange_failed"},
+            )
             raise HTTPException(401, "OIDC token exchange failed")
         tokens = token_resp.json()
     id_token = tokens.get("id_token")
@@ -180,6 +266,15 @@ async def oidc_callback(code: str, state: str, request: Request) -> JSONResponse
             transport=transport,
         )
     except Exception as exc:
+        await record_audit_event(
+            services.store,
+            action="auth.failed",
+            actor_id="oidc",
+            actor_role="anonymous",
+            target_type="auth",
+            outcome="denied",
+            details={"reason": "invalid_id_token"},
+        )
         raise HTTPException(401, f"invalid OIDC id_token: {exc}") from exc
 
     groups_raw = claims.get("groups") or []
@@ -192,7 +287,16 @@ async def oidc_callback(code: str, state: str, request: Request) -> JSONResponse
         auth_mode="oidc",
     )
     session = create_session_token(principal, settings)
-    resp = JSONResponse(_principal_json(principal, "oidc"))
+    await record_audit_event(
+        services.store,
+        action="auth.login",
+        actor_id=principal.subject,
+        actor_role=principal.role,
+        target_type="auth",
+        outcome="ok",
+        details={"auth_mode": "oidc"},
+    )
+    resp = JSONResponse(_principal_json(principal, "oidc", settings=settings))
     resp.delete_cookie(OIDC_STATE_COOKIE)
     resp.set_cookie(
         key=SESSION_COOKIE,
@@ -211,7 +315,13 @@ async def whoami(
     principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
 ) -> dict[str, object]:
     settings = request.app.state.services.settings
-    return _principal_json(principal, settings.omni_bi_auth_mode)
+    effective_role = await resolve_effective_role(request, principal)
+    return _principal_json(
+        principal,
+        settings.omni_bi_auth_mode,
+        settings=settings,
+        effective_role=effective_role,
+    )
 
 
 @router.get(
@@ -223,27 +333,51 @@ async def list_memberships(project_id: str, services: ServicesDep) -> list[dict[
     return await services.store.list_project_memberships(project_id)
 
 
-@router.put(
-    "/projects/{project_id}/memberships",
-    dependencies=[Depends(require_role("admin"))],
-)
+@router.put("/projects/{project_id}/memberships")
 async def upsert_membership(
-    project_id: str, body: MembershipInput, services: ServicesDep
+    project_id: str,
+    body: MembershipInput,
+    services: ServicesDep,
+    principal: Annotated[AuthPrincipal, Depends(require_role("admin"))],
 ) -> dict[str, str]:
     await services.require_project(project_id)
     await services.store.set_project_membership(project_id, body.subject, body.role, utcnow())
+    await record_audit_event(
+        services.store,
+        action="user.role_changed",
+        actor_id=principal.subject,
+        actor_role=principal.role,
+        target_type="membership",
+        target_id=body.subject,
+        project_id=project_id,
+        details={"role": body.role},
+    )
     return {"project_id": project_id, "subject": body.subject, "role": body.role}
 
 
 @router.delete(
     "/projects/{project_id}/memberships/{subject}",
     status_code=204,
-    dependencies=[Depends(require_role("admin"))],
 )
-async def remove_membership(project_id: str, subject: str, services: ServicesDep) -> None:
+async def remove_membership(
+    project_id: str,
+    subject: str,
+    services: ServicesDep,
+    principal: Annotated[AuthPrincipal, Depends(require_role("admin"))],
+) -> None:
     deleted = await services.store.delete_project_membership(project_id, subject)
     if not deleted:
         raise HTTPException(404, "membership not found")
+    await record_audit_event(
+        services.store,
+        action="user.role_changed",
+        actor_id=principal.subject,
+        actor_role=principal.role,
+        target_type="membership",
+        target_id=subject,
+        project_id=project_id,
+        details={"removed": True},
+    )
 
 
 @router.get("/admin/secrets", dependencies=[Depends(require_role("admin"))])
@@ -251,8 +385,13 @@ async def list_secrets(services: ServicesDep, scope: str = "global") -> list[dic
     return await services.store.list_encrypted_secret_keys(scope)
 
 
-@router.put("/admin/secrets/{key}", dependencies=[Depends(require_role("admin"))])
-async def put_secret(key: str, body: SecretWriteInput, services: ServicesDep) -> dict[str, str]:
+@router.put("/admin/secrets/{key}")
+async def put_secret(
+    key: str,
+    body: SecretWriteInput,
+    services: ServicesDep,
+    principal: Annotated[AuthPrincipal, Depends(require_role("admin"))],
+) -> dict[str, str]:
     try:
         cipher = SecretsCipher(services.settings.omni_bi_master_key)
         ciphertext = cipher.encrypt_text(body.value)
@@ -260,15 +399,37 @@ async def put_secret(key: str, body: SecretWriteInput, services: ServicesDep) ->
         raise HTTPException(503, str(exc)) from exc
     now = utcnow()
     await services.store.put_encrypted_secret(body.scope, key, ciphertext, now)
+    await record_audit_event(
+        services.store,
+        action="secret.rotated",
+        actor_id=principal.subject,
+        actor_role=principal.role,
+        target_type="secret",
+        target_id=key,
+        details={"scope": body.scope, "op": "put"},
+    )
     return {"scope": body.scope, "key": key, "updated_at": now.isoformat(), "encrypted": "true"}
 
 
 @router.delete(
     "/admin/secrets/{key}",
     status_code=204,
-    dependencies=[Depends(require_role("admin"))],
 )
-async def delete_secret(key: str, services: ServicesDep, scope: str = "global") -> None:
+async def delete_secret(
+    key: str,
+    services: ServicesDep,
+    principal: Annotated[AuthPrincipal, Depends(require_role("admin"))],
+    scope: str = "global",
+) -> None:
     deleted = await services.store.delete_encrypted_secret(scope, key)
     if not deleted:
         raise HTTPException(404, "secret not found")
+    await record_audit_event(
+        services.store,
+        action="secret.rotated",
+        actor_id=principal.subject,
+        actor_role=principal.role,
+        target_type="secret",
+        target_id=key,
+        details={"scope": scope, "op": "delete"},
+    )

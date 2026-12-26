@@ -41,6 +41,30 @@ function renderWorkbench(projects: ProjectSummary[], route: Route) {
     if (url.pathname === '/v1/extensions') {
       return Response.json({ research_packs: [], connectors: [], mcp_servers: [], actions: [] })
     }
+    if (url.pathname === '/v1/auth/me') {
+      return Response.json({
+        user_id: 'owner',
+        subject: 'owner',
+        email: null,
+        role: 'admin',
+        groups: [],
+        auth_mode: 'local',
+        capabilities: ['intelligence:read', 'report:export', 'research:run', 'data:write', 'packs:write', 'approvals:decide', 'mcp:test', 'audit:read', 'usage:read_all'],
+      })
+    }
+    if (/^\/v1\/projects\/[^/]+\/usage$/.test(url.pathname)) {
+      const pid = url.pathname.split('/')[3]
+      return Response.json({
+        project_id: pid,
+        month: '2026-12',
+        tokens_used: 0,
+        monthly_token_budget: 2_000_000,
+        percent_used: 0,
+        warn_at_percent: 80,
+        warn: false,
+        exceeded: false,
+      })
+    }
     if (/^\/v1\/projects\/[^/]+\/state$/.test(url.pathname)) {
       const pid = url.pathname.split('/')[3]
       const body = request.method === 'PATCH' && request.body ? JSON.parse(String(request.body)) as { stage_mode?: string; active_thread_id?: string | null } : {}
@@ -115,6 +139,43 @@ it('exposes strictly 3 primary navigation destinations', async () => {
     'Data',
     'Actions',
   ])
+})
+
+it('hides admin controls, API key, and LLM model details from non-admins and shows budget pill', async () => {
+  renderWorkbench([project(first, 'Default Workspace')], (url) => {
+    if (url.pathname === '/v1/auth/me') {
+      return Response.json({
+        user_id: 'bob',
+        subject: 'bob',
+        email: 'bob@example.com',
+        role: 'analyst',
+        groups: ['analyst'],
+        auth_mode: 'forward_auth',
+        capabilities: ['intelligence:read', 'report:export', 'research:run', 'data:write', 'packs:write'],
+      })
+    }
+    if (url.pathname === `/v1/projects/${first}/usage`) {
+      return Response.json({
+        project_id: first,
+        month: '2026-12',
+        tokens_used: 900_000,
+        monthly_token_budget: 1_000_000,
+        percent_used: 90,
+        warn_at_percent: 80,
+        warn: true,
+        exceeded: false,
+      })
+    }
+    return undefined
+  })
+
+  await screen.findByTestId('budget-warning-pill')
+  openSettingsMenu()
+  await screen.findByTestId('user-role-badge')
+  expect(screen.queryByTestId('settings-admin-section')).toBeNull()
+  expect(screen.queryByTestId('admin-model-info')).toBeNull()
+  expect(screen.queryByLabelText('API key (optional)')).toBeNull()
+  expect(screen.getByTestId('web-policy-readonly')).toBeTruthy()
 })
 
 it('creates and selects a project without a dialog, then renames it inline and changes its knowledge setting', async () => {

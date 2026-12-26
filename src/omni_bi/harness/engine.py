@@ -51,7 +51,14 @@ from omni_bi.reports import (
     build_followup_patches,
     build_initial_report,
 )
+from omni_bi.security.audit import record_audit_event
 from omni_bi.services import Services, WebPolicy
+from omni_bi.telemetry_usage import (
+    ProjectBudgetExceededError,
+    check_project_budget,
+    record_usage,
+    usage_scope,
+)
 
 log = logging.getLogger(__name__)
 
@@ -72,23 +79,40 @@ class RunEngine:
         self.organizer = WebOrganizer()
         self.context_manager = ContextManager(self.store)
 
-    async def run(self, run_id: str, *, resume_approval_id: str | None = None) -> None:
+    async def run(
+        self, run_id: str, *, resume_approval_id: str | None = None, user_id: str = "local"
+    ) -> None:
         run = await self.store.get_run(run_id)
         if run is None:
             raise KeyError(run_id)
         started = time.monotonic()
         timeout_seconds = self.services.settings.default_timeout_seconds
         try:
+            if resume_approval_id is None:
+                budget = await check_project_budget(
+                    self.store, self.services.settings, run.project_id
+                )
+                if budget.exceeded:
+                    raise ProjectBudgetExceededError(budget)
             remaining = timeout_seconds - run.active_ms / 1000
             if remaining <= 0:
                 raise TimeoutError
             async with asyncio.timeout(remaining):
-                await self._segment(run, resume_approval_id)
+                with usage_scope(
+                    self.store, project_id=run.project_id, user_id=user_id, run_id=run.id
+                ):
+                    await self._segment(run, resume_approval_id, user_id=user_id)
         except asyncio.CancelledError:
             await asyncio.shield(
-                self._end(run_id, started, "cancelled", "run_cancelled", reason="Cancelled by user")
+                self._end(
+                    run_id, started, "cancelled", "run_cancelled", reason="Cancelled by user"
+                )
             )
             raise
+        except ProjectBudgetExceededError as exc:
+            await self._end(
+                run_id, started, "failed", "run_failed", error=f"budget_exceeded: {exc}"
+            )
         except TimeoutError:
             await self._end(
                 run_id,
@@ -116,8 +140,19 @@ class RunEngine:
             )
         else:
             await self._add_active(run_id, started)
+            await record_usage(
+                self.store,
+                event_kind="run",
+                project_id=run.project_id,
+                user_id=user_id,
+                run_id=run.id,
+                latency_ms=int((time.monotonic() - started) * 1000),
+                metadata={"status": "segment_completed"},
+            )
 
-    async def _segment(self, run: Run, resume_approval_id: str | None) -> None:
+    async def _segment(
+        self, run: Run, resume_approval_id: str | None, *, user_id: str = "local"
+    ) -> None:
         policy = await self.services.web_policy()
         project = await self.services.require_project(run.project_id)
         ctx = self.services.context(
@@ -183,7 +218,20 @@ class RunEngine:
             assert current is not None
             tools = self.services.registry.tool_schemas(offered)
             async with recorder.step("llm", "Deciding the next step") as step:
+                llm_started = time.monotonic()
                 response = await self.services.llm.chat(messages, tools)
+                await record_usage(
+                    self.store,
+                    event_kind="llm",
+                    project_id=run.project_id,
+                    user_id=user_id,
+                    run_id=run.id,
+                    model=self.services.llm.model,
+                    tier="primary",
+                    prompt_tokens=response.prompt_tokens,
+                    completion_tokens=response.completion_tokens,
+                    latency_ms=int((time.monotonic() - llm_started) * 1000),
+                )
                 calls = response.tool_calls
                 step.summary = (
                     f"Next: {', '.join(c.name for c in calls)}"
@@ -320,6 +368,17 @@ class RunEngine:
             dispatcher.ctx.approval_id = previous_approval_id
         ok = json.loads(message["content"]).get("ok", False)
         await self.store.set_approval_execution(approval_id, "succeeded" if ok else "failed")
+        await record_audit_event(
+            self.store,
+            action="action.executed",
+            actor_id="system",
+            actor_role="system",
+            target_type="action",
+            target_id=name,
+            project_id=dispatcher.ctx.project_id,
+            outcome="ok" if ok else "error",
+            details={"approval_id": approval_id},
+        )
         return message
 
     async def _auto_organize(

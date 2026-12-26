@@ -5,6 +5,7 @@ from __future__ import annotations
 from omni_bi.store.sqlite_acquisition import AcquisitionMixin
 from omni_bi.store.sqlite_approvals import ApprovalMixin
 from omni_bi.store.sqlite_digests import DigestMixin
+from omni_bi.store.sqlite_governance import GovernanceMixin
 from omni_bi.store.sqlite_investigation import InvestigationMixin
 from omni_bi.store.sqlite_learning import LearningMixin
 from omni_bi.store.sqlite_ontology import OntologyMixin
@@ -36,6 +37,7 @@ class SQLiteStore(
     PipelineMixin,
     WatchesMixin,
     SecurityMixin,
+    GovernanceMixin,
     ReportsMixin,
     OntologyMixin,
     PacksMixin,

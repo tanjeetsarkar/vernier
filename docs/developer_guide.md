@@ -102,6 +102,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/investigation_models.py` | Canonical entities, provenance statements, edges, canvas, and transform models. |
 | `omni_bi/learning_models.py` | Memory, playbook, adaptation review and decision outcome contracts. |
 | `omni_bi/telemetry.py` | Project source observations, score thresholds and ranking protocol. |
+| `omni_bi/telemetry_usage.py` | Pillar 3 usage/cost telemetry, USD cost estimator, `usage_scope()` contextvar, and hard monthly token budget checks. |
 | `omni_bi/source_acquisition.py` | Turn an acquisition result into a project document or blocked-source record. |
 | `omni_bi/manual_clip.py` | Local HTML/PDF/image validation, extraction, and transactional attachment. |
 | `omni_bi/view_models.py` | Strict spec models for the mobile-first view kinds: `KpiStripSpec`, `CardListSpec`, `EgoExplorerSpec`, `AnomalyCardSpec`, `ComparisonMatrixSpec`. |
@@ -244,9 +245,12 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/security/__init__.py` | Security package exports. |
 | `omni_bi/security/secrets.py` | `SecretsCipher`: Fernet envelope encryption (`fernet:v1:`) for connector configs and secret overrides. |
 | `omni_bi/security/auth.py` | `local` (Argon2 + cookie), `forward_auth`, and `oidc` (PKCE + JWKS) authentication handlers. |
-| `omni_bi/security/rbac.py` | Hierarchical project RBAC (`viewer < analyst < approver < admin`) FastAPI dependency. |
+| `omni_bi/security/audit.py` | Pillar 2 append-only security/governance audit logger with secret redaction and JSONL/CSV formatters. |
+| `omni_bi/security/rbac.py` | Hierarchical project RBAC (`viewer < analyst < approver < admin`), capability sets, and `access.yaml` extension guards. |
 | `omni_bi/store/sqlite_watches.py` | SQLite CRUD and due-watch queries for `watches`. |
 | `omni_bi/store/sqlite_security.py` | SQLite persistence for `project_memberships` and Fernet `encrypted_secrets`. |
+| `omni_bi/store/sqlite_governance.py` | SQLite persistence for `local_users`, `projects.monthly_token_budget`, `audit_events`, and `usage_telemetry`. |
+| `omni_bi/api/routes/admin.py` | Admin-only `GET /v1/admin/audit` (JSON/JSONL/CSV), `GET /v1/admin/usage`, and `GET /v1/projects/{project_id}/usage`. |
 | `omni_bi/plugins/ingestors/docling_parser.py` | Optional Docling Serve document parser with Bronze-first landing and `pypdf`/DOCX XML fallbacks. |
 | `omni_bi/plugins/actions/trigger_workflow.py` | HMAC-SHA256 signed n8n/Windmill webhook action (HITL approval required). |
 | `omni_bi/plugins/actions/notify.py` | Apprise multi-channel notification action (HITL approval required). |
@@ -274,7 +278,8 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `web/src/components/views/ProsConsCard.tsx` | Balanced 2-column Strengths vs. Risks/Cons card using semantic ok/danger tokens. |
 | `web/src/components/investigation/OntologyNodeCard.tsx` | Compact 2-line type-coded ontology node card for `@xyflow/react`. |
 | `web/src/components/investigation/OntologyCanvas.tsx` | Focal radial ontology graph (max 25 nodes, filter pills, Cross-Topic links, node inspector + deep-expand trigger). |
-| `web/src/components/ExtensionsCatalog.tsx` | 4-section plain-English Extensions Catalog slide-over (Research Packs, Connectors, MCP Test, Actions). |
+| `web/src/components/ExtensionsCatalog.tsx` | 4-section plain-English Extensions Catalog slide-over (Research Packs, Connectors, MCP Test, Actions) with RBAC lockouts. |
+| `web/src/components/AdminPanel.tsx` | Admin-only governance console sheet (Usage & Budgets, Audit Log + JSONL/CSV export, Models & Policy). |
 | `web/src/api/types.ts` | TypeScript mirrors of the backend models and event payloads. |
 | `web/src/api/client.ts` | `api.*` REST calls, `apiKey`, `parseSseChunk` and `followRun` (fetch-based SSE with resume and back-off). |
 | `web/src/api/investigationTypes.ts` | Typed canvas, evidence and transform job API contracts. |
@@ -780,3 +785,17 @@ Milestone M11 builds on v1.1 via `alembic/versions/0008_v1_2_session_and_governa
 - **Layered config (`config_loader.py`, `config.py`, `config/*.yaml`):** Optional `config/runtime.yaml`, `config/llm.yaml`, `config/agents.yaml`, `config/access.yaml`, and `config/prompts/planner.yaml` are validated strictly with Pydantic (`extra="forbid"`). `Settings.settings_customise_sources()` enforces `init kwargs > process env > .env > config/*.yaml > defaults`. `OMNI_AUTH_MODE` is accepted as an alias for `OMNI_BI_AUTH_MODE`. `egress.allow_private_hosts` maps solely to `web_search_allow_private_hosts` so `workflow_allow_private_hosts` stays independently opt-in.
 - **Prompt loading (`harness/prompts.py`):** `get_system_prompt()` loads `config/prompts/planner.yaml` via `load_prompt("planner")` and falls back to the built-in `SYSTEM_PROMPT` when absent or empty; starter `planner.yaml` matches `SYSTEM_PROMPT` verbatim.
 - **Operator CLI (`cli.py`):** `omni-bi init` writes a minimal bootstrap `.env` (`0o600`), Fernet key, session secret, optional Argon2 admin hash, and starter `config/*.yaml` (refusing overwrite without `--force`; setting `auth_required: true` when an admin password is provided). `omni-bi doctor` runs 8 checks (config schema + legacy `.env` deprecation warnings, Fernet key, DB migrations, worker heartbeat, LLM reachability, SearXNG/Docling health, disk space, and security posture) with `--json` output and exit code `1` on any `fail`.
+
+## 21. v1.2 Governance, Audit Log, Usage Telemetry & Dual-Model Routing (M14)
+
+- **Migration `0009_v1_2_admin_users_and_budgets` (`SCHEMA_VERSION = 11`):** Adds nullable `projects.monthly_token_budget` (`NULL` falls back to `config/llm.yaml`, `0` = unlimited, `> 0` = hard monthly cap) and `local_users` (`user_id`, unique `email`, Argon2id `password_hash`, `role`, `disabled`, timestamps), mirrored in `sqlite_base.py` and persisted by `GovernanceMixin` (`store/sqlite_governance.py`).
+- **Three-pillar telemetry:** Keeps `source_telemetry` (`telemetry.py`), append-only redacted `audit_events` (`security/audit.py`), and `usage_telemetry` (`telemetry_usage.py`) cleanly separated. Audit events cover `auth.login`, `auth.failed`, `user.role_changed`, `config.updated`, `secret.rotated`, `approval.decided`, `action.executed`, `mcp.registered` (with `probe_only: true` on successful MCP test discovery), and `backup.created`.
+- **Dual-model routing & budgets:** `harness/llm.py` supports `tier="primary" | "fast"` wired from `config/llm.yaml` (`models.primary` / `models.fast`) in `services.py`. `ontology/extractor.py` and `harness/context_manager.py` route to `tier="fast"` and attribute tokens via `usage_scope()`. Runs enforce monthly caps in both `POST /v1/threads/{thread_id}/runs` (`429`) and `RunEngine.run()`.
+- **RBAC & UI lockouts:** `GET /v1/auth/me` preserves `subject`/`groups`/`auth_mode` and adds `user_id` + `capabilities[]` from `capabilities_for_role()`. `api/routes/extensions.py` enforces `config/access.yaml` (`allow_analyst_custom_packs`, `allow_analyst_mcp_servers`) and hides raw MCP URLs/env hints from non-admins. `WorkspaceBar.tsx`, `ExtensionsCatalog.tsx`, and `AdminPanel.tsx` strictly lock Admin controls and display `"Enabled by Admin"` / `"Contact Admin to enable"` badges to non-admins.
+
+### RBAC & governance how-to for contributors
+
+- **Gate a new route:** Use `dependencies=[Depends(require_role("analyst" | "approver" | "admin"))]` (or `principal: Annotated[AuthPrincipal, Depends(require_role(...))]` when you need the actor for auditing). Use `require_extension_permission("packs" | "mcp")` for routes governed by `config/access.yaml`.
+- **Record an audit event:** Call `await record_audit_event(store, action=..., actor_id=principal.subject, actor_role=principal.role, ...)` from `omni_bi.security.audit`. It redacts sensitive keys (`password`, `api_key`, `secret`, `token`, `value`, `ciphertext`) and soft-fails with a warning log.
+- **Attribute background/`tier="fast"` token usage:** Wrap helper calls in `with usage_scope(store, project_id=..., user_id=..., run_id=...):` and pass `tier="fast"` to `chat_with_options()`. Subclasses overriding `chat()` without a `tier` parameter remain compatible via `inspect.signature` gating in `harness/llm.py`.
+- **Mirror role gates in React:** Read `principal?.role` and `principal?.capabilities` from `App.tsx` (fetched once via `api.authMe(projectId)`), failing closed while `principal === null` on Admin-only panels, URLs, and forms.

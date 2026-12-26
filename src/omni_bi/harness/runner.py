@@ -15,6 +15,7 @@ from omni_bi.harness.events import EventBus
 from omni_bi.harness.reflector import Reflector
 from omni_bi.models import TERMINAL_STATUSES, ApprovalRequest, Run, new_id, utcnow
 from omni_bi.redact import redact_text
+from omni_bi.security.audit import record_audit_event
 from omni_bi.services import Services
 
 log = logging.getLogger(__name__)
@@ -36,6 +37,7 @@ class RunManager:
         self.reflector = Reflector(self.store)
         self.engine = RunEngine(services, self.bus, self.reflector)
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._user_ids: dict[str, str] = {}
 
     async def start(
         self,
@@ -43,6 +45,7 @@ class RunManager:
         prompt: str,
         *,
         project_id: str | None = None,
+        user_id: str = "local",
     ) -> Run:
         thread = await self.store.get_thread(thread_id)
         if thread is None or (project_id is not None and project_id != thread.project_id):
@@ -58,12 +61,16 @@ class RunManager:
         )
         await self.store.create_run(run)
         await self.services.maybe_auto_name_project(thread.project_id, seed=prompt, run_id=run.id)
-        self._spawn(run.id)
+        self._user_ids[run.id] = user_id or "local"
+        self._spawn(run.id, user_id=self._user_ids[run.id])
         return run
 
-    def _spawn(self, run_id: str, approval_id: str | None = None) -> None:
+    def _spawn(
+        self, run_id: str, approval_id: str | None = None, *, user_id: str = "local"
+    ) -> None:
         task = asyncio.create_task(
-            self.engine.run(run_id, resume_approval_id=approval_id), name=f"run:{run_id}"
+            self.engine.run(run_id, resume_approval_id=approval_id, user_id=user_id),
+            name=f"run:{run_id}",
         )
         self._tasks[run_id] = task
         task.add_done_callback(
@@ -101,7 +108,14 @@ class RunManager:
         return updated
 
     async def decide(
-        self, approval_id: str, decision: str, note: str = "", *, project_id: str | None = None
+        self,
+        approval_id: str,
+        decision: str,
+        note: str = "",
+        *,
+        project_id: str | None = None,
+        actor_id: str = "system",
+        actor_role: str = "approver",
     ) -> ApprovalRequest:
         approval = await self.store.get_approval(approval_id)
         if approval is None:
@@ -114,6 +128,17 @@ class RunManager:
         status = "approved" if decision == "approved" else "rejected"
         if not await self.store.resolve_approval(approval_id, status, note):
             raise ConflictError("approval already resolved")
+        await record_audit_event(
+            self.store,
+            action="approval.decided",
+            actor_id=actor_id,
+            actor_role=actor_role,
+            target_type="approval",
+            target_id=approval_id,
+            project_id=run.project_id,
+            outcome="ok",
+            details={"decision": status, "action_plugin": approval.action_plugin},
+        )
         await self.bus.publish(
             approval.run_id,
             "approval_resolved",
@@ -135,7 +160,11 @@ class RunManager:
                 else "Continuing without the action",
             },
         )
-        self._spawn(approval.run_id, approval_id)
+        self._spawn(
+            approval.run_id,
+            approval_id,
+            user_id=self._user_ids.get(approval.run_id, actor_id or "local"),
+        )
         resolved = await self.store.get_approval(approval_id)
         assert resolved is not None
         if status == "rejected":

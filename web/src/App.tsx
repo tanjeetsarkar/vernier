@@ -3,8 +3,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api/client'
 import type { Playbook } from './api/learningTypes'
 import type { OntologyExpandResponse, ProjectSessionState } from './api/reportTypes'
-import type { ApprovalRequest, Dataset, DocumentSummary, WorkspaceStatus } from './api/types'
+import type { ApprovalRequest, AuthMe, BudgetStatus, Dataset, DocumentSummary, WorkspaceStatus } from './api/types'
 import { ActionHub } from './components/ActionHub'
+import { AdminPanel } from './components/AdminPanel'
 import { AskSurface } from './components/AskSurface'
 import { DataHub } from './components/DataHub'
 import { ExtensionsCatalog } from './components/ExtensionsCatalog'
@@ -48,6 +49,7 @@ interface SessionProps {
   onProjectsChanged: () => void
   extensionsRequest: { projectId: string; seq: number } | null
   onOpenExtensions: () => void
+  principal: AuthMe | null
 }
 
 /** Visited projects keep their thread, hydrated session state, and SSE subscriptions mounted. */
@@ -63,6 +65,7 @@ function ProjectSession({
   onProjectsChanged,
   extensionsRequest,
   onOpenExtensions,
+  principal,
 }: SessionProps) {
   const [sources, setSources] = useState<{ datasets: Dataset[]; documents: DocumentSummary[] }>({
     datasets: [],
@@ -195,8 +198,8 @@ function ProjectSession({
   useEffect(() => {
     if (!active || !extensionsRequest || extensionsRequest === handledExtensions.current) return
     handledExtensions.current = extensionsRequest
-    open('Extensions & Research Packs', <ExtensionsCatalog />)
-  }, [active, extensionsRequest, open])
+    open('Extensions & Research Packs', <ExtensionsCatalog principal={principal} />)
+  }, [active, extensionsRequest, open, principal])
 
   const onOntologyRunStarted = useCallback(
     (res: OntologyExpandResponse) => {
@@ -393,6 +396,8 @@ function ProjectSession({
 
 export default function App() {
   const [status, setStatus] = useState<WorkspaceStatus | null>(null)
+  const [principal, setPrincipal] = useState<AuthMe | null>(null)
+  const [budget, setBudget] = useState<BudgetStatus | null>(null)
   const [workspaceError, setWorkspaceError] = useState<string | null>(null)
   const [webBusy, setWebBusy] = useState(false)
   const [keyRevision, setKeyRevision] = useState(0)
@@ -402,7 +407,7 @@ export default function App() {
   const workspaceRequest = useRef(0)
   const projects = useProjects()
   const mobile = useIsMobile()
-  const { close } = useSheet()
+  const { open, close } = useSheet()
   const { theme, toggleTheme } = useTheme()
 
   const loadWorkspace = useCallback((work: () => Promise<WorkspaceStatus>) => {
@@ -419,9 +424,33 @@ export default function App() {
     )
   }, [])
 
+  const loadAuth = useCallback((projectId?: string) => {
+    return api.authMe(projectId).then(
+      (me) => setPrincipal(me),
+      () => setPrincipal(null),
+    )
+  }, [])
+
   useEffect(() => {
     void loadWorkspace(api.workspace)
-  }, [loadWorkspace])
+    void loadAuth(projects.id)
+  }, [loadAuth, loadWorkspace, projects.id])
+
+  useEffect(() => {
+    let live = true
+    api.projectUsage(projects.id).then(
+      (b) => {
+        if (live) setBudget(b)
+      },
+      () => {
+        if (live) setBudget(null)
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [projects.id, keyRevision, destination])
+
   useEffect(close, [close, projects.id])
 
   const onPendingApprovals = useCallback((projectId: string, count: number) => {
@@ -440,6 +469,7 @@ export default function App() {
         }}
         onKeySaved={() => {
           void loadWorkspace(api.workspace)
+          void loadAuth(projects.id)
           void projects.refresh()
           setKeyRevision((n) => n + 1)
         }}
@@ -454,6 +484,9 @@ export default function App() {
         onOpenExtensions={() =>
           setExtensionsRequest((prev) => ({ projectId: projects.id, seq: (prev?.seq ?? 0) + 1 }))
         }
+        onOpenAdmin={() => open('Admin Console', <AdminPanel />)}
+        principal={principal}
+        budget={budget}
         destination={destination}
         onNavigate={setDestination}
         pendingApprovals={pendingByProject[projects.id] ?? 0}
@@ -476,6 +509,7 @@ export default function App() {
           onOpenExtensions={() =>
             setExtensionsRequest((prev) => ({ projectId: projects.id, seq: (prev?.seq ?? 0) + 1 }))
           }
+          principal={principal}
         />
       ))}
     </div>

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from collections.abc import Sequence
 
 from pydantic import BaseModel, Field
@@ -19,6 +20,7 @@ from omni_bi.harness.llm import LLMClient, MockLLMClient, chat_with_options
 from omni_bi.models import Run, ThreadMemory, utcnow
 from omni_bi.ontology.resolver import rank_subgraph
 from omni_bi.store.base import MetadataStore
+from omni_bi.telemetry_usage import record_scoped_llm_usage
 
 log = logging.getLogger(__name__)
 
@@ -288,7 +290,19 @@ class ContextManager:
             },
         ]
         try:
-            response = await chat_with_options(llm, messages, [], temperature=0.1)
+            started = time.monotonic()
+            response = await chat_with_options(
+                llm, messages, [], temperature=0.1, tier="fast"
+            )
+            fast_model = getattr(llm, "fast_model", None) or llm.model
+            await record_scoped_llm_usage(
+                model=str(fast_model),
+                tier="fast",
+                prompt_tokens=response.prompt_tokens,
+                completion_tokens=response.completion_tokens,
+                latency_ms=int((time.monotonic() - started) * 1000),
+                metadata={"purpose": "thread_compress"},
+            )
             text = (response.content or "").strip()
             return _cap_words(text, SUMMARY_MAX_WORDS) if text else None
         except Exception as exc:

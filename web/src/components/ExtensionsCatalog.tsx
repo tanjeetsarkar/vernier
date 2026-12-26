@@ -6,6 +6,7 @@ import type {
   McpTestResponse,
   ResearchPack,
 } from '../api/reportTypes'
+import type { AuthMe } from '../api/types'
 
 const STATUS_DOT: Record<string, string> = {
   ready: 'bg-ok',
@@ -22,12 +23,24 @@ const STATUS_DOT: Record<string, string> = {
  */
 export function ExtensionsCatalog({
   onPacksChanged,
+  principal: principalProp,
 }: {
   onPacksChanged?: (packs: ResearchPack[]) => void
+  principal?: AuthMe | null
 }) {
   const [catalog, setCatalog] = useState<ExtensionsCatalogResponse | null>(null)
+  const [fetchedPrincipal, setFetchedPrincipal] = useState<AuthMe | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busyPackId, setBusyPackId] = useState<string | null>(null)
+
+  const principal = principalProp === undefined ? fetchedPrincipal : principalProp
+  const isAdmin = principal?.role === 'admin'
+  const canManagePacks = Boolean(
+    isAdmin || principal?.capabilities.includes('packs:write'),
+  )
+  const canTestMcp = Boolean(
+    isAdmin || principal?.capabilities.includes('mcp:test'),
+  )
 
   const [showCustomForm, setShowCustomForm] = useState(false)
   const [packName, setPackName] = useState('')
@@ -55,8 +68,14 @@ export function ExtensionsCatalog({
 
   useEffect(() => {
     void load()
+    if (principalProp === undefined) {
+      void api.authMe().then(
+        (me) => setFetchedPrincipal(me),
+        () => setFetchedPrincipal(null),
+      )
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [principalProp])
 
   const togglePack = async (pack: ResearchPack) => {
     setBusyPackId(pack.pack_id)
@@ -150,17 +169,23 @@ export function ExtensionsCatalog({
               Domain blueprints that pick research angles and entity types automatically.
             </p>
           </div>
-          <button
-            type="button"
-            data-testid="custom-pack-toggle"
-            onClick={() => setShowCustomForm((v) => !v)}
-            className="rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1 text-xs font-medium text-brand hover:border-brand"
-          >
-            {showCustomForm ? 'Close' : '+ Create Custom Pack'}
-          </button>
+          {canManagePacks ? (
+            <button
+              type="button"
+              data-testid="custom-pack-toggle"
+              onClick={() => setShowCustomForm((v) => !v)}
+              className="rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1 text-xs font-medium text-brand hover:border-brand"
+            >
+              {showCustomForm ? 'Close' : '+ Create Custom Pack'}
+            </button>
+          ) : (
+            <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-[11px] font-medium text-ink-subtle">
+              Read-only
+            </span>
+          )}
         </div>
 
-        {showCustomForm && (
+        {canManagePacks && showCustomForm && (
           <form
             data-testid="custom-pack-form"
             onSubmit={(e) => void createCustomPack(e)}
@@ -238,9 +263,9 @@ export function ExtensionsCatalog({
                     type="checkbox"
                     aria-label={`Enable ${pack.name}`}
                     checked={pack.enabled}
-                    disabled={busyPackId === pack.pack_id}
+                    disabled={!canManagePacks || busyPackId === pack.pack_id}
                     onChange={() => void togglePack(pack)}
-                    className="accent-brand"
+                    className="accent-brand disabled:opacity-50"
                   />
                   <span>{pack.enabled ? 'Enabled' : 'Off'}</span>
                 </label>
@@ -269,24 +294,34 @@ export function ExtensionsCatalog({
           </p>
         </div>
         <div className="space-y-2">
-          {catalog.connectors.map((conn) => (
-            <div
-              key={conn.id}
-              className="rounded-[var(--radius-card)] border border-border bg-surface p-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-ink">{conn.name}</span>
-                <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-ink-muted">
-                  <span className={`h-2 w-2 rounded-full ${STATUS_DOT[conn.status] ?? 'bg-ink-subtle'}`} />
-                  {conn.status_label}
-                </span>
+          {catalog.connectors.map((conn) => {
+            const adminManaged = conn.id !== 'local_files'
+            const ready = conn.status === 'ready'
+            const badgeText =
+              !isAdmin && adminManaged
+                ? ready
+                  ? 'Enabled by Admin'
+                  : 'Contact Admin to enable'
+                : conn.status_label
+            return (
+              <div
+                key={conn.id}
+                className="rounded-[var(--radius-card)] border border-border bg-surface p-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-ink">{conn.name}</span>
+                  <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-ink-muted">
+                    <span className={`h-2 w-2 rounded-full ${STATUS_DOT[conn.status] ?? 'bg-ink-subtle'}`} />
+                    {badgeText}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-ink-muted">{conn.description}</p>
+                {isAdmin && conn.config_hint && (
+                  <p className="mt-1 text-[11px] text-ink-subtle">{conn.config_hint}</p>
+                )}
               </div>
-              <p className="mt-1 text-xs text-ink-muted">{conn.description}</p>
-              {conn.config_hint && (
-                <p className="mt-1 text-[11px] text-ink-subtle">{conn.config_hint}</p>
-              )}
-            </div>
-          ))}
+            )
+          })}
         </div>
       </section>
 
@@ -308,9 +343,19 @@ export function ExtensionsCatalog({
               >
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-ink">{srv.name}</span>
-                  <span className="text-ink-subtle">{srv.enabled ? 'Enabled' : 'Disabled'}</span>
+                  <span className="text-ink-subtle">
+                    {!isAdmin
+                      ? srv.enabled
+                        ? 'Enabled by Admin'
+                        : 'Contact Admin to enable'
+                      : srv.enabled
+                        ? 'Enabled'
+                        : 'Disabled'}
+                  </span>
                 </div>
-                <p className="mt-0.5 truncate font-mono text-[11px] text-ink-muted">{srv.url}</p>
+                {isAdmin && srv.url && (
+                  <p className="mt-0.5 truncate font-mono text-[11px] text-ink-muted">{srv.url}</p>
+                )}
                 {srv.discovered_tools.length > 0 && (
                   <p className="mt-1 text-[11px] text-ink-subtle">
                     Tools: {srv.discovered_tools.join(', ')}
@@ -321,65 +366,74 @@ export function ExtensionsCatalog({
           </div>
         )}
 
-        <form
-          data-testid="mcp-test-form"
-          onSubmit={(e) => void testMcp(e)}
-          className="space-y-2 rounded-[var(--radius-card)] border border-border bg-surface-subtle/50 p-3 text-xs"
-        >
-          <div className="font-medium text-ink">Test an MCP Server</div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <input
-              required
-              aria-label="MCP server name"
-              value={mcpName}
-              onChange={(e) => setMcpName(e.target.value)}
-              placeholder="Server name (e.g. crm_readonly)"
-              className="rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1.5 text-ink"
-            />
-            <input
-              required
-              aria-label="MCP server URL"
-              value={mcpUrl}
-              onChange={(e) => setMcpUrl(e.target.value)}
-              placeholder="http://127.0.0.1:8080/mcp"
-              className="rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1.5 font-mono text-ink"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={mcpBusy || !mcpName.trim() || !mcpUrl.trim()}
-            className="rounded-[var(--radius-control)] bg-brand px-3 py-1.5 font-medium text-white hover:bg-brand-hover disabled:opacity-50"
+        {canTestMcp ? (
+          <form
+            data-testid="mcp-test-form"
+            onSubmit={(e) => void testMcp(e)}
+            className="space-y-2 rounded-[var(--radius-card)] border border-border bg-surface-subtle/50 p-3 text-xs"
           >
-            {mcpBusy ? 'Testing…' : 'Test & Discover Tools'}
-          </button>
-          {mcpError && <p className="text-danger">{mcpError}</p>}
-          {mcpResult && (
-            <div
-              data-testid="mcp-test-result"
-              className={`rounded-[var(--radius-control)] border p-2 ${
-                mcpResult.ok ? 'border-ok/40 bg-ok-soft/40' : 'border-danger/40 bg-danger-soft/40'
-              }`}
-            >
-              {mcpResult.ok ? (
-                <div className="space-y-1">
-                  <div className="font-medium text-ok">
-                    Connected to {mcpResult.server} ({mcpResult.tools.length} tool(s) found)
-                  </div>
-                  {mcpResult.tools.map((tool) => (
-                    <div key={tool.name} className="flex items-baseline justify-between gap-2 text-ink">
-                      <span className="font-mono text-[11px]">{tool.name}</span>
-                      <span className={`text-[10px] ${tool.read_only ? 'text-ok' : 'text-danger'}`}>
-                        {tool.read_only ? 'Read-only' : 'Blocked (mutating)'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="text-danger">{mcpResult.error || 'Could not reach server'}</div>
-              )}
+            <div className="font-medium text-ink">Test an MCP Server</div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input
+                required
+                aria-label="MCP server name"
+                value={mcpName}
+                onChange={(e) => setMcpName(e.target.value)}
+                placeholder="Server name (e.g. crm_readonly)"
+                className="rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1.5 text-ink"
+              />
+              <input
+                required
+                aria-label="MCP server URL"
+                value={mcpUrl}
+                onChange={(e) => setMcpUrl(e.target.value)}
+                placeholder="http://127.0.0.1:8080/mcp"
+                className="rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1.5 font-mono text-ink"
+              />
             </div>
-          )}
-        </form>
+            <button
+              type="submit"
+              disabled={mcpBusy || !mcpName.trim() || !mcpUrl.trim()}
+              className="rounded-[var(--radius-control)] bg-brand px-3 py-1.5 font-medium text-white hover:bg-brand-hover disabled:opacity-50"
+            >
+              {mcpBusy ? 'Testing…' : 'Test & Discover Tools'}
+            </button>
+            {mcpError && <p className="text-danger">{mcpError}</p>}
+            {mcpResult && (
+              <div
+                data-testid="mcp-test-result"
+                className={`rounded-[var(--radius-control)] border p-2 ${
+                  mcpResult.ok ? 'border-ok/40 bg-ok-soft/40' : 'border-danger/40 bg-danger-soft/40'
+                }`}
+              >
+                {mcpResult.ok ? (
+                  <div className="space-y-1">
+                    <div className="font-medium text-ok">
+                      Connected to {mcpResult.server} ({mcpResult.tools.length} tool(s) found)
+                    </div>
+                    {mcpResult.tools.map((tool) => (
+                      <div key={tool.name} className="flex items-baseline justify-between gap-2 text-ink">
+                        <span className="font-mono text-[11px]">{tool.name}</span>
+                        <span className={`text-[10px] ${tool.read_only ? 'text-ok' : 'text-danger'}`}>
+                          {tool.read_only ? 'Read-only' : 'Blocked (mutating)'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-danger">{mcpResult.error || 'Could not reach server'}</div>
+                )}
+              </div>
+            )}
+          </form>
+        ) : catalog.mcp_servers.length === 0 ? (
+          <div
+            data-testid="mcp-admin-lockout"
+            className="rounded-[var(--radius-card)] border border-border bg-surface-subtle/50 p-3 text-xs text-ink-muted"
+          >
+            Contact Admin to enable
+          </div>
+        ) : null}
       </section>
 
       {/* 4. Actions & Alerts */}
@@ -391,29 +445,40 @@ export function ExtensionsCatalog({
           </p>
         </div>
         <div className="space-y-2">
-          {catalog.actions.map((action) => (
-            <div
-              key={action.id}
-              className="rounded-[var(--radius-card)] border border-border bg-surface p-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-ink">{action.name}</span>
-                <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-ink-muted">
-                  <span
-                    className={`h-2 w-2 rounded-full ${action.configured ? 'bg-ok' : 'bg-ink-subtle'}`}
-                  />
-                  {action.configured ? 'Ready' : 'Not configured'}
-                </span>
+          {catalog.actions.map((action) => {
+            const adminManaged = action.id !== 'report_exports'
+            const badgeText =
+              !isAdmin && adminManaged
+                ? action.configured
+                  ? 'Enabled by Admin'
+                  : 'Contact Admin to enable'
+                : action.configured
+                  ? 'Ready'
+                  : 'Not configured'
+            return (
+              <div
+                key={action.id}
+                className="rounded-[var(--radius-card)] border border-border bg-surface p-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-ink">{action.name}</span>
+                  <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-ink-muted">
+                    <span
+                      className={`h-2 w-2 rounded-full ${action.configured ? 'bg-ok' : 'bg-ink-subtle'}`}
+                    />
+                    {badgeText}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-ink-muted">{action.description}</p>
+                <p className="mt-1 text-[11px] text-accent">
+                  Requires human approval before running
+                </p>
+                {isAdmin && action.config_hint && (
+                  <p className="mt-0.5 text-[11px] text-ink-subtle">{action.config_hint}</p>
+                )}
               </div>
-              <p className="mt-1 text-xs text-ink-muted">{action.description}</p>
-              <p className="mt-1 text-[11px] text-accent">
-                Requires human approval before running
-              </p>
-              {action.config_hint && (
-                <p className="mt-0.5 text-[11px] text-ink-subtle">{action.config_hint}</p>
-              )}
-            </div>
-          ))}
+            )
+          })}
         </div>
       </section>
     </div>

@@ -478,7 +478,10 @@ Public web search is used only when a provider is configured (`WEB_SEARCH_PROVID
 | `GET /v1/extensions` | Lists Research Packs, Data Connectors, MCP servers, and Actions with plain-English status and approval flags. |
 | `PUT /v1/extensions/packs/{pack_id}` | Toggles `enabled` or updates a custom `ResearchPack` (`404` if unknown). |
 | `POST /v1/extensions/packs` | Creates a custom `ResearchPack` (`201`; `409` on duplicate ID). |
-| `POST /v1/extensions/mcp/test` | Tests an `http`/`https` MCP server URL (`<= 10s`, `follow_redirects=False`) and lists discovered tools with read-only flags. |
+| `POST /v1/extensions/mcp/test` | Tests an `http`/`https` MCP server URL (`<= 10s`, `follow_redirects=False`) and lists discovered tools with read-only flags (`access.yaml`-gated; Admin-only by default). |
+| `GET /v1/admin/audit` | Lists append-only security and governance audit events (Admin only; supports `action`, `actor_id`, `project_id`, `since`, `limit`, and `?format=json\|jsonl\|csv`). |
+| `GET /v1/admin/usage` | Aggregates monthly LLM tokens, USD cost estimates, run latency, and DLQ rate by project/user/model (Admin only). |
+| `GET /v1/projects/{project_id}/usage` | Returns read-only monthly token budget status for the active project (`BudgetStatus`). |
 | `GET /healthz` | Liveness and version (no auth, `api/routes/health.py`). |
 | `GET /readyz` | Readiness check: database ping, optional worker heartbeat, and optional LLM `/models` probe (no auth, `200` or `503`). |
 

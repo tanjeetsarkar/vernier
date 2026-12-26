@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException
 
 from omni_bi.api.deps import ProjectDep, RunsDep, ServicesDep
 from omni_bi.harness.runner import NotFoundError
 from omni_bi.models import CreateRunRequest, CreateThreadRequest, Run, Thread
+from omni_bi.security.auth import AuthPrincipal
 from omni_bi.security.rbac import require_role
+from omni_bi.telemetry_usage import ProjectBudgetExceededError, check_project_budget
 
 router = APIRouter(tags=["threads"])
 
@@ -34,14 +38,23 @@ async def get_thread(thread_id: str, services: ServicesDep, project: ProjectDep)
     "/threads/{thread_id}/runs",
     response_model=Run,
     status_code=202,
-    dependencies=[Depends(require_role("analyst"))],
 )
 async def start_run(
-    thread_id: str, body: CreateRunRequest, runs: RunsDep, project: ProjectDep
+    thread_id: str,
+    body: CreateRunRequest,
+    runs: RunsDep,
+    services: ServicesDep,
+    project: ProjectDep,
+    principal: Annotated[AuthPrincipal, Depends(require_role("analyst"))],
 ) -> Run:
     """Start a run; follow progress at `GET /v1/runs/{run_id}/stream`."""
+    budget = await check_project_budget(services.store, services.settings, project.id)
+    if budget.exceeded:
+        raise HTTPException(429, str(ProjectBudgetExceededError(budget)))
     try:
-        return await runs.start(thread_id, body.prompt, project_id=project.id)
+        return await runs.start(
+            thread_id, body.prompt, project_id=project.id, user_id=principal.subject
+        )
     except NotFoundError as exc:
         raise HTTPException(404, str(exc)) from exc
 

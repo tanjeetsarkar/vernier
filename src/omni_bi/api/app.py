@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from omni_bi import __version__
 from omni_bi.api.deps import require_api_key
 from omni_bi.api.routes import (
+    admin,
     approvals,
     auth,
     datasets,
@@ -88,6 +89,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     app.include_router(auth.public_router, prefix="/v1")
     guarded = [Depends(require_api_key)]
     for module in (
+        admin,
         auth,
         ingest,
         investigation,

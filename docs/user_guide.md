@@ -353,8 +353,94 @@ uv run omni-bi ingest dlt_connector --params '{
   - `local` *(default)*: open on localhost when `OMNI_ADMIN_PASSWORD_HASH` is unset and `OMNI_AUTH_REQUIRED=false`; enforces Argon2 login + signed session cookie once configured (or `OMNI_API_KEY` for programmatic access).
   - `forward_auth`: trusts `Remote-User` / `Remote-Email` / `Remote-Groups` from **Authelia**, **Authentik**, or **Caddy** (restricted to `OMNI_TRUSTED_PROXY_IPS` when set).
   - `oidc`: Authorization Code + PKCE (`S256`) login with JWKS verification for **Pocket ID** or **Keycloak**.
-- **Project RBAC:** Hierarchical roles — `viewer` (read) → `analyst` (ingest, run, semantic, watches) → `approver` (approve actions, review adaptations, outcomes) → `admin` (workspace settings, DLQ replay, secrets, memberships).
+- **Project RBAC:** Hierarchical roles — `viewer` < `analyst` < `approver` < `admin` — enforced on every API route and mirrored in the UI (`GET /v1/auth/me` returns `user_id`, `role`, and `capabilities[]`).
 - **Encrypted secrets:** Connector credentials and admin secret overrides are encrypted at rest with Fernet (`OMNI_BI_MASTER_KEY`).
+
+### Role-based functionalities (permission matrix)
+
+| Area | Action / Control | Viewer | Analyst | Approver | Admin |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **Intelligence** | View reports, ontology, datasets, export MD/HTML, view project budget pill | Yes | Yes | Yes | Yes |
+| **Research & Data** | Ask queries, run multi-facet research, upload files, add URL/RSS sources | No | Yes | Yes | Yes |
+| **Research Packs** | Toggle or create project Research Packs *(configurable via `config/access.yaml`)* | No | Yes | Yes | Yes |
+| **Actions (HITL)** | Approve or reject pending `ApprovalCard` actions, review adaptations, record outcomes | No | No | **Yes** | **Yes** |
+| **LLM & Budgets** | View active LLM model info, update workspace settings, set token caps | No | No | No | **Admin only** |
+| **Connectors & MCP** | Test/configure MCP servers (`allow_analyst_mcp_servers: false` by default), view env hints, manage encrypted secrets | No | No | No | **Admin only** |
+| **System & Audit** | Manage users/roles, OIDC groups, DLQ replay, backups, audit logs, global usage dashboard | No | No | No | **Admin only** |
+
+Non-admin users (`viewer`, `analyst`, `approver`) never see API key inputs, LLM model names, webhook secrets, MCP server URLs, MCP discovery forms, or the **Admin** section of the Settings menu (`⋮`). In **Extensions & Packs**, Admin-managed connectors (`dlt`, Docling, Web/RSS), MCP servers, and outbound Actions display read-only **`Enabled by Admin`** or **`Contact Admin to enable`** badges instead of setup hints.
+
+![Extensions Catalog — Analyst read-only Admin lockouts](images/extensions-analyst-lockout.png)
+
+Admins open **Settings (`⋮`) → Users, Budgets & Audit Log** to inspect monthly token usage, estimated USD cost, average run latency, DLQ rate, active `primary`/`fast`/`embedding` dual-model routing, and the append-only Audit Log (with one-click JSONL/CSV export).
+
+![Admin Console — Usage, Budgets, and Audit Log](images/admin-panel.png)
+
+### How-to: manage users, roles, budgets, and audit logs
+
+#### 1. Create local users and assign roles
+In `local` auth mode, create accounts stored with Argon2id password hashes in `local_users` (every change writes an append-only `user.role_changed` event to `audit_events`):
+
+```bash
+# Interactive hidden password prompt
+uv run omni-bi admin create-user --email alice@company.com --role viewer
+uv run omni-bi admin create-user --email bob@company.com --role analyst
+
+# Scripted / Docker Compose usage (--password-stdin avoids shell history leaks)
+printf '%s\n' 'StrongPass!' | docker compose exec -T vernier-api \
+  omni-bi admin create-user --email carol@company.com --role approver --password-stdin
+
+# Change an existing user's role
+uv run omni-bi admin set-role --email bob@company.com --role approver
+```
+
+To grant a user a higher role on a single project (in any auth mode), an Admin can call:
+
+```bash
+curl -X PUT http://127.0.0.1:8000/v1/projects/prj_default/memberships \
+  -H "Content-Type: application/json" \
+  -d '{"subject":"bob@company.com","role":"approver"}'
+```
+
+For `forward_auth` or `oidc`, configure group-to-role mappings in `OMNI_OIDC_ADMIN_GROUPS`, `OMNI_OIDC_APPROVER_GROUPS`, and `OMNI_OIDC_ANALYST_GROUPS` (or `config/access.yaml` `roles.oidc_group_map`).
+
+#### 2. Tune extension permissions (`config/access.yaml`)
+Edit `config/access.yaml` (mounted read-only at `/config` in Docker) and restart Vernier:
+
+```yaml
+extensions:
+  allow_analyst_custom_packs: true   # set false to make Research Packs Admin-only
+  allow_analyst_mcp_servers: false   # keep false to restrict MCP probes to Admins
+```
+
+#### 3. Set monthly token budgets and dual-model routing
+Configure default model routing and monthly caps in `config/llm.yaml` (`models.primary` handles planning/synthesis; `models.fast` handles ontology triple extraction and rolling thread compression):
+
+```yaml
+models:
+  primary: "gpt-4o-mini"
+  fast: "qwen2.5:3b"
+  embedding: "nomic-embed-text"
+budgets:
+  default_project_monthly_tokens: 2000000
+  warn_at_percent: 80
+```
+
+Override a specific project's monthly cap with the CLI (`0` = unlimited):
+
+```bash
+uv run omni-bi admin set-budget --project prj_default --tokens 500000
+```
+
+When a project reaches `warn_at_percent`, an amber budget pill appears in the top bar. Once it reaches 100%, new runs return HTTP `429` until the next UTC month or until an Admin raises the cap.
+
+#### 4. Review and export security audit logs
+Admins can review `auth.login`, `auth.failed`, `user.role_changed`, `config.updated`, `secret.rotated`, `approval.decided`, `action.executed`, `mcp.registered` (`probe_only: true` on test discovery), and `backup.created` events from:
+- **UI:** **Settings (`⋮`) → Users, Budgets & Audit Log → Audit Log** (`Export JSONL` / `Export CSV`).
+- **API:** `GET /v1/admin/audit?format=jsonl` (or `csv` / `json`; filterable by `action`, `actor_id`, `project_id`, `since`, `limit`).
+- **CLI:** `uv run omni-bi admin export-audit --out audit.jsonl` (or `--format csv`).
+
+Sensitive keys (`password`, `api_key`, `secret`, `token`, `value`, `ciphertext`, etc.) are automatically redacted before persistence.
 
 ---
 
@@ -432,6 +518,10 @@ List active plugins and availability with `uv run omni-bi plugins` (or `docker c
 | :--- | :--- |
 | `omni-bi init [--dir DIR] [--non-interactive] [--force]` | Interactive 4-prompt wizard generating minimal bootstrap `.env` (`0600`), Fernet key, session secret, Argon2 admin hash, and starter `config/*.yaml`. |
 | `omni-bi doctor [--config-dir DIR] [--env-file PATH] [--json]` | Run 8 automated checks: config schema (+ legacy `.env` warnings), Fernet key, DB migrations, worker heartbeat, LLM reachability, SearXNG/Docling health, disk space, and security posture. |
+| `omni-bi admin create-user --email <e> --role <r>` | Create a local user account with an Argon2id password hash (`--password-stdin` or prompt) and log `user.role_changed`. |
+| `omni-bi admin set-role --email <e> --role <r>` | Update a local user's role (`viewer`/`analyst`/`approver`/`admin`) and log `user.role_changed`. |
+| `omni-bi admin set-budget --project <id> --tokens <n>` | Set a project's hard monthly LLM token cap (`0` = unlimited) and log `config.updated`. |
+| `omni-bi admin export-audit --out <path> [--format jsonl\|csv]` | Export append-only security and governance audit events. |
 | `omni-bi serve [--host H] [--port P]` | Run the FastAPI server and built web UI. |
 | `omni-bi worker [--poll-interval S] [--heartbeat-interval S] [--drain-timeout S]` | Run the isolated background job worker loop. |
 | `omni-bi ingest <plugin> --params '<json>'` | Run an ingestor locally (local paths permitted). |

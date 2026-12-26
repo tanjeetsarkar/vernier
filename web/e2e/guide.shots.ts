@@ -43,11 +43,79 @@ test('guide screenshots', async ({ page }, info) => {
   await page.waitForTimeout(600)
   await shot(page, 'run-completed.png')
 
-  // v1.1 Extensions Catalog slide-over
+  // v1.1 Extensions Catalog slide-over (Admin view)
   await page.getByTestId('extensions-open').click()
   await expect(page.getByTestId('extensions-section-packs')).toBeVisible()
   await shot(page, 'extensions-catalog.png')
   await page.getByTestId('sheet-close').click()
+
+  // v1.2 Admin Console sheet (Usage, Budgets, Audit Log, Dual-Model Policy)
+  await page.getByTestId('settings-menu-button').click()
+  await expect(page.getByTestId('admin-panel-open')).toBeVisible()
+  await page.getByTestId('admin-panel-open').click()
+  await expect(page.getByTestId('admin-usage-view')).toBeVisible()
+  await shot(page, 'admin-panel.png')
+  await page.getByTestId('sheet-close').click()
+
+  // v1.2 Extensions Catalog read-only Admin lockouts (Analyst view)
+  await page.route('**/v1/auth/me*', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        user_id: 'bob',
+        subject: 'bob',
+        email: 'bob@company.com',
+        role: 'analyst',
+        groups: ['analyst'],
+        auth_mode: 'forward_auth',
+        capabilities: ['intelligence:read', 'report:export', 'research:run', 'data:write', 'packs:write'],
+      }),
+    }),
+  )
+  await page.route('**/v1/extensions', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        research_packs: [
+          {
+            pack_id: 'general',
+            name: 'General Intelligence',
+            description: 'Broad multi-angle research across sources and metrics.',
+            trigger_keywords: [],
+            default_facets: ['Overview', 'Key Metrics', 'Alternatives', 'Risks'],
+            entity_types: ['Subject', 'Organization', 'Metric', 'Risk'],
+            relation_types: ['COMPETES_WITH', 'HAS_RISK'],
+            suggested_transforms: [],
+            enabled: true,
+            is_builtin: true,
+          },
+        ],
+        connectors: [
+          { id: 'local_files', name: 'Local Files (CSV / Parquet / JSON)', description: 'Drop spreadsheets or JSON directly into a project.', status: 'ready', status_label: 'Ready', config_hint: '' },
+          { id: 'web_rss', name: 'Web & RSS Monitors', description: 'Track public web pages and RSS/Atom feeds.', status: 'ready', status_label: 'Ready', config_hint: '' },
+          { id: 'dlt_connectors', name: 'dlt Connectors (Postgres, REST, GitHub, Stripe)', description: 'Incremental pipelines into Silver Parquet tables.', status: 'optional', status_label: 'Optional profile', config_hint: '' },
+        ],
+        mcp_servers: [{ name: 'crm_readonly', url: '', allowed_tools: ['lookup_account'], discovered_tools: ['mcp_crm_readonly_lookup_account'], enabled: true }],
+        actions: [
+          { id: 'workflows', name: 'n8n / Windmill Workflows', description: 'Trigger signed downstream webhooks after human approval.', configured: false, requires_approval: true, config_hint: '' },
+          { id: 'notifications', name: 'Apprise Notifications', description: 'Send alerts once approved.', configured: true, requires_approval: true, config_hint: '' },
+        ],
+      }),
+    }),
+  )
+  await page.reload()
+  await expect(page.getByTestId('extensions-open')).toBeVisible()
+  await page.getByTestId('extensions-open').click()
+  await expect(page.getByText('crm_readonly', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('mcp-test-form')).toHaveCount(0)
+  await shot(page, 'extensions-analyst-lockout.png')
+  await page.getByTestId('sheet-close').click()
+  await page.unroute('**/v1/auth/me*')
+  await page.unroute('**/v1/extensions')
+  await page.reload()
+  await expect(page.getByTestId('stage-mode-ontology')).toBeVisible()
 
   // v1.1 Focal Radial Ontology Explorer (seeded via route mock because mock LLM skips auto-extraction)
   const ts = '2026-12-25T10:00:00Z'

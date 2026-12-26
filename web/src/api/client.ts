@@ -21,6 +21,9 @@ import type {
 } from './reportTypes'
 import type {
   ApprovalRequest,
+  AuditEvent,
+  AuthMe,
+  BudgetStatus,
   Dataset,
   DatasetPreview,
   Decision,
@@ -43,6 +46,7 @@ import type {
   SourceDigest,
   StarterState,
   Thread,
+  UsageSummary,
   ViewSpec,
   Watch,
   WatchCreate,
@@ -315,6 +319,34 @@ export const api = {
     request<ResearchPack>('POST', '/v1/extensions/packs', body),
   testMcpServer: (body: McpTestRequest) =>
     request<McpTestResponse>('POST', '/v1/extensions/mcp/test', body),
+  authMe: (projectId?: string) => request<AuthMe>('GET', scoped('/v1/auth/me', projectId)),
+  projectUsage: (projectId: string, month?: string) => {
+    const qs = month ? `?month=${encodeURIComponent(month)}` : ''
+    return request<BudgetStatus>('GET', `${projectPath(projectId)}/usage${qs}`)
+  },
+  adminAudit: (params?: { action?: string; actorId?: string; projectId?: string; limit?: number }) => {
+    const qs = new URLSearchParams()
+    if (params?.action) qs.set('action', params.action)
+    if (params?.actorId) qs.set('actor_id', params.actorId)
+    if (params?.projectId) qs.set('project_id', params.projectId)
+    if (params?.limit) qs.set('limit', String(params.limit))
+    const suffix = qs.toString()
+    return request<AuditEvent[]>('GET', `/v1/admin/audit${suffix ? `?${suffix}` : ''}`)
+  },
+  adminAuditExport: async (format: 'jsonl' | 'csv', limit = 500): Promise<string> => {
+    const response = await fetch(`/v1/admin/audit?format=${format}&limit=${limit}`, {
+      headers: headers(),
+    })
+    if (!response.ok) throw new ApiError(response.status, response.statusText)
+    return await response.text()
+  },
+  adminUsage: (month?: string, projectId?: string) => {
+    const qs = new URLSearchParams()
+    if (month) qs.set('month', month)
+    if (projectId) qs.set('project_id', projectId)
+    const suffix = qs.toString()
+    return request<UsageSummary>('GET', `/v1/admin/usage${suffix ? `?${suffix}` : ''}`)
+  },
 }
 
 /** Split an SSE byte stream into complete `data:` payloads; returns the unconsumed remainder. */

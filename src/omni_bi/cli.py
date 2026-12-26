@@ -626,8 +626,28 @@ def backup(
 ) -> None:
     """Create an atomic `.tar.zst` backup (SQLite online backup + Silver Parquet + Bronze blobs)."""
     from omni_bi.backup import create_backup
+    from omni_bi.security.audit import record_audit_event
+    from omni_bi.store.sqlite_store import SQLiteStore
 
-    archive = create_backup(get_settings().data_dir, out)
+    settings = get_settings()
+    archive = create_backup(settings.data_dir, out)
+    if settings.sqlite_path.is_file():
+        async def _audit() -> None:
+            store = SQLiteStore(settings.sqlite_path, embedding_dim=settings.embedding_dim)
+            try:
+                await record_audit_event(
+                    store,
+                    action="backup.created",
+                    actor_id="cli",
+                    actor_role="admin",
+                    target_type="backup",
+                    target_id=archive.name,
+                    details={"archive": archive.name},
+                )
+            finally:
+                await store.close()
+
+        asyncio.run(_audit())
     typer.echo(f"wrote {archive}")
 
 
@@ -702,6 +722,199 @@ def semantic_export(
 
     path.write_text(asyncio.run(_run()))
     typer.echo(f"wrote {path}")
+
+
+_VALID_ROLES = ("viewer", "analyst", "approver", "admin")
+
+
+def _validate_role(role: str) -> str:
+    normalized = role.strip().lower()
+    if normalized not in _VALID_ROLES:
+        typer.echo(f"invalid role {role!r}; expected one of: {', '.join(_VALID_ROLES)}", err=True)
+        raise typer.Exit(1)
+    return normalized
+
+
+admin_app = typer.Typer(
+    help="Manage local users, roles, project token budgets, and audit logs.",
+    no_args_is_help=True,
+)
+app.add_typer(admin_app, name="admin")
+
+
+@admin_app.command("create-user")
+def admin_create_user(
+    email: Annotated[str, typer.Option("--email", help="User email address")],
+    role: Annotated[str, typer.Option("--role", help="Role: viewer | analyst | approver | admin")],
+    password: Annotated[
+        str | None,
+        typer.Option(
+            "--password",
+            help="Password (avoid in shared shells; prefer interactive prompt or --password-stdin)",
+        ),
+    ] = None,
+    password_stdin: Annotated[
+        bool,
+        typer.Option("--password-stdin", help="Read password from stdin"),
+    ] = False,
+) -> None:
+    """Create a local user account with an Argon2id password hash and log an audit event."""
+    import sys
+
+    from omni_bi.security.audit import record_audit_event
+    from omni_bi.security.auth import hash_password
+    from omni_bi.store.sqlite_store import SQLiteStore
+
+    chosen_role = _validate_role(role)
+    if password is not None and password_stdin:
+        typer.echo("pass either --password or --password-stdin, not both", err=True)
+        raise typer.Exit(1)
+    if password_stdin:
+        raw_password = sys.stdin.read().rstrip("\r\n")
+    elif password is not None:
+        raw_password = password
+    else:
+        raw_password = typer.prompt("Password", hide_input=True, confirmation_prompt=True)
+    if not raw_password:
+        typer.echo("password cannot be empty", err=True)
+        raise typer.Exit(1)
+
+    pw_hash = hash_password(raw_password)
+    settings = get_settings()
+    settings.ensure_dirs()
+
+    async def _run() -> dict[str, object]:
+        store = SQLiteStore(settings.sqlite_path, embedding_dim=settings.embedding_dim)
+        try:
+            user = await store.create_local_user(email, pw_hash, chosen_role)
+            await record_audit_event(
+                store,
+                action="user.role_changed",
+                actor_id="cli",
+                actor_role="admin",
+                target_type="user",
+                target_id=str(user["user_id"]),
+                details={"email": user["email"], "role": chosen_role, "op": "create"},
+            )
+            return user
+        finally:
+            await store.close()
+
+    try:
+        user = asyncio.run(_run())
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"created user {user['email']} ({user['user_id']}) with role={user['role']}")
+
+
+@admin_app.command("set-role")
+def admin_set_role(
+    email: Annotated[str, typer.Option("--email", help="User email address")],
+    role: Annotated[str, typer.Option("--role", help="Role: viewer | analyst | approver | admin")],
+) -> None:
+    """Update a local user's role and record an audit event."""
+    from omni_bi.security.audit import record_audit_event
+    from omni_bi.store.sqlite_store import SQLiteStore
+
+    chosen_role = _validate_role(role)
+    settings = get_settings()
+    settings.ensure_dirs()
+
+    async def _run() -> dict[str, object] | None:
+        store = SQLiteStore(settings.sqlite_path, embedding_dim=settings.embedding_dim)
+        try:
+            updated = await store.set_local_user_role(email, chosen_role)
+            if updated is not None:
+                await record_audit_event(
+                    store,
+                    action="user.role_changed",
+                    actor_id="cli",
+                    actor_role="admin",
+                    target_type="user",
+                    target_id=str(updated["user_id"]),
+                    details={"email": updated["email"], "role": chosen_role, "op": "set_role"},
+                )
+            return updated
+        finally:
+            await store.close()
+
+    updated = asyncio.run(_run())
+    if updated is None:
+        typer.echo(f"user {email!r} not found", err=True)
+        raise typer.Exit(1)
+    typer.echo(f"updated {updated['email']} role={updated['role']}")
+
+
+@admin_app.command("set-budget")
+def admin_set_budget(
+    project: Annotated[str, typer.Option("--project", help="Project ID (e.g. prj_default)")],
+    tokens: Annotated[
+        int, typer.Option("--tokens", min=0, help="Monthly LLM token cap (0 = unlimited)")
+    ],
+) -> None:
+    """Set a project's hard monthly LLM token cap and record an audit event."""
+    from omni_bi.security.audit import record_audit_event
+    from omni_bi.store.sqlite_store import SQLiteStore
+
+    settings = get_settings()
+    settings.ensure_dirs()
+
+    async def _run() -> bool:
+        store = SQLiteStore(settings.sqlite_path, embedding_dim=settings.embedding_dim)
+        try:
+            ok = await store.set_project_monthly_budget(project, tokens)
+            if ok:
+                await record_audit_event(
+                    store,
+                    action="config.updated",
+                    actor_id="cli",
+                    actor_role="admin",
+                    target_type="project_budget",
+                    target_id=project,
+                    project_id=project,
+                    details={"monthly_token_budget": tokens},
+                )
+            return ok
+        finally:
+            await store.close()
+
+    if not asyncio.run(_run()):
+        typer.echo(f"project {project!r} not found", err=True)
+        raise typer.Exit(1)
+    label = "unlimited" if tokens == 0 else f"{tokens:,} tokens/month"
+    typer.echo(f"set budget for {project}: {label}")
+
+
+@admin_app.command("export-audit")
+def admin_export_audit(
+    out: Annotated[Path, typer.Option("--out", help="Output file path (e.g. audit.jsonl)")],
+    fmt: Annotated[
+        Literal["jsonl", "csv"], typer.Option("--format", help="Output format: jsonl or csv")
+    ] = "jsonl",
+    limit: Annotated[
+        int, typer.Option("--limit", min=1, max=1000, help="Maximum audit events to export")
+    ] = 1000,
+) -> None:
+    """Export append-only security and governance audit events."""
+    from omni_bi.security.audit import AuditEvent, format_audit_csv, format_audit_jsonl
+    from omni_bi.store.sqlite_store import SQLiteStore
+
+    settings = get_settings()
+    settings.ensure_dirs()
+
+    async def _run() -> list[AuditEvent]:
+        store = SQLiteStore(settings.sqlite_path, embedding_dim=settings.embedding_dim)
+        try:
+            return await store.list_audit_events(limit=limit)
+        finally:
+            await store.close()
+
+    events = asyncio.run(_run())
+    out.parent.mkdir(parents=True, exist_ok=True)
+    rendered = format_audit_csv(events) if fmt == "csv" else format_audit_jsonl(events)
+    out.write_text(rendered, encoding="utf-8")
+    typer.echo(f"exported {len(events)} audit event(s) to {out}")
 
 
 if __name__ == "__main__":

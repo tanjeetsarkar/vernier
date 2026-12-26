@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from collections.abc import Sequence
 from datetime import datetime
 
@@ -18,6 +19,7 @@ from omni_bi.ontology.resolver import (
 )
 from omni_bi.ontology.schema import ExtractedTriple, OntologyEdge, OntologyNode
 from omni_bi.plugins.packs import BUILTIN_PACKS, ResearchPack
+from omni_bi.telemetry_usage import record_scoped_llm_usage
 
 log = logging.getLogger(__name__)
 
@@ -74,12 +76,23 @@ async def extract_triples_from_text(
         {"role": "user", "content": snippet},
     ]
     try:
+        started = time.monotonic()
         response = await chat_with_options(
             llm,
             messages,
             [],
             temperature=0.0,
             response_format={"type": "json_object"},
+            tier="fast",
+        )
+        fast_model = getattr(llm, "fast_model", None) or llm.model
+        await record_scoped_llm_usage(
+            model=str(fast_model),
+            tier="fast",
+            prompt_tokens=response.prompt_tokens,
+            completion_tokens=response.completion_tokens,
+            latency_ms=int((time.monotonic() - started) * 1000),
+            metadata={"purpose": "ontology_extract"},
         )
         if not response.content:
             return []

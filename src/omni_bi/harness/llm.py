@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import logging
 import math
 import re
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
@@ -26,6 +27,7 @@ log = logging.getLogger(__name__)
 Message = dict[str, Any]
 DEFAULT_CHAT_TEMPERATURE = 0.2
 STRUCTURED_TEMPERATURE = 0.1
+ModelTier = Literal["primary", "fast"]
 _OPEN_TAG_PATTERN = r"<(think|reasoning|thought)(?=[\s>])[^>]*(?<!/)>"
 _TAG_PATTERN = rf"{_OPEN_TAG_PATTERN}|</(think|reasoning|thought)\s*>"
 _REASONING_TAG_RE = re.compile(_TAG_PATTERN, re.IGNORECASE)
@@ -306,10 +308,12 @@ class OpenAILLMClient:
         embedding_api_key: str | None = None,
         expected_embedding_dim: int | None = None,
         temperature: float | None = DEFAULT_CHAT_TEMPERATURE,
+        fast_model: str | None = None,
     ) -> None:
         from openai import AsyncOpenAI
 
         self.model = model
+        self.fast_model = (fast_model or model).strip() or model
         self.embedding_model = embedding_model
         self._expected_embedding_dim = expected_embedding_dim
         self._default_temperature = temperature
@@ -330,6 +334,10 @@ class OpenAILLMClient:
         else:
             self._embed_client = self._client
 
+    def model_for_tier(self, tier: ModelTier = "primary") -> str:
+        """Select the configured primary or fast model name for a completion tier."""
+        return self.fast_model if tier == "fast" else self.model
+
     async def chat(
         self,
         messages: list[Message],
@@ -337,10 +345,11 @@ class OpenAILLMClient:
         *,
         temperature: float | None = None,
         response_format: dict[str, Any] | None = None,
+        tier: ModelTier = "primary",
     ) -> ChatResponse:
         import openai
 
-        kwargs: dict[str, Any] = {"model": self.model, "messages": messages}
+        kwargs: dict[str, Any] = {"model": self.model_for_tier(tier), "messages": messages}
         temp = self._default_temperature if temperature is None else temperature
         if temp is not None:
             kwargs["temperature"] = temp
@@ -404,6 +413,16 @@ class OpenAILLMClient:
         return vectors
 
 
+def _accepts_tier(fn: Any) -> bool:
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return "tier" in params or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+    )
+
+
 async def chat_with_options(
     llm: LLMClient,
     messages: list[Message],
@@ -411,12 +430,26 @@ async def chat_with_options(
     *,
     temperature: float | None = None,
     response_format: dict[str, Any] | None = None,
+    tier: ModelTier = "primary",
 ) -> ChatResponse:
-    """Call `llm.chat`, forwarding optional decoding hints when the client supports them."""
+    """Call `llm.chat`, forwarding optional decoding hints and model tier when supported."""
     if isinstance(llm, OpenAILLMClient):
+        if _accepts_tier(llm.chat):
+            return await llm.chat(
+                messages,
+                tools,
+                temperature=temperature,
+                response_format=response_format,
+                tier=tier,
+            )
         return await llm.chat(
-            messages, tools, temperature=temperature, response_format=response_format
+            messages,
+            tools,
+            temperature=temperature,
+            response_format=response_format,
         )
+    if isinstance(llm, MockLLMClient) and _accepts_tier(llm.chat):
+        return await llm.chat(messages, tools, tier=tier)
     return await llm.chat(messages, tools)
 
 
@@ -443,22 +476,51 @@ class MockLLMClient:
         responder: Responder | None = None,
         embedding_dim: int = 768,
         delay_ms: int = 0,
+        model: str = "mock",
+        fast_model: str | None = None,
     ) -> None:
+        self.model = model
+        self.fast_model = (fast_model or model).strip() or model
         self.script = list(script or [])
         self.responder = responder
         self.delay_ms = delay_ms
         self.embedder = HashingEmbedder(embedding_dim)
         self.calls: list[tuple[list[Message], list[dict[str, Any]]]] = []
+        self.recorded_tiers: list[tuple[ModelTier, str]] = []
+
+    def model_for_tier(self, tier: ModelTier = "primary") -> str:
+        return self.fast_model if tier == "fast" else self.model
 
     @classmethod
-    def from_file(cls, path: Path, *, embedding_dim: int, delay_ms: int = 0) -> MockLLMClient:
+    def from_file(
+        cls,
+        path: Path,
+        *,
+        embedding_dim: int,
+        delay_ms: int = 0,
+        model: str = "mock",
+        fast_model: str | None = None,
+    ) -> MockLLMClient:
         turns = [MockTurn.model_validate(t) for t in json.loads(path.read_text())]
-        return cls(turns, embedding_dim=embedding_dim, delay_ms=delay_ms)
+        return cls(
+            turns,
+            embedding_dim=embedding_dim,
+            delay_ms=delay_ms,
+            model=model,
+            fast_model=fast_model,
+        )
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return await self.embedder.embed(texts)
 
-    async def chat(self, messages: list[Message], tools: list[dict[str, Any]]) -> ChatResponse:
+    async def chat(
+        self,
+        messages: list[Message],
+        tools: list[dict[str, Any]],
+        *,
+        tier: ModelTier = "primary",
+    ) -> ChatResponse:
+        self.recorded_tiers.append((tier, self.model_for_tier(tier)))
         self.calls.append((json.loads(json.dumps(messages, default=str)), tools))
         if self.responder is not None:
             return self.responder(messages, tools)

@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from omni_bi.api.deps import ServicesDep
 from omni_bi.config import McpServerConfig
 from omni_bi.plugins.mcp_adapter import McpClient, McpError
 from omni_bi.plugins.packs import ResearchPack
+from omni_bi.security.audit import record_audit_event
+from omni_bi.security.auth import AuthPrincipal, get_current_principal
+from omni_bi.security.rbac import require_extension_permission, resolve_effective_role
 
 router = APIRouter(tags=["extensions"])
 
@@ -132,9 +135,14 @@ def _clean_list(values: list[str]) -> list[str]:
 
 
 @router.get("/extensions", response_model=ExtensionsCatalogResponse)
-async def list_extensions(services: ServicesDep) -> ExtensionsCatalogResponse:
+async def list_extensions(
+    request: Request,
+    services: ServicesDep,
+    principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
+) -> ExtensionsCatalogResponse:
     settings = services.settings
     registry = services.registry
+    is_admin = (await resolve_effective_role(request, principal)) == "admin"
     packs = await services.store.list_research_packs()
 
     dlt_available = "dlt_connector" in registry.ingestors
@@ -155,7 +163,11 @@ async def list_extensions(services: ServicesDep) -> ExtensionsCatalogResponse:
             description="Track public web pages, articles, and RSS/Atom feeds with automatic deduplication.",
             status="ready" if web_ready else "not_configured",
             status_label="Ready" if web_ready else "Search not configured",
-            config_hint="" if web_ready else "Set WEB_SEARCH_PROVIDER and URL/API key to enable search discovery.",
+            config_hint=(
+                ""
+                if (web_ready or not is_admin)
+                else "Set WEB_SEARCH_PROVIDER and URL/API key to enable search discovery."
+            ),
         ),
         ExtensionConnector(
             id="dlt_connectors",
@@ -163,7 +175,11 @@ async def list_extensions(services: ServicesDep) -> ExtensionsCatalogResponse:
             description="Incremental pipelines that validate and promote external data into Silver Parquet tables.",
             status="ready" if dlt_available else "optional",
             status_label="Ready" if dlt_available else "Optional profile",
-            config_hint="Configure source credentials via encrypted secret overrides or environment settings.",
+            config_hint=(
+                "Configure source credentials via encrypted secret overrides or environment settings."
+                if is_admin
+                else ""
+            ),
         ),
         ExtensionConnector(
             id="docling_parser",
@@ -171,7 +187,11 @@ async def list_extensions(services: ServicesDep) -> ExtensionsCatalogResponse:
             description="Extracts tables and structured sections from PDF and Office documents (with local pypdf/DOCX fallback).",
             status="ready" if docling_ready else "optional",
             status_label="Connected" if docling_ready else "Local fallback",
-            config_hint="" if docling_ready else "Set DOCLING_URL for full Docling Serve layout parsing.",
+            config_hint=(
+                ""
+                if (docling_ready or not is_admin)
+                else "Set DOCLING_URL for full Docling Serve layout parsing."
+            ),
         ),
     ]
 
@@ -183,7 +203,7 @@ async def list_extensions(services: ServicesDep) -> ExtensionsCatalogResponse:
     mcp_servers = [
         ExtensionMcpServer(
             name=server.name,
-            url=server.url,
+            url=server.url if is_admin else "",
             allowed_tools=list(server.allowed_tools),
             discovered_tools=[
                 name
@@ -206,7 +226,11 @@ async def list_extensions(services: ServicesDep) -> ExtensionsCatalogResponse:
             description="Trigger signed downstream automation webhooks after explicit human approval.",
             configured=workflow_ready,
             requires_approval=True,
-            config_hint="" if workflow_ready else "Set WORKFLOW_WEBHOOK_URL and WORKFLOW_WEBHOOK_SECRET.",
+            config_hint=(
+                ""
+                if (workflow_ready or not is_admin)
+                else "Set WORKFLOW_WEBHOOK_URL and WORKFLOW_WEBHOOK_SECRET."
+            ),
         ),
         ExtensionAction(
             id="notifications",
@@ -214,7 +238,11 @@ async def list_extensions(services: ServicesDep) -> ExtensionsCatalogResponse:
             description="Send alerts to Slack, Email, Discord, or Telegram once approved.",
             configured=apprise_ready,
             requires_approval=True,
-            config_hint="" if apprise_ready else "Set APPRISE_URLS to enable outbound alerts.",
+            config_hint=(
+                ""
+                if (apprise_ready or not is_admin)
+                else "Set APPRISE_URLS to enable outbound alerts."
+            ),
         ),
         ExtensionAction(
             id="report_exports",
@@ -233,7 +261,11 @@ async def list_extensions(services: ServicesDep) -> ExtensionsCatalogResponse:
     )
 
 
-@router.put("/extensions/packs/{pack_id}", response_model=ResearchPack)
+@router.put(
+    "/extensions/packs/{pack_id}",
+    response_model=ResearchPack,
+    dependencies=[Depends(require_extension_permission("packs"))],
+)
 async def update_research_pack(
     pack_id: str, body: PackUpdateRequest, services: ServicesDep
 ) -> ResearchPack:
@@ -268,7 +300,12 @@ async def update_research_pack(
     return await services.store.upsert_research_pack(updated)
 
 
-@router.post("/extensions/packs", response_model=ResearchPack, status_code=201)
+@router.post(
+    "/extensions/packs",
+    response_model=ResearchPack,
+    status_code=201,
+    dependencies=[Depends(require_extension_permission("packs"))],
+)
 async def create_research_pack(
     body: PackCreateRequest, services: ServicesDep
 ) -> ResearchPack:
@@ -299,7 +336,11 @@ async def create_research_pack(
 
 
 @router.post("/extensions/mcp/test", response_model=McpTestResponse)
-async def test_mcp_server(body: McpTestRequest) -> McpTestResponse:
+async def test_mcp_server(
+    body: McpTestRequest,
+    services: ServicesDep,
+    principal: Annotated[AuthPrincipal, Depends(require_extension_permission("mcp"))],
+) -> McpTestResponse:
     parsed = urlparse(body.url.strip())
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise HTTPException(422, "MCP server URL must use http:// or https:// with a valid host")
@@ -344,4 +385,14 @@ async def test_mcp_server(body: McpTestRequest) -> McpTestResponse:
                 allowed=allowed,
             )
         )
+    await record_audit_event(
+        services.store,
+        action="mcp.registered",
+        actor_id=principal.subject,
+        actor_role=principal.role,
+        target_type="mcp_server",
+        target_id=clean_name,
+        outcome="ok",
+        details={"probe_only": True, "tool_count": len(discovered)},
+    )
     return McpTestResponse(ok=True, server=clean_name, tools=discovered)

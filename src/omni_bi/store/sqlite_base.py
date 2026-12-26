@@ -18,7 +18,19 @@ from omni_bi.store.sqlite_project_schema import migrate_projects
 
 T = TypeVar("T")
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
+
+V1_2_ADMIN_USERS_STATEMENTS: tuple[str, ...] = (
+    """CREATE TABLE IF NOT EXISTS local_users (
+        user_id TEXT PRIMARY KEY,
+        email TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL,
+        disabled INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+)
 
 V1_2_SESSION_AND_GOVERNANCE_STATEMENTS: tuple[str, ...] = (
     """CREATE TABLE IF NOT EXISTS audit_events (
@@ -407,6 +419,14 @@ class SQLiteBase:
                 )
                 WHERE last_active_thread_id IS NULL"""
             )
+        if version < 11:
+            existing_proj_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(projects)")
+            }
+            if "monthly_token_budget" not in existing_proj_cols:
+                conn.execute("ALTER TABLE projects ADD COLUMN monthly_token_budget INTEGER")
+            for statement in V1_2_ADMIN_USERS_STATEMENTS:
+                conn.execute(statement)
         conn.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
             (str(SCHEMA_VERSION),),

@@ -307,15 +307,18 @@ class Services:
 
 
 def build_llm(settings: Settings) -> LLMClient:
+    fast_model = settings.modular.llm.models.fast.strip() or settings.llm_model
     if settings.llm_provider == "mock":
         if settings.omni_mock_script:
             return MockLLMClient.from_file(
                 settings.omni_mock_script,
                 embedding_dim=settings.embedding_dim,
                 delay_ms=settings.omni_mock_delay_ms,
+                fast_model=fast_model if settings.modular.llm.models.fast.strip() else "mock",
             )
         return MockLLMClient(
-            embedding_dim=settings.embedding_dim, delay_ms=settings.omni_mock_delay_ms
+            embedding_dim=settings.embedding_dim,
+            delay_ms=settings.omni_mock_delay_ms,
         )
 
     base_url = settings.llm_base_url
@@ -348,6 +351,7 @@ def build_llm(settings: Settings) -> LLMClient:
         embedding_base_url=embedding_base_url,
         embedding_api_key=embedding_api_key,
         expected_embedding_dim=expected_embedding_dim,
+        fast_model=fast_model,
     )
 
 

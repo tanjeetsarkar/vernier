@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { apiKey } from '../api/client'
-import { DEFAULT_PROJECT_ID, type ProjectPatch, type ProjectSummary, type WorkspaceStatus } from '../api/types'
+import {
+  DEFAULT_PROJECT_ID,
+  type AuthMe,
+  type BudgetStatus,
+  type ProjectPatch,
+  type ProjectSummary,
+  type WorkspaceStatus,
+} from '../api/types'
 import type { Theme } from '../lib/useTheme'
 import { VernierLogo } from './VernierLogo'
 
@@ -28,6 +35,9 @@ interface Props {
   onCreateProject: () => void
   onPatchProject: (id: string, patch: ProjectPatch) => Promise<boolean>
   onOpenExtensions: () => void
+  onOpenAdmin?: () => void
+  principal?: AuthMe | null
+  budget?: BudgetStatus | null
   destination: Destination
   onNavigate: (destination: Destination) => void
   pendingApprovals: number
@@ -51,6 +61,9 @@ export function WorkspaceBar({
   onCreateProject,
   onPatchProject,
   onOpenExtensions,
+  onOpenAdmin,
+  principal = null,
+  budget = null,
   destination,
   onNavigate,
   pendingApprovals,
@@ -65,6 +78,8 @@ export function WorkspaceBar({
     setRenamingDraft(value === null ? null : { projectId, value })
   const menuRef = useRef<HTMLDivElement>(null)
   const project = projects.find((p) => p.id === projectId)
+  const isAdmin = principal?.role === 'admin'
+  const showApiKeyInput = principal === null || isAdmin
   const web = status?.settings.web_search_enabled ?? false
   const webHint = !status
     ? ''
@@ -139,6 +154,18 @@ export function WorkspaceBar({
         {(error || projectError) && (
           <span role="alert" className="hidden max-w-44 truncate text-danger sm:inline" title={error ?? projectError ?? undefined}>
             {error ?? projectError}
+          </span>
+        )}
+
+        {budget && (budget.warn || budget.exceeded) && (
+          <span
+            data-testid="budget-warning-pill"
+            className={`hidden shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold sm:inline ${
+              budget.exceeded ? 'bg-danger-soft text-danger' : 'bg-warn-soft text-warn'
+            }`}
+            title={`${budget.tokens_used.toLocaleString()} / ${budget.monthly_token_budget.toLocaleString()} tokens (${budget.month})`}
+          >
+            {budget.exceeded ? 'Budget reached' : `${Math.round(budget.percent_used)}% budget`}
           </span>
         )}
 
@@ -226,13 +253,22 @@ export function WorkspaceBar({
                 </p>
               )}
 
-              {status && (
-                <div className="border-b border-border pb-2 text-ink-subtle">
+              {status && isAdmin && (
+                <div className="border-b border-border pb-2 text-ink-subtle" data-testid="admin-model-info">
                   <div className="font-medium text-ink-muted">Precision Visual Intelligence</div>
                   <div className="mt-0.5 font-mono text-[11px]">
                     {status.llm_provider}/{status.llm_model}
                     {status.mcp_enabled ? ' · MCP' : ''}
                   </div>
+                </div>
+              )}
+
+              {principal && (
+                <div className="flex items-center justify-between border-b border-border pb-2 text-[11px] text-ink-muted" data-testid="user-role-badge">
+                  <span className="truncate">{principal.email ?? principal.user_id}</span>
+                  <span className="rounded-full bg-surface-subtle px-2 py-0.5 font-medium capitalize text-ink">
+                    {principal.role}
+                  </span>
                 </div>
               )}
 
@@ -301,23 +337,32 @@ export function WorkspaceBar({
               )}
 
               <div className="space-y-2 border-b border-border pb-2">
-                <label className="flex cursor-pointer items-start gap-2 text-ink-muted" title={webHint}>
-                  <input
-                    type="checkbox"
-                    checked={web}
-                    disabled={!status || webBusy}
-                    data-testid="web-toggle"
-                    className="mt-0.5 accent-brand"
-                    onChange={(e) => onToggleWeb(e.target.checked)}
-                  />
-                  <span>
-                    Allow public web search
-                    {status && web && !status.web_search_effective && (
-                      <span className="ml-1 text-warn">(no provider)</span>
-                    )}
-                    {webHint && <span className="block text-[11px] text-ink-subtle">{webHint}</span>}
-                  </span>
-                </label>
+                {isAdmin ? (
+                  <label className="flex cursor-pointer items-start gap-2 text-ink-muted" title={webHint}>
+                    <input
+                      type="checkbox"
+                      checked={web}
+                      disabled={!status || webBusy}
+                      data-testid="web-toggle"
+                      className="mt-0.5 accent-brand"
+                      onChange={(e) => onToggleWeb(e.target.checked)}
+                    />
+                    <span>
+                      Allow public web search
+                      {status && web && !status.web_search_effective && (
+                        <span className="ml-1 text-warn">(no provider)</span>
+                      )}
+                      {webHint && <span className="block text-[11px] text-ink-subtle">{webHint}</span>}
+                    </span>
+                  </label>
+                ) : (
+                  <div className="flex items-center justify-between text-ink-muted" data-testid="web-policy-readonly">
+                    <span>Public web search</span>
+                    <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-[10px] font-medium text-ink-subtle">
+                      {web ? 'Enabled by Admin' : 'Managed by Admin'}
+                    </span>
+                  </div>
+                )}
 
                 <button
                   type="button"
@@ -330,32 +375,52 @@ export function WorkspaceBar({
                 </button>
               </div>
 
-              <form
-                className="space-y-1.5"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  apiKey.set(key)
-                  setMenuOpen(false)
-                  onKeySaved()
-                }}
-              >
-                <label className="block text-[11px] font-medium text-ink-subtle" htmlFor="vernier-api-key">
-                  API key (optional)
-                </label>
-                <div className="flex gap-1.5">
-                  <input
-                    id="vernier-api-key"
-                    type="password"
-                    className="min-w-0 flex-1 rounded-[var(--radius-control)] border border-border bg-canvas px-2 py-1 text-ink"
-                    value={key}
-                    onChange={(e) => setKey(e.target.value)}
-                    placeholder="OMNI_API_KEY"
-                  />
-                  <button className="rounded-[var(--radius-control)] bg-brand px-2.5 py-1 font-medium text-white hover:bg-brand-hover">
-                    Save
+              {isAdmin && onOpenAdmin && (
+                <div className="space-y-1.5 border-b border-border pb-2" data-testid="settings-admin-section">
+                  <div className="text-[11px] font-semibold text-ink-subtle">Admin</div>
+                  <button
+                    type="button"
+                    data-testid="admin-panel-open"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      onOpenAdmin()
+                    }}
+                    className="flex w-full items-center justify-between rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1.5 text-left font-medium text-ink hover:border-brand hover:text-brand"
+                  >
+                    <span>Users, Budgets &amp; Audit Log</span>
+                    <span aria-hidden>→</span>
                   </button>
                 </div>
-              </form>
+              )}
+
+              {showApiKeyInput && (
+                <form
+                  className="space-y-1.5"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    apiKey.set(key)
+                    setMenuOpen(false)
+                    onKeySaved()
+                  }}
+                >
+                  <label className="block text-[11px] font-medium text-ink-subtle" htmlFor="vernier-api-key">
+                    API key (optional)
+                  </label>
+                  <div className="flex gap-1.5">
+                    <input
+                      id="vernier-api-key"
+                      type="password"
+                      className="min-w-0 flex-1 rounded-[var(--radius-control)] border border-border bg-canvas px-2 py-1 text-ink"
+                      value={key}
+                      onChange={(e) => setKey(e.target.value)}
+                      placeholder="OMNI_API_KEY"
+                    />
+                    <button className="rounded-[var(--radius-control)] bg-brand px-2.5 py-1 font-medium text-white hover:bg-brand-hover">
+                      Save
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           )}
         </div>
