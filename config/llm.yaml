@@ -1,10 +1,10 @@
 # Dual-model routing, budgets & timeouts (Admin Only)
 models:
-  primary: "qwen2.5:3b"          # Planning & Living Report synthesis (e.g. "openai/gpt-4o-mini")
-  fast: "qwen2.5:3b"             # Ontology triples & thread compression (~60% cost savings)
+  primary: "openrouter/free"          # Planning & Living Report synthesis (e.g. "openai/gpt-4o-mini")
+  fast: "openrouter/free"             # Ontology triples & thread compression (~60% cost savings)
   embedding: "nomic-embed-text"  # Vector search indexing
 budgets:
   default_project_monthly_tokens: 2000000  # Impact: Enforced in M14 when project hits monthly cap
   warn_at_percent: 80                      # Impact: Shows amber budget warning pill
 timeouts:
-  llm_seconds: 120
+  llm_seconds: 12000
