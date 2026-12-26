@@ -2,19 +2,24 @@ import { useCallback, useRef, useState } from 'react'
 
 import { api } from '../api/client'
 import type { Playbook } from '../api/learningTypes'
-import type { Run, Thread } from '../api/types'
+import type { Run } from '../api/types'
 
 export interface RunEntry {
   id: string
   prompt: string
+  threadId?: string
 }
 
 export function useProjectThread(projectId: string, onStarted: (run: RunEntry) => void) {
-  const thread = useRef<Thread | null>(null)
+  const threadIdRef = useRef<string | null>(null)
   const [prompt, setPrompt] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const pending = useRef(false)
+
+  const setThreadId = useCallback((id: string | null) => {
+    threadIdRef.current = id
+  }, [])
 
   const start = useCallback(async (title: string, launch: (threadId: string) => Promise<Run>) => {
     if (pending.current) throw new Error('Wait for the current run to start, then try again.')
@@ -22,10 +27,10 @@ export function useProjectThread(projectId: string, onStarted: (run: RunEntry) =
     setBusy(true)
     setError(null)
     try {
-      const current = thread.current ?? await api.createThread(title.slice(0, 120), projectId)
-      thread.current = current
-      const run = await launch(current.id)
-      onStarted({ id: run.id, prompt: run.prompt || title })
+      const currentId = threadIdRef.current ?? (await api.createThread(title.slice(0, 120), projectId)).id
+      threadIdRef.current = currentId
+      const run = await launch(currentId)
+      onStarted({ id: run.id, prompt: run.prompt || title, threadId: currentId })
     } finally {
       pending.current = false
       setBusy(false)
@@ -48,5 +53,5 @@ export function useProjectThread(projectId: string, onStarted: (run: RunEntry) =
     [start, projectId],
   )
 
-  return { prompt, setPrompt, busy, error, ask, runPlaybook }
+  return { prompt, setPrompt, busy, error, ask, runPlaybook, setThreadId }
 }

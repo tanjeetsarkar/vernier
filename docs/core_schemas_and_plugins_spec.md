@@ -599,6 +599,7 @@ CREATE TABLE IF NOT EXISTS source_digests (
 | :--- | :--- |
 | `GET /v1/projects`, `POST /v1/projects` | List projects (`status=active` or `status=archived`), or create immediately with an optional `name`. |
 | `GET /v1/projects/{id}`, `PATCH /v1/projects/{id}` | Read project details, rename, toggle Global Knowledge, edit the brief, archive, or restore. |
+| `GET /v1/projects/{project_id}/state`, `PATCH /v1/projects/{project_id}/state` | Hydrate or update project session continuity state (`active_thread_id`, `stage_mode`, latest `report`, active thread `messages`, `ontology_node_count`). |
 | `POST /v1/projects/{id}/sources` | Link `{source_id}` to a project without copying or re-ingesting evidence. |
 | `GET /v1/datasets`, `GET /v1/datasets/{id}`, `GET /v1/datasets/{id}/preview?limit=` | List/get dataset profiles, or return a bounded read-only sample (`1–500` rows) from the active Silver Parquet snapshot. |
 | `DELETE /v1/projects/{id}/sources/{source_id}` | Unlink from the project; leave the canonical source intact. |
@@ -685,3 +686,9 @@ SQLite schema 6 retains the existing `adaptations` log and adds `project_memory`
 
 - `tests/integration/test_v03_investigation_learning.py` runs in a fresh temporary workspace with a scripted model, fixture HTTP responses, and a stubbed ExifTool invocation. It verifies automatic naming, CSV and news ingestion, a paywall clip with matching provenance, transform jobs, contradictory evidence after identity resolution, a real DuckDB recovery, playbook replay, and rejection, approval, and rollback of a learned rule. It then reopens SQLite to check persisted state.
 - `web/e2e/investigation_board.spec.ts` checks the real workbench at 1280×800 and 390×844. The `guide-v03` screenshot project captures the Board, Manual Clip Card, and Learning Drawer at both sizes.
+
+### 8.7 v1.2 Session state, governance tables, and smart report patching (M11)
+
+- **Migration (`0008_v1_2_session_and_governance`, `SCHEMA_VERSION = 10`):** Adds `last_active_thread_id` (nullable, backfilled from each project's latest thread on upgrade) and `last_stage_mode` (`DEFAULT 'report'`) to `projects`, plus `audit_events` (append-only; nullable `project_id` with no FK) and `usage_telemetry` (nullable `project_id` FK to `projects.id`, `month`, `tier`, token/cost/latency columns).
+- **Session state contract:** `GET /v1/projects/{project_id}/state` returns `{project_id, active_thread_id, stage_mode, report, messages, ontology_node_count}`. `PATCH /v1/projects/{project_id}/state` accepts `{active_thread_id?, stage_mode?}` (`extra="forbid"`); omitting `active_thread_id` leaves it unchanged, explicit `null` clears it, and cross-project or unknown thread IDs return `404`.
+- **Smart report block patching:** `apply_report_patches()` calls `resolve_patch_operation()` before appending to match exact IDs, singleton kinds (`executive_summary`, `kpi_strip`, `pros_cons`, `comparison_matrix`, `ontology_snapshot`), and `>= 0.55` Jaccard title overlap within the same `kind`, then merges `pros_cons` (deduplicated), `comparison_matrix` (entity-column/row upsert), and narrative/executive-summary `citations` + `source_ids` in place.

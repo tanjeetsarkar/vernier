@@ -108,7 +108,7 @@ def test_select_pack_custom_multi_word_keyword() -> None:
 def test_migration_0007_tables_cross_project_ontology_and_downgrade(tmp_path: Path) -> None:
     db_path = tmp_path / "m6.db"
     cfg = _alembic_config(db_path)
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0007_v1_1_intelligence_layer")
 
     now = utcnow().isoformat()
     with sqlite3.connect(db_path) as conn:

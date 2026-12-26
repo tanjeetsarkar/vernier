@@ -14,6 +14,8 @@ import type {
   OntologyExpandResponse,
   OntologySubgraphResponse,
   PackUpdateInput,
+  ProjectSessionState,
+  ProjectSessionStatePatch,
   ReportVersionSummary,
   ResearchPack,
 } from './reportTypes'
@@ -111,6 +113,10 @@ export const api = {
     request<ProjectSummary>('POST', '/v1/projects', name === undefined ? {} : { name }),
   patchProject: (id: string, patch: ProjectPatch) =>
     request<ProjectSummary>('PATCH', `/v1/projects/${id}`, patch),
+  projectState: (id: string) =>
+    request<ProjectSessionState>('GET', `${projectPath(id)}/state`),
+  patchProjectState: (id: string, patch: ProjectSessionStatePatch) =>
+    request<ProjectSessionState>('PATCH', `${projectPath(id)}/state`, patch),
   adaptations: (projectId: string, status?: AdaptationStatus) =>
     request<AdaptationRecord[]>('GET', `${projectPath(projectId)}/adaptations${status ? `?status=${status}` : ''}`),
   approveAdaptation: (id: string, projectId: string, promoteGlobal: boolean) =>

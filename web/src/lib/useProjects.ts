@@ -2,9 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { api } from '../api/client'
 import { DEFAULT_PROJECT_ID, type ProjectPatch, type ProjectSummary } from '../api/types'
+import { getLastProjectId, saveLastProjectId } from './workspaceSession'
 
 export function useProjects() {
-  const [selection, setSelection] = useState({ id: DEFAULT_PROJECT_ID, visited: [DEFAULT_PROJECT_ID] })
+  const [selection, setSelection] = useState(() => {
+    const initial = getLastProjectId() ?? DEFAULT_PROJECT_ID
+    return { id: initial, visited: [initial] }
+  })
   const [projects, setProjects] = useState<ProjectSummary[]>([])
   const [listError, setListError] = useState<string | null>(null)
   const [createError, setCreateError] = useState<string | null>(null)
@@ -13,28 +17,42 @@ export function useProjects() {
   const [saving, setSaving] = useState<Record<string, ProjectPatch | undefined>>({})
   const latestList = useRef(0)
   const selectionVersion = useRef(0)
+  const selectedIdRef = useRef(selection.id)
   const pendingPatches = useRef(new Map<string, ProjectPatch>())
+
+  const select = useCallback((id: string) => {
+    selectionVersion.current++
+    selectedIdRef.current = id
+    saveLastProjectId(id)
+    setSelection((prev) => ({ id, visited: prev.visited.includes(id) ? prev.visited : [...prev.visited, id] }))
+  }, [])
 
   const refresh = useCallback(() => {
     const version = ++latestList.current
+    const seenSelection = selectionVersion.current
     return api.projects().then(
       (result) => {
         if (version !== latestList.current) return
         setProjects(result)
         setListError(null)
+        if (
+          seenSelection === selectionVersion.current &&
+          result.length > 0 &&
+          !result.some((p) => p.id === selectedIdRef.current)
+        ) {
+          const fallback = result.some((p) => p.id === DEFAULT_PROJECT_ID)
+            ? DEFAULT_PROJECT_ID
+            : result[0].id
+          select(fallback)
+        }
       },
       (e: unknown) => { if (version === latestList.current) setListError(String(e)) },
     )
-  }, [])
+  }, [select])
 
   useEffect(() => {
     void refresh()
   }, [refresh])
-
-  const select = (id: string) => {
-    selectionVersion.current++
-    setSelection((prev) => ({ id, visited: prev.visited.includes(id) ? prev.visited : [...prev.visited, id] }))
-  }
 
   const publish = (project: ProjectSummary) => {
     setProjects((prev) => [project, ...prev.filter((p) => p.id !== project.id)])

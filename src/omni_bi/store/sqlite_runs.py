@@ -110,6 +110,10 @@ class RunStateMixin(SQLiteBase):
                 "INSERT INTO threads (id, title, created_at, updated_at, project_id) VALUES (?,?,?,?,?)",
                 (thread.id, thread.title, now.isoformat(), now.isoformat(), project_id),
             )
+            conn.execute(
+                "UPDATE projects SET last_active_thread_id=?, updated_at=? WHERE id=?",
+                (thread.id, now.isoformat(), project_id),
+            )
 
         await self._call_tx(work)
         return thread
@@ -156,8 +160,8 @@ class RunStateMixin(SQLiteBase):
                 (run.created_at.isoformat(), run.thread_id),
             )
             conn.execute(
-                "UPDATE projects SET updated_at=? WHERE id=?",
-                (run.created_at.isoformat(), run.project_id),
+                "UPDATE projects SET last_active_thread_id=?, updated_at=? WHERE id=?",
+                (run.thread_id, run.created_at.isoformat(), run.project_id),
             )
 
         await self._call_tx(work)

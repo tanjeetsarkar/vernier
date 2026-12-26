@@ -18,7 +18,46 @@ from omni_bi.store.sqlite_project_schema import migrate_projects
 
 T = TypeVar("T")
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
+
+V1_2_SESSION_AND_GOVERNANCE_STATEMENTS: tuple[str, ...] = (
+    """CREATE TABLE IF NOT EXISTS audit_events (
+        event_id TEXT PRIMARY KEY,
+        timestamp TEXT NOT NULL,
+        actor_id TEXT NOT NULL DEFAULT 'system',
+        actor_role TEXT NOT NULL DEFAULT 'system',
+        action TEXT NOT NULL,
+        target_type TEXT NOT NULL DEFAULT '',
+        target_id TEXT,
+        project_id TEXT,
+        outcome TEXT NOT NULL DEFAULT 'ok',
+        details_json TEXT NOT NULL DEFAULT '{}'
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_audit_events_timestamp ON audit_events(timestamp)",
+    "CREATE INDEX IF NOT EXISTS idx_audit_events_action ON audit_events(action, timestamp)",
+    "CREATE INDEX IF NOT EXISTS idx_audit_events_actor ON audit_events(actor_id, timestamp)",
+    """CREATE TABLE IF NOT EXISTS usage_telemetry (
+        id TEXT PRIMARY KEY,
+        timestamp TEXT NOT NULL,
+        month TEXT NOT NULL,
+        project_id TEXT REFERENCES projects(id),
+        user_id TEXT NOT NULL DEFAULT 'local',
+        run_id TEXT,
+        event_kind TEXT NOT NULL DEFAULT 'llm',
+        model TEXT,
+        tier TEXT,
+        prompt_tokens INTEGER NOT NULL DEFAULT 0,
+        completion_tokens INTEGER NOT NULL DEFAULT 0,
+        total_tokens INTEGER NOT NULL DEFAULT 0,
+        estimated_cost_usd REAL NOT NULL DEFAULT 0.0,
+        latency_ms INTEGER NOT NULL DEFAULT 0,
+        metadata_json TEXT NOT NULL DEFAULT '{}'
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_usage_telemetry_project_month "
+    "ON usage_telemetry(project_id, month)",
+    "CREATE INDEX IF NOT EXISTS idx_usage_telemetry_user_month ON usage_telemetry(user_id, month)",
+    "CREATE INDEX IF NOT EXISTS idx_usage_telemetry_timestamp ON usage_telemetry(timestamp)",
+)
 
 V1_1_INTELLIGENCE_STATEMENTS: tuple[str, ...] = (
     """CREATE TABLE IF NOT EXISTS living_reports (
@@ -346,6 +385,28 @@ class SQLiteBase:
         if version < 9:
             for statement in V1_1_INTELLIGENCE_STATEMENTS:
                 conn.execute(statement)
+        if version < 10:
+            existing_proj_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(projects)")
+            }
+            if "last_active_thread_id" not in existing_proj_cols:
+                conn.execute("ALTER TABLE projects ADD COLUMN last_active_thread_id TEXT")
+            if "last_stage_mode" not in existing_proj_cols:
+                conn.execute(
+                    "ALTER TABLE projects ADD COLUMN last_stage_mode TEXT NOT NULL DEFAULT 'report'"
+                )
+            for statement in V1_2_SESSION_AND_GOVERNANCE_STATEMENTS:
+                conn.execute(statement)
+            conn.execute(
+                """UPDATE projects
+                SET last_active_thread_id = (
+                    SELECT t.id FROM threads t
+                    WHERE t.project_id = projects.id
+                    ORDER BY t.updated_at DESC, t.id DESC
+                    LIMIT 1
+                )
+                WHERE last_active_thread_id IS NULL"""
+            )
         conn.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
             (str(SCHEMA_VERSION),),

@@ -134,8 +134,9 @@ Each dataset in **`Data`** shows its latest Medallion stage (`ready`, `degraded`
 
 Submitting a question, URL, or file transitions smoothly from the centered omnibox to the split workbench:
 
-- **Left `AnalysisRail` (collapsible):** compact live status pill, **Research angles checklist** (when multi-facet research runs: `✓` covered/done, `⟳` pending, `○` skipped/blocked, plus `+ Add angle`), optional dismissible **domain-pack suggestion pill** (*Enable & enrich* / *Dismiss*), step timeline, concise cited summary, inline approval card, and follow-up box (*"Ask a follow-up to update this report & ontology…"* — supports drag-and-drop).
+- **Left `AnalysisRail` (collapsible):** compact live status pill, **`+ New Research`** button (starts a fresh research thread in the same project while preserving prior history until you submit), **Research angles checklist** (when multi-facet research runs: `✓` covered/done, `⟳` pending, `○` skipped/blocked, plus `+ Add angle`), optional dismissible **domain-pack suggestion pill** (*Enable & enrich* / *Dismiss*), step timeline, concise cited summary, inline approval card, and follow-up box (*"Ask a follow-up to update this report & ontology…"* — supports drag-and-drop).
 - **Right `InsightStage`:** segmented switch for **`Report`** *(default)*, **`Ontology · N`** (with live entity count badge), and **`Data`** (read-only table preview backed by Silver Parquet), plus a **version dropdown** (`v1..vN`) and **Export** (`Markdown` / `HTML`) button.
+- **Workspace continuity:** Switching between projects or navigating **`Workspace` ↔ `Data` ↔ `Actions`** restores each project's active chat thread, Living Report, selected stage tab (`Report` / `Ontology` / `Data`), rail collapse state, and scroll position without flashing back to the initial prompt screen. Reloading the browser reopens your last-selected project and hydrated session state (falling back to Default Workspace if that project was archived or removed).
 
 ![WorkspaceSplit completed run with chart](images/run-completed.png)
 
@@ -145,7 +146,7 @@ Every completed run is guaranteed to emit at least one visual (`view_created` be
 The default `Report` view displays a coordinated multi-block editorial dossier built across turns (never overwritten from scratch on follow-ups):
 
 - **Blocks:** `executive_summary`, `kpi_strip`, `comparison_matrix`, `chart`, `pros_cons` (2-column **Strengths** vs. **Risks & Cons**), `narrative_section`, and `ontology_snapshot` (top connected entities with **`Open full Ontology →`**). Any extra run visuals not already inside the report (such as `table`, `graph`, `card_list`, `ego_explorer`, or `anomaly_card`) appear below the report under **Additional Run Visuals**.
-- **Incremental updates:** When a follow-up run patches the report from `v1` to `v2`, untouched `v1` blocks stay intact and updated/appended blocks display a brass **`Updated in v2`** badge (auto-clears after 10 seconds or click to dismiss).
+- **Incremental updates & smart merging:** When a follow-up run patches the report from `v1` to `v2`, untouched `v1` blocks stay intact and updated/appended blocks display a brass **`Updated in v2`** badge (auto-clears after 10 seconds or click to dismiss). Singleton blocks (`executive_summary`, `kpi_strip`, `pros_cons`, `comparison_matrix`, `ontology_snapshot`) and sections/charts with overlapping titles update in place instead of duplicating—deduplicating strengths/risks, upserting comparison matrix rows/columns, and unioning citations and source IDs.
 - **Version history & export:** Switch between `v1`, `v2`, … using the version selector in the stage header, or click **`Export`** to download the active (or historical) report as **Markdown** (`.md`) or self-contained, escaped **HTML** (`.html`).
 - **Block actions:** Each block footer offers **`Verify`** (opens the Trust Drawer scoped to that block's sources) and **`Ask about this`** (prefills the follow-up box with that section's title).
 

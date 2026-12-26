@@ -16,6 +16,7 @@ from omni_bi.project_models import (
     ProjectSourceKind,
     ProjectStatus,
     ProjectSummary,
+    StageMode,
 )
 from omni_bi.store.base import ProjectConflictError, SourceNotFoundError
 from omni_bi.store.sqlite_base import SQLiteBase
@@ -31,6 +32,12 @@ SELECT p.*,
 FROM projects p
 """
 _NAMING_FIELDS = {"name", "name_source", "goal_summary", "domain_tags"}
+_VALID_STAGE_MODES: frozenset[str] = frozenset({"report", "ontology", "data"})
+
+
+def _stage_mode(raw: Any) -> StageMode:
+    value = str(raw or "report")
+    return value if value in _VALID_STAGE_MODES else "report"  # type: ignore[return-value]
 
 
 def _project(row: sqlite3.Row) -> ProjectSummary:
@@ -249,5 +256,67 @@ class ProjectMixin(SQLiteBase):
             )
             conn.execute("UPDATE adaptations SET status='rolled_back' WHERE id=?", (adaptation_id,))
             return adaptation.model_copy(update={"status": "rolled_back"})
+
+        return await self._call_tx(work)
+
+    async def get_project_state(self, project_id: str) -> tuple[str | None, StageMode]:
+        def work() -> tuple[str | None, StageMode]:
+            row = require_project(self._conn, project_id)
+            raw_tid = row["last_active_thread_id"]
+            active_tid: str | None = str(raw_tid) if raw_tid else None
+            if active_tid is not None:
+                found = self._conn.execute(
+                    "SELECT id FROM threads WHERE id=? AND project_id=?",
+                    (active_tid, project_id),
+                ).fetchone()
+                if found is None:
+                    active_tid = None
+            return active_tid, _stage_mode(row["last_stage_mode"])
+
+        return await self._call(work)
+
+    async def patch_project_state(
+        self,
+        project_id: str,
+        *,
+        active_thread_id: str | None = None,
+        update_active_thread: bool = False,
+        stage_mode: StageMode | None = None,
+    ) -> tuple[str | None, StageMode]:
+        def work(conn: sqlite3.Connection) -> tuple[str | None, StageMode]:
+            row = require_project(conn, project_id)
+            assignments: list[str] = []
+            params: list[Any] = []
+            next_tid: str | None = (
+                str(row["last_active_thread_id"]) if row["last_active_thread_id"] else None
+            )
+            next_mode = _stage_mode(row["last_stage_mode"])
+
+            if update_active_thread:
+                if active_thread_id is not None:
+                    found = conn.execute(
+                        "SELECT id FROM threads WHERE id=? AND project_id=?",
+                        (active_thread_id, project_id),
+                    ).fetchone()
+                    if found is None:
+                        raise LookupError("thread not found")
+                assignments.append("last_active_thread_id=?")
+                params.append(active_thread_id)
+                next_tid = active_thread_id
+
+            if stage_mode is not None:
+                assignments.append("last_stage_mode=?")
+                params.append(stage_mode)
+                next_mode = stage_mode
+
+            if assignments:
+                assignments.append("updated_at=?")
+                params.append(utcnow().isoformat())
+                params.append(project_id)
+                conn.execute(
+                    f"UPDATE projects SET {', '.join(assignments)} WHERE id=?",
+                    tuple(params),
+                )
+            return next_tid, next_mode
 
         return await self._call_tx(work)

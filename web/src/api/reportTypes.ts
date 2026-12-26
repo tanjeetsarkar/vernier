@@ -179,3 +179,30 @@ export interface McpTestResponse {
   tools: McpDiscoveredTool[]
   error: string | null
 }
+
+export type StageMode = 'report' | 'ontology' | 'data'
+
+export interface ProjectSessionMessage {
+  run_id: string
+  thread_id: string
+  prompt: string
+  status: string
+  final_answer: string | null
+  error: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface ProjectSessionState {
+  project_id: string
+  active_thread_id: string | null
+  stage_mode: StageMode
+  report: LivingReport | null
+  messages: ProjectSessionMessage[]
+  ontology_node_count: number
+}
+
+export interface ProjectSessionStatePatch {
+  active_thread_id?: string | null
+  stage_mode?: StageMode
+}

@@ -6,20 +6,20 @@ import type {
   OntologyExpandResponse,
   ReportVersionSummary,
   ResearchPack,
+  StageMode,
 } from '../api/reportTypes'
 import type { Dataset, DatasetPreview, DocumentSummary, ViewSpec } from '../api/types'
 import { useSheet } from '../lib/sheet'
 import { liveStatusLabel } from '../lib/timeline'
 import type { RunEntry, useProjectThread } from '../lib/useProjectThread'
 import type { RunSession } from '../lib/useRun'
+import { getCachedWorkspace, saveCachedWorkspace } from '../lib/workspaceSession'
 import { InvestigationBoard } from './investigation/InvestigationBoard'
 import { OntologyCanvas } from './investigation/OntologyCanvas'
 import { ReportCanvas } from './ReportCanvas'
 import { RunCard } from './RunCard'
 import { TrustDetails } from './TrustDrawer'
 import { TableView } from './views/TableView'
-
-type StageMode = 'report' | 'ontology' | 'data'
 
 interface Props {
   projectId: string
@@ -40,6 +40,11 @@ interface Props {
   onEndorsed: () => void
   onSourcesChanged: () => void
   onOpenActions: () => void
+  activeThreadId?: string | null
+  initialStageMode?: StageMode
+  initialReport?: LivingReport | null
+  initialOntologyCount?: number
+  onNewResearch?: () => void
 }
 
 function BackingDataPane({
@@ -160,10 +165,21 @@ export function WorkspaceSplit({
   onEndorsed,
   onSourcesChanged,
   onOpenActions,
+  activeThreadId = null,
+  initialStageMode,
+  initialReport = null,
+  initialOntologyCount,
+  onNewResearch,
 }: Props) {
-  const [stageMode, setStageMode] = useState<StageMode>('report')
+  const [initialCached] = useState(() => getCachedWorkspace(projectId))
+  const [stageOverride, setStageOverride] = useState<StageMode | null>(
+    () => initialCached?.stageMode ?? null,
+  )
+  const stageMode: StageMode = stageOverride ?? initialStageMode ?? 'report'
   const [showLegacyBoard, setShowLegacyBoard] = useState(false)
-  const [railCollapsed, setRailCollapsed] = useState(false)
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(
+    () => initialCached?.railCollapsed ?? false,
+  )
   const [railSheetOpen, setRailSheetOpen] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [uploadNote, setUploadNote] = useState<string | null>(null)
@@ -180,12 +196,15 @@ export function WorkspaceSplit({
     ids: new Set(),
   })
   const [exportOpen, setExportOpen] = useState(false)
-  const [ontologyCount, setOntologyCount] = useState(0)
+  const [ontologyCount, setOntologyCount] = useState<number | null>(null)
   const [packs, setPacks] = useState<ResearchPack[]>([])
   const [dismissedPacks, setDismissedPacks] = useState<Set<string>>(new Set())
 
   const sheet = useSheet()
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const stageScrollRef = useRef<HTMLDivElement>(null)
+  const scrollRestoredRef = useRef(false)
+  const scrollTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
     if (!focusPrompt) return
@@ -209,10 +228,76 @@ export function WorkspaceSplit({
   const provenance = current?.provenance ?? views.find((v) => v.provenance)?.provenance ?? null
   const reportPatchSeq = `${current?.lastReportPatch?.version ?? 0}:${current?.status ?? ''}`
   const reportFetchKey = `${projectId}:${keyRevision}:${reportPatchSeq}:${selectedVersion ?? 'latest'}`
-  const report = reportState?.key === reportFetchKey ? reportState.report : (reportState?.report ?? null)
-  const versions = reportState?.key === reportFetchKey ? reportState.versions : (reportState?.versions ?? [])
-  const reportLoading = reportState?.key !== reportFetchKey
+  const report =
+    reportState?.key === reportFetchKey
+      ? reportState.report
+      : (reportState?.report ?? initialReport ?? null)
+  const versions =
+    reportState?.key === reportFetchKey ? reportState.versions : (reportState?.versions ?? [])
+  const reportLoading = reportState?.key !== reportFetchKey && report === null
+  const displayedOntologyCount = ontologyCount ?? initialOntologyCount ?? 0
   const ontologySignal = `${current?.ontologyUpdate?.totalNodes ?? 0}:${current?.status ?? ''}`
+
+  // Persist workspace view continuity in memory + localStorage.
+  useEffect(() => {
+    saveCachedWorkspace({
+      projectId,
+      activeThreadId,
+      stageMode,
+      railCollapsed,
+      reportVersion: report?.version ?? null,
+      scrollTop: scrollRestoredRef.current
+        ? (stageScrollRef.current?.scrollTop ?? 0)
+        : initialCached?.scrollTop,
+      updatedAt: Date.now(),
+    })
+  }, [projectId, activeThreadId, stageMode, railCollapsed, report?.version, initialCached?.scrollTop])
+
+  // Restore saved stage scroll position once content hydrates after a cold switch/reload.
+  useEffect(() => {
+    if (scrollRestoredRef.current) return
+    const savedScroll = initialCached?.scrollTop ?? 0
+    if (savedScroll <= 0) {
+      scrollRestoredRef.current = true
+      return
+    }
+    if (report || !reportLoading) {
+      requestAnimationFrame(() => {
+        if (stageScrollRef.current) stageScrollRef.current.scrollTop = savedScroll
+        scrollRestoredRef.current = true
+      })
+    }
+  }, [initialCached?.scrollTop, report, reportLoading])
+
+  useEffect(() => {
+    return () => {
+      if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current)
+    }
+  }, [])
+
+  const selectStageMode = (id: StageMode) => {
+    setStageOverride(id)
+    if (id !== 'ontology') setShowLegacyBoard(false)
+    void api.patchProjectState(projectId, { stage_mode: id }).catch(() => {
+      // silent background sync
+    })
+  }
+
+  const onStageScroll = () => {
+    if (!scrollRestoredRef.current) return
+    if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current)
+    scrollTimerRef.current = window.setTimeout(() => {
+      saveCachedWorkspace({
+        projectId,
+        activeThreadId,
+        stageMode,
+        railCollapsed,
+        reportVersion: report?.version ?? null,
+        scrollTop: stageScrollRef.current?.scrollTop ?? 0,
+        updatedAt: Date.now(),
+      })
+    }, 150)
+  }
 
   // Load latest LivingReport (or chosen historical snapshot) + versions.
   useEffect(() => {
@@ -501,14 +586,28 @@ export function WorkspaceSplit({
                 )}
               </div>
             )}
-            <button
-              type="button"
-              aria-label={railCollapsed ? 'Expand analysis rail' : 'Collapse analysis rail'}
-              onClick={() => setRailCollapsed((c) => !c)}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-control)] text-ink-muted hover:bg-surface hover:text-ink"
-            >
-              {railCollapsed ? '›' : '‹'}
-            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              {!railCollapsed && onNewResearch && (
+                <button
+                  type="button"
+                  data-testid="new-research-button"
+                  title="Start a new research thread"
+                  aria-label="New research"
+                  onClick={onNewResearch}
+                  className="rounded-[var(--radius-control)] border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-ink-muted hover:border-brand hover:text-brand"
+                >
+                  + New Research
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label={railCollapsed ? 'Expand analysis rail' : 'Collapse analysis rail'}
+                onClick={() => setRailCollapsed((c) => !c)}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-control)] text-ink-muted hover:bg-surface hover:text-ink"
+              >
+                {railCollapsed ? '›' : '‹'}
+              </button>
+            </div>
           </div>
           {!railCollapsed && railBody}
         </aside>
@@ -530,10 +629,7 @@ export function WorkspaceSplit({
                   role="tab"
                   aria-selected={active}
                   data-testid={`stage-mode-${id}`}
-                  onClick={() => {
-                    setStageMode(id)
-                    if (id !== 'ontology') setShowLegacyBoard(false)
-                  }}
+                  onClick={() => selectStageMode(id)}
                   className={`whitespace-nowrap rounded-[calc(var(--radius-control)-2px)] px-2.5 py-1 text-xs font-medium transition-colors max-sm:px-2 ${
                     active ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
                   }`}
@@ -541,7 +637,7 @@ export function WorkspaceSplit({
                   {id === 'report' && 'Report'}
                   {id === 'ontology' && (
                     <span>
-                      Ontology{ontologyCount > 0 ? ` · ${ontologyCount}` : ''}
+                      Ontology{displayedOntologyCount > 0 ? ` · ${displayedOntologyCount}` : ''}
                     </span>
                   )}
                   {id === 'data' && 'Data'}
@@ -626,7 +722,11 @@ export function WorkspaceSplit({
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 max-md:p-3 max-md:pb-[calc(7.5rem+env(safe-area-inset-bottom))]">
+        <div
+          ref={stageScrollRef}
+          onScroll={onStageScroll}
+          className="min-h-0 flex-1 overflow-y-auto p-4 max-md:p-3 max-md:pb-[calc(7.5rem+env(safe-area-inset-bottom))]"
+        >
           {stageMode === 'report' && (
             <ReportCanvas
               report={report}
@@ -638,7 +738,7 @@ export function WorkspaceSplit({
               provenance={provenance}
               statusPill={statusPill}
               onAsk={onAsk}
-              onOpenOntology={() => setStageMode('ontology')}
+              onOpenOntology={() => selectStageMode('ontology')}
               onPinWatch={onOpenActions}
             />
           )}

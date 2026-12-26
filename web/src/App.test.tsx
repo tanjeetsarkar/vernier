@@ -6,6 +6,7 @@ import App from './App'
 import type { AdaptationRecord, Playbook } from './api/learningTypes'
 import { DEFAULT_PROJECT_ID, type ProjectSummary } from './api/types'
 import { SheetProvider } from './components/BottomSheet'
+import { clearWorkspaceSessionCache } from './lib/workspaceSession'
 
 const first = DEFAULT_PROJECT_ID
 const second = 'prj_market'
@@ -39,6 +40,18 @@ function renderWorkbench(projects: ProjectSummary[], route: Route) {
     if (url.pathname === '/v1/semantic') return Response.json([])
     if (url.pathname === '/v1/extensions') {
       return Response.json({ research_packs: [], connectors: [], mcp_servers: [], actions: [] })
+    }
+    if (/^\/v1\/projects\/[^/]+\/state$/.test(url.pathname)) {
+      const pid = url.pathname.split('/')[3]
+      const body = request.method === 'PATCH' && request.body ? JSON.parse(String(request.body)) as { stage_mode?: string; active_thread_id?: string | null } : {}
+      return Response.json({
+        project_id: pid,
+        active_thread_id: body.active_thread_id ?? null,
+        stage_mode: body.stage_mode ?? 'report',
+        report: null,
+        messages: [],
+        ontology_node_count: 0,
+      })
     }
     if (/^\/v1\/projects\/[^/]+\/report$/.test(url.pathname)) {
       return Response.json({ detail: 'no living report' }, { status: 404 })
@@ -84,6 +97,7 @@ const ask = (text: string) => {
 
 afterEach(() => {
   cleanup()
+  clearWorkspaceSessionCache()
   vi.unstubAllGlobals()
 })
 
@@ -205,6 +219,7 @@ it('keeps late source data and accepted/live runs in their original project whil
   })
   const runPath = `/v1/threads/thread_first/runs?project_id=${first}`
   await screen.findByRole('option', { name: 'Market' })
+  await screen.findByTestId('prompt-input')
   ask('First project question')
   await waitFor(() => expect(fetch).toHaveBeenCalledWith(runPath, expect.objectContaining({ method: 'POST' })))
 
@@ -330,6 +345,7 @@ it('can draft a playbook from a completed non-SQL investigation without using qu
       return Response.json({ name: 'Research workflow' })
     }
   })
+  await screen.findByTestId('prompt-input')
   ask('Summarize current evidence')
   fireEvent.click(await screen.findByTestId('draft-playbook'))
   expect(screen.queryByTestId('endorse-query')).toBeNull()
@@ -338,4 +354,86 @@ it('can draft a playbook from a completed non-SQL investigation without using qu
     `/v1/runs/run_research/endorse?project_id=${first}`,
     expect.objectContaining({ method: 'POST', body: '{"playbook_only":true}' }),
   )
+})
+
+it('restores hydrated session state across project and tab switches without flashing AskSurface', async () => {
+  const projects = [project(first, 'Project A'), project(second, 'Project B')]
+  const reportA = {
+    report_id: 'rpt_a',
+    project_id: first,
+    title: 'Report A',
+    subject: 'Alpha',
+    pack_id: 'general',
+    version: 2,
+    covered_facets: [],
+    updated_at: date,
+    blocks: [
+      {
+        block_id: 'exec_summary',
+        kind: 'executive_summary',
+        title: 'Executive Summary',
+        order: 0,
+        payload: { markdown: 'Alpha intelligence summary.' },
+        source_ids: [],
+        updated_in_version: 2,
+      },
+    ],
+  }
+  const patched: string[] = []
+  renderWorkbench(projects, (url, request) => {
+    if (url.pathname === `/v1/projects/${first}/state`) {
+      if (request.method === 'PATCH') {
+        patched.push(String(request.body))
+      }
+      return Response.json({
+        project_id: first,
+        active_thread_id: 'thr_a',
+        stage_mode: 'report',
+        report: reportA,
+        messages: [
+          {
+            run_id: 'run_a',
+            thread_id: 'thr_a',
+            prompt: 'Analyze Alpha',
+            status: 'completed',
+            final_answer: 'Alpha answer',
+            error: null,
+            created_at: date,
+            updated_at: date,
+          },
+        ],
+        ontology_node_count: 3,
+      })
+    }
+    if (url.pathname === `/v1/projects/${first}/report`) return Response.json(reportA)
+    if (url.pathname === '/v1/runs/run_a/stream') {
+      return new Response(
+        `data: ${JSON.stringify({ seq: 1, event_type: 'run_completed', payload: { final_answer: 'Alpha answer' } })}\n\n`,
+      )
+    }
+  })
+
+  await screen.findByText('Alpha intelligence summary.')
+  expect(screen.queryByTestId('ask-surface')).toBeNull()
+
+  // Switch stage mode to data -> persists via PATCH and survives Workspace -> Data -> Actions -> Workspace.
+  fireEvent.click(screen.getByTestId('stage-mode-data'))
+  await waitFor(() => expect(patched).toContain('{"stage_mode":"data"}'))
+  fireEvent.click(screen.getByTestId('nav-tab-data'))
+  fireEvent.click(screen.getByTestId('nav-tab-actions'))
+  fireEvent.click(screen.getByTestId('nav-tab-workspace'))
+  expect(screen.getByTestId('stage-mode-data').getAttribute('aria-selected')).toBe('true')
+
+  // Switch to empty Project B (shows AskSurface), then back to Project A (restores data tab + report).
+  fireEvent.change(selection(), { target: { value: second } })
+  await screen.findByTestId('prompt-input')
+  fireEvent.change(selection(), { target: { value: first } })
+  expect(screen.getByTestId('stage-mode-data').getAttribute('aria-selected')).toBe('true')
+  fireEvent.click(screen.getByTestId('stage-mode-report'))
+  expect(screen.getByText('Alpha intelligence summary.')).toBeTruthy()
+
+  // Clicking + New Research opens AskSurface without losing backend data.
+  fireEvent.click(screen.getByTestId('new-research-button'))
+  expect(screen.getByTestId('ask-surface')).toBeTruthy()
+  expect(screen.getByTestId('prompt-input')).toBeTruthy()
 })

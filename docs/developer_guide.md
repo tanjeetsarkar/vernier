@@ -230,7 +230,8 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/ontology/extractor.py` | Small-model-safe strict JSON triple extractor (`<= 2500` chars, `<= 8` triples, pack coercion). |
 | `omni_bi/reports/__init__.py` | Living multi-block report package exports. |
 | `omni_bi/reports/models.py` | `BlockKind`, `ReportBlock`, `LivingReport`, `ReportPatch`, `ReportVersionSummary`, `ReportExportRequest`. |
-| `omni_bi/reports/patcher.py` | Pure-Python `apply_report_patches()`, `export_report_markdown()`, and XSS-safe `export_report_html()`. |
+| `omni_bi/reports/patcher.py` | Pure-Python `apply_report_patches()` (with smart block merging), `export_report_markdown()`, and XSS-safe `export_report_html()`. |
+| `omni_bi/reports/block_matcher.py` | Deterministic `resolve_patch_operation()` preventing duplicate singleton and overlapping-title report blocks. |
 | `omni_bi/reports/synthesizer.py` | Deterministic Turn 1 report builder, follow-up `ReportPatch` generator, and optional LLM JSON patch parser. |
 | `omni_bi/api/routes/investigation.py` | Canvas, evidence, reversible judgement, clip, and job/stream routes. |
 | `omni_bi/api/routes/learning.py` | Adaptation review, source reliability, playbooks, and decision outcomes. |
@@ -284,6 +285,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `web/src/lib/useMediaQuery.ts` | `useMediaQuery`, `useIsMobile` (below 768px) and `useIsCompact` (below 640px); safe when `matchMedia` is missing. |
 | `web/src/lib/useProjects.ts` | Project selection, list refresh, and project edit actions. |
 | `web/src/lib/useProjectThread.ts` | Loads the active project's thread history and starts scoped runs. |
+| `web/src/lib/workspaceSession.ts` | Per-project memory + `localStorage` cache for active thread, stage mode, rail collapse, scroll position, and last project ID. |
 | `web/src/lib/egoGraph.ts` | Ego-graph helpers: `graphFromEgoSpec`, `graphFromFlow`, `hubNode` (highest degree) and `neighborGroups` (by relation and direction). |
 | `web/src/lib/boardGraph.ts` | Dated evidence bins, high-degree filtering and homogeneous leaf groups. |
 | `web/src/lib/boardFlow.tsx` | React Flow group/cluster renderers and epistemic edges. |
@@ -565,12 +567,12 @@ MCP tools appear as 🔌 candidates in the source plan. Tests use an in-process 
 
 | Store | File | Holds |
 | :--- | :--- | :--- |
-| `SQLiteStore` | `data/omni.db` (WAL) | Documents + `documents_fts` (FTS5) + `document_chunks_vec` (`sqlite-vec`), dataset metadata (incl. `active_snapshot_path`), entities/edges, threads, runs, `run_events`, views, decisions, approvals, `semantic_entries`, `pipeline_runs`, `sync_schedules`, `dlq_records`, `worker_jobs`, `watches`, `project_memberships`, `encrypted_secrets`, `living_reports`, `report_versions`, `ontology_nodes`, `ontology_edges`, `thread_memory`, `research_packs`, and `meta`. |
+| `SQLiteStore` | `data/omni.db` (WAL) | Documents + `documents_fts` (FTS5) + `document_chunks_vec` (`sqlite-vec`), dataset metadata (incl. `active_snapshot_path`), projects (incl. `last_active_thread_id`, `last_stage_mode`), entities/edges, threads, runs, `run_events`, views, decisions, approvals, `semantic_entries`, `pipeline_runs`, `sync_schedules`, `dlq_records`, `worker_jobs`, `watches`, `project_memberships`, `encrypted_secrets`, `living_reports`, `report_versions`, `ontology_nodes`, `ontology_edges`, `thread_memory`, `research_packs`, `audit_events`, `usage_telemetry`, and `meta`. |
 | `DuckDBAnalyticsStore` | `data/silver/<dataset_id>/<snapshot_id>.parquet` | Immutable Silver Parquet snapshots written exclusively by `vernier-worker` / pipeline code. `vernier-api` executes queries in ephemeral `:memory:` DuckDB connections with `allowed_paths`, `enable_external_access=false`, `lock_configuration=true`, `sql_guard` validation, row caps, and timeouts — zero DuckDB write locks. |
 | `LocalBlobStore` | `data/blobs/<sha256>` | Immutable content-addressed Bronze raw payloads (saved before any parsing or transformation). |
 | exports | `data/exports/` | Briefs written by `export_report`. |
 
-Schema changes use Alembic migrations under `alembic/versions/` (`0001_v0_3_baseline` through `0007_v1_1_intelligence_layer`, matching `SCHEMA_VERSION = 9` in `sqlite_base.py`); `compose.yaml` runs `alembic upgrade head` in the `migrate` service before starting `vernier-worker` and `vernier-api`.
+Schema changes use Alembic migrations under `alembic/versions/` (`0001_v0_3_baseline` through `0008_v1_2_session_and_governance`, matching `SCHEMA_VERSION = 10` in `sqlite_base.py`); `compose.yaml` runs `alembic upgrade head` in the `migrate` service before starting `vernier-worker` and `vernier-api`.
 
 All blocking I/O runs in `asyncio.to_thread`. A schema change requires:
 - bumping the version in `sqlite_base.py`, with an idempotent migration;
@@ -774,3 +776,12 @@ For end-user setup recipes (n8n, Windmill, Apprise, MCP, `dlt`, Docling, SearXNG
 - **Avoid circular imports & mock-script interference:**
   - `omni_bi/reports/synthesizer.py` imports `fmt_number` lazily inside `_kpi_payload()` because `omni_bi.digest` imports `omni_bi.store.base`.
   - `RunEngine._complete()` gates automatic LLM triple extraction and LLM thread compression behind `not isinstance(self.services.llm, MockLLMClient)` so deterministic test scripts never lose scripted turns; real providers (`OpenAILLMClient` over Ollama, OpenAI, or OpenRouter) run both automatically.
+
+## 18. v1.2 Workspace Continuity & Smart Report Block Matching (M11)
+
+Milestone M11 builds on v1.1 via `alembic/versions/0008_v1_2_session_and_governance.py` (`SCHEMA_VERSION = 10`):
+
+- **Schema & migration (`0008`):** Adds `last_active_thread_id` (nullable, backfilled from each project's latest thread on upgrade) and `last_stage_mode` (`DEFAULT 'report'`) on `projects`, plus append-only `audit_events` (`project_id` nullable, no FK) and `usage_telemetry` (`project_id` nullable FK to `projects.id`, ready for M14 dual-model `tier` tracking and monthly budget sums). Per-project `monthly_token_budget` is deferred to M14.
+- **Session state API (`api/routes/projects.py`):** `GET/PATCH /v1/projects/{project_id}/state` returns `ProjectSessionState` (`project_id`, `active_thread_id`, `stage_mode`, latest `report`, active thread `messages`, `ontology_node_count`). `create_thread` and `create_run` update `projects.last_active_thread_id` atomically inside `sqlite_runs.py`.
+- **Frontend continuity (`workspaceSession.ts`, `useProjects.ts`, `ProjectWorkbench.tsx`, `WorkspaceSplit.tsx`):** Caches per-project `activeThreadId`, `stageMode`, `railCollapsed`, `reportVersion`, and debounced `scrollTop` in memory + `localStorage` (`vernier:workspace_sessions:v1`), persists `lastProjectId` (`vernier:last_project_id:v1`) with `prj_default` fallback, keeps `WorkspaceSplit` mounted across `Workspace <-> Data <-> Actions` switches, and gates `+ New Research` locally until the user submits a prompt.
+- **Smart report block matcher (`reports/block_matcher.py`, `reports/patcher.py`):** `resolve_patch_operation()` converts duplicate `append_block` patches into `update_block` for exact IDs, singleton kinds (`executive_summary`, `kpi_strip`, `pros_cons`, `comparison_matrix`, `ontology_snapshot`), and `>= 0.55` Jaccard title overlap within the same `kind`. `apply_report_patches()` resolves against the in-flight block list and performs kind-aware merges (`pros_cons` deduplication, `comparison_matrix` column/row upsert with `winner_idx` remapping, narrative/executive-summary citation and `source_ids` unioning, and in-place `chart` updates).

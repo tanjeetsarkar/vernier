@@ -12,6 +12,7 @@ ProjectNameSource = Literal["default", "auto_derived", "user_renamed"]
 ProjectStatus = Literal["active", "archived"]
 ProjectSourceKind = Literal["document", "dataset"]
 AdaptationStatus = Literal["active", "pending_approval", "rolled_back", "disabled"]
+StageMode = Literal["report", "ontology", "data"]
 
 
 class Project(BaseModel):

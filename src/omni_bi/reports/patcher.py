@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Any
 
 from omni_bi.models import utcnow
+from omni_bi.reports.block_matcher import resolve_patch_operation
 from omni_bi.reports.models import (
     BlockKind,
     LivingReport,
@@ -82,6 +83,187 @@ def _upsert_matrix_row(block: ReportBlock, payload: dict[str, Any]) -> dict[str,
     return data
 
 
+def _merge_pros_cons_list(existing: Sequence[Any], incoming: Sequence[Any]) -> list[Any]:
+    merged: list[Any] = [copy.deepcopy(item) for item in existing if _item_text(item)]
+    seen = {_item_text(item).lower() for item in merged}
+    for entry in incoming:
+        key = _item_text(entry).lower()
+        if not key or key in seen:
+            continue
+        merged.append(copy.deepcopy(entry))
+        seen.add(key)
+    return merged
+
+
+def _merge_pros_cons(existing: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
+    data = copy.deepcopy(existing)
+    pro_key = "pros" if "pros" in existing or "strengths" not in existing else "strengths"
+    con_key = "cons" if "cons" in existing or "risks" not in existing else "risks"
+
+    incoming_pros = [
+        *(incoming.get("pros") or []),
+        *(incoming.get("strengths") or []),
+    ]
+    incoming_cons = [
+        *(incoming.get("cons") or []),
+        *(incoming.get("risks") or []),
+    ]
+    if incoming_pros or pro_key in existing:
+        existing_pros = [
+            *(existing.get("pros") or []),
+            *(existing.get("strengths") or []),
+        ]
+        data[pro_key] = _merge_pros_cons_list(existing_pros, incoming_pros)
+    if incoming_cons or con_key in existing:
+        existing_cons = [
+            *(existing.get("cons") or []),
+            *(existing.get("risks") or []),
+        ]
+        data[con_key] = _merge_pros_cons_list(existing_cons, incoming_cons)
+
+    for k, v in incoming.items():
+        if k not in ("pros", "strengths", "cons", "risks"):
+            data[k] = copy.deepcopy(v)
+    return data
+
+
+def _merge_comparison_matrix(existing: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
+    raw_in_entities = incoming.get("entities")
+    raw_in_groups = incoming.get("groups")
+    in_entities: list[Any] = raw_in_entities if isinstance(raw_in_entities, list) else []
+    in_groups: list[Any] = raw_in_groups if isinstance(raw_in_groups, list) else []
+    if not in_entities and not in_groups:
+        return {**copy.deepcopy(existing), **copy.deepcopy(incoming)}
+
+    data = copy.deepcopy(existing)
+    merged_entities = [str(e) for e in (data.get("entities") or []) if str(e).strip()]
+    entity_idx: dict[str, int] = {e.lower(): i for i, e in enumerate(merged_entities)}
+
+    in_col_map: dict[int, int] = {}
+    if in_entities:
+        for inc_i, raw_name in enumerate(in_entities):
+            name = str(raw_name).strip()
+            if not name:
+                continue
+            low = name.lower()
+            if low not in entity_idx:
+                entity_idx[low] = len(merged_entities)
+                merged_entities.append(name)
+            in_col_map[inc_i] = entity_idx[low]
+    else:
+        for i in range(len(merged_entities)):
+            in_col_map[i] = i
+
+    width = len(merged_entities)
+    data["entities"] = merged_entities
+    groups = data.get("groups")
+    if not isinstance(groups, list):
+        groups = []
+    data["groups"] = groups
+
+    # Pad existing rows to the expanded entity width.
+    for grp in groups:
+        if not isinstance(grp, dict):
+            continue
+        for row in grp.get("rows") or []:
+            if (
+                isinstance(row, dict)
+                and isinstance(row.get("values"), list)
+                and len(row["values"]) < width
+            ):
+                row["values"].extend([None] * (width - len(row["values"])))
+
+    if in_groups:
+        for in_grp in in_groups:
+            if not isinstance(in_grp, dict):
+                continue
+            g_name = str(in_grp.get("group") or "Comparison").strip() or "Comparison"
+            target_grp: dict[str, Any] | None = next(
+                (
+                    g
+                    for g in groups
+                    if isinstance(g, dict)
+                    and str(g.get("group") or "").strip().lower() == g_name.lower()
+                ),
+                None,
+            )
+            if target_grp is None:
+                target_grp = {"group": g_name, "rows": []}
+                groups.append(target_grp)
+            rows = target_grp.setdefault("rows", [])
+            for in_row in in_grp.get("rows") or []:
+                if not isinstance(in_row, dict):
+                    continue
+                label = str(in_row.get("label") or "").strip()
+                if not label:
+                    continue
+                raw_vals = in_row.get("values")
+                in_vals: list[Any] = raw_vals if isinstance(raw_vals, list) else []
+                existing_row = next(
+                    (
+                        r
+                        for r in rows
+                        if isinstance(r, dict)
+                        and str(r.get("label") or "").strip().lower() == label.lower()
+                    ),
+                    None,
+                )
+                if existing_row is not None:
+                    values = list(existing_row.get("values") or [])
+                    if len(values) < width:
+                        values.extend([None] * (width - len(values)))
+                    for inc_i, val in enumerate(in_vals):
+                        if inc_i in in_col_map and val is not None:
+                            values[in_col_map[inc_i]] = copy.deepcopy(val)
+                    existing_row["values"] = values
+                    raw_winner = in_row.get("winner_idx")
+                    if raw_winner is not None and int(raw_winner) in in_col_map:
+                        existing_row["winner_idx"] = in_col_map[int(raw_winner)]
+                else:
+                    values = [None] * width
+                    for inc_i, val in enumerate(in_vals):
+                        if inc_i in in_col_map:
+                            values[in_col_map[inc_i]] = copy.deepcopy(val)
+                    new_row: dict[str, Any] = {"label": label, "values": values}
+                    raw_winner = in_row.get("winner_idx")
+                    if raw_winner is not None and int(raw_winner) in in_col_map:
+                        new_row["winner_idx"] = in_col_map[int(raw_winner)]
+                    rows.append(new_row)
+
+    for k, v in incoming.items():
+        if k not in ("entities", "groups"):
+            data[k] = copy.deepcopy(v)
+    return data
+
+
+def _merge_narrative(existing: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
+    merged = {**copy.deepcopy(existing), **copy.deepcopy(incoming)}
+    if (
+        "markdown" in incoming
+        and not str(incoming["markdown"] or "").strip()
+        and "markdown" in existing
+    ):
+        merged["markdown"] = existing["markdown"]
+    if isinstance(existing.get("citations"), list) and isinstance(incoming.get("citations"), list):
+        merged["citations"] = _merge_unique(
+            [str(c) for c in existing["citations"]],
+            [str(c) for c in incoming["citations"]],
+        )
+    return merged
+
+
+def _merge_block_payload(existing: ReportBlock, incoming: dict[str, Any] | None) -> dict[str, Any]:
+    if incoming is None:
+        return existing.payload
+    if existing.kind == BlockKind.PROS_CONS:
+        return _merge_pros_cons(existing.payload, incoming)
+    if existing.kind == BlockKind.COMPARISON_MATRIX:
+        return _merge_comparison_matrix(existing.payload, incoming)
+    if existing.kind in (BlockKind.EXECUTIVE_SUMMARY, BlockKind.NARRATIVE_SECTION):
+        return _merge_narrative(existing.payload, incoming)
+    return {**copy.deepcopy(existing.payload), **copy.deepcopy(incoming)}
+
+
 def apply_report_patches(
     report: LivingReport,
     patches: Sequence[ReportPatch],
@@ -90,7 +272,8 @@ def apply_report_patches(
 ) -> ReportPatchResult:
     """Apply incremental `ReportPatch` operations deterministically without mutating `report`.
 
-    Only increments `report.version` when at least one block actually changes.
+    Runs `resolve_patch_operation()` before appending to prevent duplicate singleton or
+    overlapping-title blocks, and only increments `report.version` when a block changes.
     """
     if not patches:
         return ReportPatchResult(report=report.model_copy(deep=True))
@@ -106,7 +289,8 @@ def apply_report_patches(
                 return i
         return None
 
-    for patch in patches:
+    for raw_patch in patches:
+        patch = resolve_patch_operation(report.model_copy(update={"blocks": blocks}), raw_patch)
         idx = index_of(patch.block_id)
         if patch.op == "append_block":
             if idx is None:
@@ -126,16 +310,11 @@ def apply_report_patches(
                 )
             else:
                 existing = blocks[idx]
-                merged_payload = (
-                    {**existing.payload, **copy.deepcopy(patch.payload)}
-                    if patch.payload is not None
-                    else existing.payload
-                )
                 blocks[idx] = existing.model_copy(
                     update={
                         "kind": patch.kind or existing.kind,
                         "title": patch.title or existing.title,
-                        "payload": merged_payload,
+                        "payload": _merge_block_payload(existing, patch.payload),
                         "source_ids": _merge_unique(existing.source_ids, patch.source_ids),
                         "updated_in_version": next_version,
                     }
@@ -148,16 +327,11 @@ def apply_report_patches(
             if idx is None:
                 continue
             existing = blocks[idx]
-            merged_payload = (
-                {**existing.payload, **copy.deepcopy(patch.payload)}
-                if patch.payload is not None
-                else existing.payload
-            )
             blocks[idx] = existing.model_copy(
                 update={
                     "kind": patch.kind or existing.kind,
                     "title": patch.title or existing.title,
-                    "payload": merged_payload,
+                    "payload": _merge_block_payload(existing, patch.payload),
                     "source_ids": _merge_unique(existing.source_ids, patch.source_ids),
                     "updated_in_version": next_version,
                 }

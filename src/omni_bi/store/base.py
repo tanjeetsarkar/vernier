@@ -50,6 +50,7 @@ from omni_bi.project_models import (
     ProjectSourceKind,
     ProjectStatus,
     ProjectSummary,
+    StageMode,
 )
 from omni_bi.reports.models import LivingReport, ReportVersionSummary
 from omni_bi.watch_models import Watch
@@ -125,6 +126,15 @@ class MetadataStore(Protocol):
     async def rollback_project_rename(
         self, adaptation_id: str, *, project_id: str | None = None
     ) -> AdaptationRecord | None: ...
+    async def get_project_state(self, project_id: str) -> tuple[str | None, StageMode]: ...
+    async def patch_project_state(
+        self,
+        project_id: str,
+        *,
+        active_thread_id: str | None = None,
+        update_active_thread: bool = False,
+        stage_mode: StageMode | None = None,
+    ) -> tuple[str | None, StageMode]: ...
 
     # Learning
     async def add_learned_memory(
