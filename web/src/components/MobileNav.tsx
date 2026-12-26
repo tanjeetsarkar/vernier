@@ -44,12 +44,21 @@ export function MobileNav({
   badges: Partial<Record<MobilePane, number>>
   onSelect: (pane: MobilePane) => void
 }) {
+  const activeIndex = Math.max(0, TABS.findIndex((t) => t.id === active))
   return (
     <nav
       aria-label="Sections"
       data-testid="mobile-nav"
       className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-3 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] md:hidden"
     >
+      <span
+        aria-hidden
+        data-testid="mobile-nav-pill"
+        className="v-nav-pill pointer-events-none absolute top-0 left-0 flex w-1/3 justify-center"
+        style={{ transform: `translateX(${activeIndex * 100}%)` }}
+      >
+        <span className="h-0.5 w-8 rounded-full bg-brand" />
+      </span>
       {TABS.map((tab) => {
         const count = badges[tab.id] ?? 0
         const isActive = active === tab.id

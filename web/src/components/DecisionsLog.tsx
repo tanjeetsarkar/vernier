@@ -4,7 +4,7 @@ import { api } from '../api/client'
 import type { Decision, DecisionDetail } from '../api/types'
 import { CitedMarkdown } from './CitedMarkdown'
 import { DecisionCheckIn } from './DecisionCheckIn'
-import { ViewCard } from './ViewCanvas'
+import { ViewCard } from './ViewCard'
 
 const CONFIDENCE_STYLE: Record<Decision['confidence'], string> = {
   high: 'bg-ok-soft text-ok',

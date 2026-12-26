@@ -27,8 +27,6 @@ interface Props {
   onSelectProject: (id: string) => void
   onCreateProject: () => void
   onPatchProject: (id: string, patch: ProjectPatch) => Promise<boolean>
-  onOpenLearning: () => void
-  onOpenBoard: () => void
   onOpenExtensions: () => void
   destination: Destination
   onNavigate: (destination: Destination) => void
@@ -52,8 +50,6 @@ export function WorkspaceBar({
   onSelectProject,
   onCreateProject,
   onPatchProject,
-  onOpenLearning,
-  onOpenBoard,
   onOpenExtensions,
   destination,
   onNavigate,
@@ -331,33 +327,6 @@ export function WorkspaceBar({
                 >
                   <span>Appearance</span>
                   <span className="font-medium capitalize text-ink-muted">{theme}</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="learning-open"
-                  aria-haspopup="dialog"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    onOpenLearning()
-                  }}
-                  className="flex w-full items-center justify-between rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1.5 text-ink hover:bg-surface-subtle"
-                >
-                  <span>System Learning</span>
-                  <span className="text-brand">Open</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="open-board"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    onOpenBoard()
-                  }}
-                  className="flex w-full items-center justify-between rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1.5 text-ink hover:bg-surface-subtle"
-                >
-                  <span>Evidence Graph</span>
-                  <span className="text-brand">Open</span>
                 </button>
               </div>
 

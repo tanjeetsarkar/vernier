@@ -54,4 +54,34 @@ describe('BottomSheet', () => {
     fireEvent.click(screen.getByText('open second'))
     expect(window.history.length).toBe(before + 1)
   })
+
+  it('supports 18%, 55%, and 92% snap points via handle tap and touch drag', () => {
+    renderSheet()
+    fireEvent.click(screen.getByText('open first'))
+    const sheet = screen.getByTestId('bottom-sheet')
+    const handle = screen.getByTestId('sheet-handle')
+
+    expect(sheet.getAttribute('data-snap-point')).toBe('55')
+    fireEvent.click(handle)
+    expect(sheet.getAttribute('data-snap-point')).toBe('92')
+    fireEvent.click(handle)
+    expect(sheet.getAttribute('data-snap-point')).toBe('18')
+    fireEvent.click(handle)
+    expect(sheet.getAttribute('data-snap-point')).toBe('55')
+
+    // Drag upward from 55% -> snaps to 92%.
+    const originalHeight = window.innerHeight
+    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true })
+    fireEvent.touchStart(handle, { touches: [{ clientY: 400 }] })
+    fireEvent.touchMove(handle, { touches: [{ clientY: 100 }] })
+    fireEvent.touchEnd(handle)
+    expect(sheet.getAttribute('data-snap-point')).toBe('92')
+
+    // Drag far downward -> closes the sheet.
+    fireEvent.touchStart(handle, { touches: [{ clientY: 100 }] })
+    fireEvent.touchMove(handle, { touches: [{ clientY: 780 }] })
+    fireEvent.touchEnd(handle)
+    expect(screen.queryByTestId('bottom-sheet')).toBeNull()
+    Object.defineProperty(window, 'innerHeight', { value: originalHeight, configurable: true })
+  })
 })

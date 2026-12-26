@@ -5,8 +5,6 @@ import { fileURLToPath } from 'node:url'
 
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
-import { openBoard, seedBoard } from './investigation_fixtures.ts'
-
 const fixture = (name: string) => fileURLToPath(new URL(`../../tests/fixtures/${name}`, import.meta.url))
 const out = (name: string) => fileURLToPath(new URL(`../../docs/images/${name}`, import.meta.url))
 const QUESTION =
@@ -128,14 +126,8 @@ test('v0.2 phone screenshot', async ({ page }, info) => {
   await shot(page, 'mobile-canvas.png')
 })
 
-test('v0.3 board and learning screenshots', async ({ page, request }, info) => {
+test('v0.3 learning screenshot', async ({ page }, info) => {
   test.skip(info.project.name !== 'guide-v03', 'runs in the "guide-v03" project')
-  const boardFixture = await seedBoard(request, 'Regional service', 3)
-  await openBoard(page, boardFixture.id, false)
-  await expect(page.getByTestId('board-flow')).toHaveAttribute('aria-busy', 'false')
-  await expect(page.getByTestId('board-layout-error')).toHaveCount(0)
-  await shot(page, 'investigation-board.png')
-
   await page.goto('/')
   await page.getByTestId('ask-upload-input').setInputFiles(fixture('sample_sales.csv'))
   await expect(page.getByTestId('ask-ingest-pill')).toContainText('Validated')
@@ -151,8 +143,9 @@ test('v0.3 board and learning screenshots', async ({ page, request }, info) => {
   await expect(run.getByTestId('run-status')).toHaveText('completed')
   await run.getByTestId('endorse-query').click()
   await expect(run.getByTestId('endorse-message')).toContainText('Saved as trusted metric')
-  await page.getByTestId('settings-menu-button').click()
-  await page.getByTestId('learning-open').click()
+  await page.getByTestId('nav-tab-data').click()
+  await page.getByTestId('data-tab-metrics').click()
+  await page.getByRole('button', { name: 'Review System Learning' }).click()
   const drawer = page.getByTestId('learning-drawer')
   await expect(drawer.getByText('Verify disruptions against the carrier notice before exporting.')).toBeVisible()
   await shot(page, 'learning-drawer.png')

@@ -122,8 +122,11 @@ test('Learning stays within the viewport and starts a playbook in Workspace afte
   })
 
   await page.goto('/')
-  await openSettings(page)
-  await page.getByTestId('learning-open').click()
+  const desktopData = page.getByTestId('nav-tab-data')
+  if (await desktopData.isVisible()) await desktopData.click()
+  else await page.getByTestId('nav-data').click()
+  await page.getByTestId('data-tab-metrics').click()
+  await page.getByRole('button', { name: 'Review System Learning' }).click()
   const drawer = page.getByTestId('learning-drawer')
   await expect(drawer.getByText('Track registry changes.')).toBeVisible()
   await expect(drawer.getByText('87%')).toBeVisible()

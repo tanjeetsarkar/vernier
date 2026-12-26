@@ -1,0 +1,89 @@
+/* Vernier v1.2 — Precision Optical Instrument Motion */
+:root {
+  --ease-caliper: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 160ms;
+  --dur-base: 260ms;
+  --dur-slow: 420ms;
+}
+
+/* 1. Report block materialization & brass patch shimmer */
+@keyframes vernier-block-enter {
+  from { opacity: 0; transform: translateY(10px) scale(0.99); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes vernier-patch-pulse {
+  0%   { box-shadow: inset 3px 0 0 0 var(--color-accent), 0 0 0 1px var(--color-accent-soft); }
+  100% { box-shadow: inset 3px 0 0 0 transparent, 0 0 0 1px var(--color-border); }
+}
+
+.v-block-enter {
+  animation: vernier-block-enter var(--dur-base) var(--ease-caliper) both;
+}
+
+.v-block-updated {
+  animation: vernier-patch-pulse 2.4s var(--ease-caliper) forwards;
+}
+
+/* 2. Active research facet optical scanner sweep */
+@keyframes vernier-scan-sweep {
+  0%   { transform: translateX(-100%); }
+  100% { transform: translateX(200%); }
+}
+
+.v-scanner-pill {
+  position: relative;
+  overflow: hidden;
+}
+
+.v-scanner-pill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 50%;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--color-brand) 22%, transparent), transparent);
+  animation: vernier-scan-sweep 1.6s linear infinite;
+}
+
+/* 3. Radial ontology node bloom */
+@keyframes vernier-node-bloom {
+  from { opacity: 0; transform: scale(0.86); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+.v-node-bloom {
+  animation: vernier-node-bloom var(--dur-slow) var(--ease-caliper) both;
+}
+
+/* 4. Stage tab glide & workspace fade */
+@keyframes vernier-stage-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.v-stage-transition {
+  animation: vernier-stage-in var(--dur-fast) var(--ease-caliper) both;
+}
+
+/* 5. Mobile BottomSheet snap & MobileNav active indicator pill */
+.v-sheet-snap {
+  transition: transform 240ms var(--ease-caliper);
+}
+
+.v-nav-pill {
+  transition: transform var(--dur-base) var(--ease-caliper);
+}
+
+/* Accessibility: zero motion for users who prefer reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .v-block-enter,
+  .v-block-updated,
+  .v-scanner-pill::after,
+  .v-node-bloom,
+  .v-stage-transition,
+  .v-sheet-snap,
+  .v-nav-pill {
+    animation: none !important;
+    transition: none !important;
+  }
+}

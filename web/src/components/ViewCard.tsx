@@ -1,5 +1,3 @@
-import type { Edge, Node } from '@xyflow/react'
-
 import type {
   AnomalyCardSpec,
   CardListSpec,
@@ -9,7 +7,6 @@ import type {
   KpiItem,
   ViewSpec,
 } from '../api/types'
-import { graphFromEgoSpec } from '../lib/egoGraph'
 import { CitedMarkdown } from './CitedMarkdown'
 import { FreshnessStrip } from './FreshnessStrip'
 import { TrustDrawer } from './TrustDrawer'
@@ -17,10 +14,82 @@ import { AnomalyCardView } from './views/AnomalyCardView'
 import { CardListView } from './views/CardListView'
 import { ChartView } from './views/ChartView'
 import { ComparisonMatrixView } from './views/ComparisonMatrixView'
-import { EgoExplorerView } from './views/EgoExplorerView'
-import { GraphView } from './views/GraphView'
 import { KpiStripView } from './views/KpiStripView'
 import { TableView } from './views/TableView'
+
+interface SummaryNode {
+  id?: string
+  data?: { label?: string; type?: string }
+  label?: string
+}
+
+interface SummaryEdge {
+  source?: string
+  target?: string
+  label?: string
+}
+
+function GraphSummaryList({ nodes, edges }: { nodes: SummaryNode[]; edges: SummaryEdge[] }) {
+  const labels = new Map<string, string>()
+  for (const n of nodes) {
+    if (n.id) labels.set(n.id, String(n.data?.label ?? n.label ?? n.id))
+  }
+  return (
+    <div className="space-y-3 text-xs" data-testid="graph-summary">
+      <div className="flex flex-wrap gap-1.5">
+        {nodes.map((node, idx) => (
+          <span
+            key={node.id ?? idx}
+            className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] border border-border bg-surface-subtle px-2.5 py-0.5 text-ink"
+          >
+            {node.data?.type && (
+              <span className="font-mono text-[10px] text-ink-muted uppercase">{node.data.type}</span>
+            )}
+            <span className="font-medium">{String(node.data?.label ?? node.label ?? node.id ?? 'Node')}</span>
+          </span>
+        ))}
+      </div>
+      {edges.length > 0 && (
+        <ul className="space-y-1 text-ink-muted">
+          {edges.slice(0, 12).map((edge, idx) => (
+            <li key={idx} className="font-mono text-[11px]">
+              {labels.get(edge.source ?? '') ?? edge.source} →{' '}
+              <span className="text-brand">{edge.label ?? 'related_to'}</span> →{' '}
+              {labels.get(edge.target ?? '') ?? edge.target}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function EgoSummaryList({ spec }: { spec: EgoExplorerSpec }) {
+  return (
+    <div className="space-y-2 text-xs" data-testid="ego-summary">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="rounded-[var(--radius-pill)] bg-brand-soft px-2.5 py-0.5 font-mono text-[10px] font-semibold text-brand uppercase">
+          {spec.focal_type}
+        </span>
+        <span className="font-semibold text-ink">{spec.focal_name}</span>
+      </div>
+      {spec.focal_summary && <p className="text-ink-muted">{spec.focal_summary}</p>}
+      <div className="flex flex-wrap gap-1.5">
+        {spec.neighbors.map((n) => (
+          <span
+            key={`${n.direction}:${n.entity_id}:${n.relation}`}
+            className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] border border-border bg-surface-subtle px-2 py-0.5 text-[11px] text-ink"
+          >
+            <span className="font-mono text-[10px] text-ink-muted">
+              {n.direction === 'outbound' ? `${n.relation} →` : `← ${n.relation}`}
+            </span>
+            <span className="font-medium">{n.name}</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
 
 /** Dispatches each backend `ViewSpec` to its renderer with a single-line trust footer. */
 export function ViewCard({
@@ -44,7 +113,12 @@ export function ViewCard({
       body = <TableView columns={spec.columns as string[]} rows={spec.rows as unknown[][]} />
       break
     case 'graph':
-      body = <GraphView nodes={spec.nodes as Node[]} edges={spec.edges as Edge[]} />
+      body = (
+        <GraphSummaryList
+          nodes={Array.isArray(spec.nodes) ? (spec.nodes as SummaryNode[]) : []}
+          edges={Array.isArray(spec.edges) ? (spec.edges as SummaryEdge[]) : []}
+        />
+      )
       break
     case 'kpi_strip':
       body = <KpiStripView items={(spec.items as KpiItem[] | undefined) ?? []} />
@@ -52,11 +126,9 @@ export function ViewCard({
     case 'card_list':
       body = <CardListView spec={spec as unknown as CardListSpec} />
       break
-    case 'ego_explorer': {
-      const ego = spec as unknown as EgoExplorerSpec
-      body = <EgoExplorerView graph={graphFromEgoSpec(ego)} focal={ego.focal_entity_id} />
+    case 'ego_explorer':
+      body = <EgoSummaryList spec={spec as unknown as EgoExplorerSpec} />
       break
-    }
     case 'anomaly_card':
       body = <AnomalyCardView spec={spec as unknown as AnomalyCardSpec} onAsk={onAsk} />
       break
@@ -112,30 +184,5 @@ export function ViewCard({
         </div>
       </footer>
     </figure>
-  )
-}
-
-export function ViewCanvas({
-  views,
-  citations,
-  onAsk,
-}: {
-  views: ViewSpec[]
-  citations?: Citation[]
-  onAsk?: (prompt: string) => void
-}) {
-  if (!views.length) {
-    return (
-      <p className="text-sm text-ink-subtle">
-        Charts, tables, graphs, and briefs created by a run appear here.
-      </p>
-    )
-  }
-  return (
-    <div className="space-y-3">
-      {views.map((view) => (
-        <ViewCard key={view.id} view={view} citations={citations} onAsk={onAsk} />
-      ))}
-    </div>
   )
 }

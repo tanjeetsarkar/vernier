@@ -5,6 +5,7 @@ export interface OntologyCardData extends Record<string, unknown> {
   entityType: string
   mentionCount: number
   isFocal: boolean
+  bloomDelayMs?: number
 }
 
 export type OntologyFlowNode = Node<OntologyCardData, 'ontology'>
@@ -36,7 +37,8 @@ export function OntologyNodeCard({ data, selected }: NodeProps<OntologyFlowNode>
     <div
       data-testid="ontology-node-card"
       data-entity-type={data.entityType}
-      className={`max-w-[180px] min-w-[120px] rounded-[var(--radius-card)] border px-3 py-2 text-left transition-shadow ${cardClasses(
+      style={{ animationDelay: data.bloomDelayMs ? `${data.bloomDelayMs}ms` : undefined }}
+      className={`v-node-bloom max-w-[180px] min-w-[120px] rounded-[var(--radius-card)] border px-3 py-2 text-left transition-shadow ${cardClasses(
         data.entityType,
         focal,
       )} ${selected ? 'ring-2 ring-brand/60' : ''}`}

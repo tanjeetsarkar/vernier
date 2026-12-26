@@ -54,7 +54,13 @@ function layoutConcentric(
     else ring2.push(n)
   }
 
-  const placeRing = (items: OntologyNode[], radius: number, startAngle = -Math.PI / 2): OntologyFlowNode[] =>
+  const placeRing = (
+    items: OntologyNode[],
+    radius: number,
+    delayOffsetMs: number,
+    delayStepMs: number,
+    startAngle = -Math.PI / 2,
+  ): OntologyFlowNode[] =>
     items.map((node, i) => {
       const angle = startAngle + (2 * Math.PI * i) / Math.max(1, items.length)
       return {
@@ -66,6 +72,7 @@ function layoutConcentric(
           entityType: node.entity_type,
           mentionCount: node.mention_count,
           isFocal: false,
+          bloomDelayMs: Math.min(delayOffsetMs + i * delayStepMs, 420),
         },
       }
     })
@@ -80,10 +87,11 @@ function layoutConcentric(
         entityType: effectiveFocal.entity_type,
         mentionCount: effectiveFocal.mention_count,
         isFocal: true,
+        bloomDelayMs: 0,
       },
     },
-    ...placeRing(ring1, 240),
-    ...placeRing(ring2, 420, -Math.PI / 2 + Math.PI / Math.max(2, ring2.length)),
+    ...placeRing(ring1, 240, 60, 40),
+    ...placeRing(ring2, 420, 180, 20, -Math.PI / 2 + Math.PI / Math.max(2, ring2.length)),
   ]
 
   const visibleIds = new Set(capped.map((n) => n.node_id))
@@ -223,12 +231,10 @@ export function OntologyCanvas({
   projectId,
   refreshKey,
   onRunStarted,
-  onOpenEvidenceBoard,
 }: {
   projectId: string
   refreshKey: number
   onRunStarted: (res: OntologyExpandResponse) => void
-  onOpenEvidenceBoard?: () => void
 }) {
   const [filter, setFilter] = useState<FilterId>('all')
   const [crossTopic, setCrossTopic] = useState(false)
@@ -325,15 +331,6 @@ export function OntologyCanvas({
             <span className="rounded-[var(--radius-pill)] bg-surface-subtle px-2 py-0.5 font-mono text-[11px] text-ink-muted" data-testid="ontology-cap-pill">
               Showing top {data.showing_count} of {data.total_nodes} entities
             </span>
-          )}
-          {onOpenEvidenceBoard && (
-            <button
-              type="button"
-              onClick={onOpenEvidenceBoard}
-              className="rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1 text-xs font-medium text-ink-muted hover:border-brand hover:text-brand"
-            >
-              Evidence Board
-            </button>
           )}
         </div>
       </div>

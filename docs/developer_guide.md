@@ -286,20 +286,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `web/src/lib/useProjects.ts` | Project selection, list refresh, and project edit actions. |
 | `web/src/lib/useProjectThread.ts` | Loads the active project's thread history and starts scoped runs. |
 | `web/src/lib/workspaceSession.ts` | Per-project memory + `localStorage` cache for active thread, stage mode, rail collapse, scroll position, and last project ID. |
-| `web/src/lib/egoGraph.ts` | Ego-graph helpers: `graphFromEgoSpec`, `graphFromFlow`, `hubNode` (highest degree) and `neighborGroups` (by relation and direction). |
-| `web/src/lib/boardGraph.ts` | Dated evidence bins, high-degree filtering and homogeneous leaf groups. |
-| `web/src/lib/boardFlow.tsx` | React Flow group/cluster renderers and epistemic edges. |
-| `web/src/lib/boardLayout.ts` | ELK layout construction and pin preservation. |
-| `web/src/lib/boardLayoutClient.ts` | Worker lifecycle and stale layout response handling. |
-| `web/src/lib/boardLayoutTypes.ts` | Typed worker messages and layout modes. |
-| `web/src/lib/boardTimeBar.tsx` | ECharts histogram and accessible evidence date range. |
-| `web/src/lib/elkWorker.ts` | Off-main-thread ELK layout. |
-| `web/src/components/investigation/InvestigationBoard.tsx` | Board shell, entity creation, mobile explorer and project-scoped evidence state. |
-| `web/src/components/investigation/InvestigationCanvas.tsx` | React Flow graph, layout controls, pinning, and selective expansion. |
-| `web/src/components/investigation/EntityNodeCard.tsx` | Zoom-sensitive heterogeneous evidence cards and scoped thumbnails. |
-| `web/src/components/investigation/SelectiveExpandSheet.tsx` | Filterable, bounded neighbor picker. |
-| `web/src/components/investigation/NodeDetails.tsx` | Evidence, clip capture, manual links, and reversible judgement sheet. |
-| `web/src/components/investigation/TransformPanel.tsx` | Schema-driven transform form and job status. |
+| `web/src/styles/motion.css` | GPU-composited optical precision motion tokens and classes (`prefers-reduced-motion` guarded). |
 | `web/src/components/LearningDrawer.tsx` | Scoped audit and review controls, source reliability, and playbook activation/rerun. |
 | `web/src/components/DecisionCheckIn.tsx` | Decision outcome and review date editing. |
 | `web/src/lib/format.ts` | `showValue`: display text for any cell value. |
@@ -307,32 +294,26 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `web/src/lib/useTheme.ts` | Persisted light/dark `.dark` class hook and `useIsDark` observer. |
 | `web/src/components/VernierLogo.tsx` | Geometric Vernier caliper SVG mark and wordmark. |
 | `web/src/components/AskSurface.tsx` | State A idle omnibox: questions, URL/RSS paste, drag-and-drop file pill, and ≤3 starter chips. |
-| `web/src/components/WorkspaceSplit.tsx` | State B split workbench: collapsible `AnalysisRail` + `InsightStage` (`Insights | Evidence Graph | Data`) + live mobile rail drawer. |
+| `web/src/components/WorkspaceSplit.tsx` | State B split workbench: collapsible `AnalysisRail` + `InsightStage` (`Report | Ontology | Data`) + live mobile rail drawer + optical scanner facets. |
 | `web/src/components/DataHub.tsx` | Unified `Data` destination: sources, Medallion pipeline health badges, DLQ replay, and Metrics & Rules tab. |
 | `web/src/components/ActionHub.tsx` | Unified `Actions` destination: pending HITL approvals, decisions log/check-ins, and action channels. |
-| `web/src/components/MobileNav.tsx` | Phone-only 3-tab bottom bar (`Workspace`, `Data`, `Actions`) with pending-approval and unseen-view badges. |
-| `web/src/components/WorkspaceBar.tsx` | Single-row Vernier header with 3 destinations, project switcher, and settings/profile menu. |
-| `web/src/components/ProjectWorkbench.tsx` | Per-project sources, research and result panes, including mobile tabs and in-flight run state. |
-| `web/src/components/SourcesPanel.tsx` | Sources / Glossary & Metrics tabs; upload, URL/RSS ingest, dataset profiles and documents. |
+| `web/src/components/MobileNav.tsx` | Phone-only 3-tab bottom bar (`Workspace`, `Data`, `Actions`) with sliding active indicator pill and badges. |
+| `web/src/components/WorkspaceBar.tsx` | Single-row Vernier header with 3 destinations, project switcher, Extensions plug button, and settings/profile menu. |
 | `web/src/components/SemanticPanel.tsx` | Glossary & Metrics CRUD and endorse toggle; refreshes on the `SEMANTIC_CHANGED` window event. |
-| `web/src/components/ThreadChat.tsx` | Prompt box and the run list; shows `EmptyThreadHome` while the thread is empty; a new `draft` nonce prefills and focuses the prompt. |
-| `web/src/components/EmptyThreadHome.tsx` | Auto-digest card, KPI strip and starter chips from `GET /v1/workspace/starter-state`; refetches when source counts change. |
 | `web/src/components/RunCard.tsx` | One run: status, the "Now:" banner, timeline, answer and the **Endorse Query** button. |
 | `web/src/components/ActivityTimeline.tsx` | Step rows, source plan and expandable request/result/evidence. |
 | `web/src/components/ApprovalCard.tsx` | Approve or reject, with an optional note. |
 | `web/src/components/CitedMarkdown.tsx` | GFM Markdown (`remark-gfm`: tables with horizontal scroll and alignment, task lists, strikethrough, autolinks, footnotes), theme-aware element styling, numbered `[N]` citation pills, the source badge strip, passage popovers (desktop) or sheets (mobile), and the unverified-ID warning. |
-| `web/src/components/BottomSheet.tsx` | `SheetProvider`: one sheet at a time (bottom sheet on phones, right drawer on desktop); closes on ✕, Escape, backdrop or browser Back. |
+| `web/src/components/BottomSheet.tsx` | `SheetProvider`: one sheet at a time (3-snap-point mobile bottom sheet `18%` / `55%` / `92%`, right drawer on desktop); closes on ✕, Escape, backdrop, swipe-down, or browser Back. |
 | `web/src/components/FreshnessStrip.tsx` | One-line sources, row coverage, "Updated …" and uncertainty pills under an answer or view. |
 | `web/src/components/TrustDrawer.tsx` | "How was this calculated?": exact SQL with Copy, coverage, filters, cited passages and caveats; `PassageCard`. |
-| `web/src/components/ViewCanvas.tsx` | `ViewCard` dispatcher for all 9 `ViewSpec.kind`s (with freshness strip and trust drawer when the view has provenance; threads `onAsk` to anomaly cards), and the views list. |
+| `web/src/components/ViewCard.tsx` | `ViewCard` dispatcher for all 9 `ViewSpec.kind`s (with freshness strip, trust drawer, and compact graph/ego summary cards). |
 | `web/src/components/views/ChartView.tsx` | ECharts renderer: 180/300 px height, confined tooltip, a fixed readout bar instead of the tooltip below 640px, legend chips above 6 series. |
 | `web/src/components/views/TableView.tsx` | TanStack Table renderer: cards + row sheet below 640px, toggle to a sticky-first-column table (≤4 columns plus picker on phones). |
-| `web/src/components/views/GraphView.tsx` | React Flow renderer; opens as `EgoExplorerView` on the hub node below 768px ("Open full canvas" / "Ego view" toggle). |
 | `web/src/components/views/KpiStripView.tsx` | KPI strip: value, delta pill, tone and sparkline. |
 | `web/src/components/views/Sparkline.tsx` | Monochrome SVG trend line. |
 | `web/src/components/views/FieldList.tsx` | Label/value list used by detail sheets. |
 | `web/src/components/views/CardListView.tsx` | Entity cards with status pill; tap opens fields and sources in a sheet; optional table toggle. |
-| `web/src/components/views/EgoExplorerView.tsx` | Focal card, neighbours grouped by relation, tap to recenter, breadcrumb back. |
 | `web/src/components/views/AnomalyCardView.tsx` | Severity border, observed vs expected, sparkline and the "Ask:" follow-up chip. |
 | `web/src/components/views/ComparisonMatrixView.tsx` | Sticky-label table with winner highlight; two entity pickers plus accordions below 640px. |
 | `web/src/lib/tone.ts` | `TONE_CLASSES`: the only place status colours are defined. |
@@ -538,7 +519,7 @@ If the ingestor should be reachable from the UI, wire it into `AskSurface.tsx` a
 Implement `name`, `kind`, `description` and `InputSchema`, plus `build_spec(run_id, params) -> ViewSpec`; `visualizers/brief_spec.py` is the smallest example. `create_view` lists every visualizer's `description` to the model, so keep it a compact schema summary. A **new `kind`** also needs:
 - `ViewKind` in `models.py` and in `web/src/api/types.ts` (put a strict spec model in `view_models.py` and use it as `InputSchema`);
 - a renderer under `web/src/components/views/` that fits a 360px phone (no horizontal page overflow; use `useIsCompact` for a compact layout and `useSheet` for details);
-- a `case` in `ViewCanvas.tsx` (unknown kinds fall back to JSON);
+- a `case` in `ViewCard.tsx` (unknown kinds fall back to JSON);
 - the views table in [user_guide.md §4](user_guide.md#views).
 
 ### 7.5 Plugin safety rules
@@ -783,5 +764,11 @@ Milestone M11 builds on v1.1 via `alembic/versions/0008_v1_2_session_and_governa
 
 - **Schema & migration (`0008`):** Adds `last_active_thread_id` (nullable, backfilled from each project's latest thread on upgrade) and `last_stage_mode` (`DEFAULT 'report'`) on `projects`, plus append-only `audit_events` (`project_id` nullable, no FK) and `usage_telemetry` (`project_id` nullable FK to `projects.id`, ready for M14 dual-model `tier` tracking and monthly budget sums). Per-project `monthly_token_budget` is deferred to M14.
 - **Session state API (`api/routes/projects.py`):** `GET/PATCH /v1/projects/{project_id}/state` returns `ProjectSessionState` (`project_id`, `active_thread_id`, `stage_mode`, latest `report`, active thread `messages`, `ontology_node_count`). `create_thread` and `create_run` update `projects.last_active_thread_id` atomically inside `sqlite_runs.py`.
-- **Frontend continuity (`workspaceSession.ts`, `useProjects.ts`, `ProjectWorkbench.tsx`, `WorkspaceSplit.tsx`):** Caches per-project `activeThreadId`, `stageMode`, `railCollapsed`, `reportVersion`, and debounced `scrollTop` in memory + `localStorage` (`vernier:workspace_sessions:v1`), persists `lastProjectId` (`vernier:last_project_id:v1`) with `prj_default` fallback, keeps `WorkspaceSplit` mounted across `Workspace <-> Data <-> Actions` switches, and gates `+ New Research` locally until the user submits a prompt.
+- **Frontend continuity (`workspaceSession.ts`, `useProjects.ts`, `App.tsx`, `WorkspaceSplit.tsx`):** Caches per-project `activeThreadId`, `stageMode`, `railCollapsed`, `reportVersion`, and debounced `scrollTop` in memory + `localStorage` (`vernier:workspace_sessions:v1`), persists `lastProjectId` (`vernier:last_project_id:v1`) with `prj_default` fallback, keeps `WorkspaceSplit` mounted across `Workspace <-> Data <-> Actions` switches, and gates `+ New Research` locally until the user submits a prompt.
 - **Smart report block matcher (`reports/block_matcher.py`, `reports/patcher.py`):** `resolve_patch_operation()` converts duplicate `append_block` patches into `update_block` for exact IDs, singleton kinds (`executive_summary`, `kpi_strip`, `pros_cons`, `comparison_matrix`, `ontology_snapshot`), and `>= 0.55` Jaccard title overlap within the same `kind`. `apply_report_patches()` resolves against the in-flight block list and performs kind-aware merges (`pros_cons` deduplication, `comparison_matrix` column/row upsert with `winner_idx` remapping, narrative/executive-summary citation and `source_ids` unioning, and in-place `chart` updates).
+
+## 19. v1.2 UI Declutter & Futuristic Precision Motion (M12)
+
+- **Legacy declutter:** Deleted the 10 superseded components (`EmptyThreadHome`, `ProjectWorkbench`, `ViewCanvas`, `InvestigationBoard`, `InvestigationCanvas`, `EntityNodeCard`, `SelectiveExpandSheet`, `TransformPanel`, `GraphView`, `EgoExplorerView`), their orphaned companions (`ThreadChat`, `SourcesPanel`, `NodeDetails`, `lib/board*.ts*`, `lib/elkWorker.ts`, `lib/egoGraph.ts`), `web/e2e/investigation_board.spec.ts`, `docs/images/investigation-board.png`, and the unused `elkjs` dependency.
+- **Consolidation & shell:** Extracted `ViewCard.tsx` (compact graph/ego summary cards, no `@xyflow/react` dependency) for `ReportCanvas` and `DecisionsLog`. Moved `ProjectSession` directly into `App.tsx`, preserving all M11 continuity invariants. Restricted `LearningDrawer` strictly to `Data → Metrics & Rules`.
+- **Precision motion (`web/src/styles/motion.css`):** Pure GPU-composited `transform`/`opacity` keyframes (< 5 KB, guarded by `@media (prefers-reduced-motion: reduce)`): `.v-block-enter` and `.v-block-updated` in `ReportCanvas`, `.v-scanner-pill` on pending research facets and `.v-stage-transition` in `WorkspaceSplit`, staggered `.v-node-bloom` on the inner card in `OntologyNodeCard`, 3 tactile snap-points (`18%`, `55%`, `92%`) with touch-drag and handle-tap cycling in `BottomSheet`, and a `translateX` sliding active indicator pill in `MobileNav`.

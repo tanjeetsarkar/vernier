@@ -94,12 +94,12 @@ The header has **strictly 3 destinations**, a project switcher, `+ New`, an **Ex
 | **`Data`** | Manage datasets, documents, URLs/feeds, Medallion sync health, DLQ quarantine replay, and **Metrics & Rules**. |
 | **`Actions`** | Approve pending HITL actions, manage recurring **Watches**, audit **Decisions & check-ins**, and view action channels. |
 | **Extensions icon (plug)** | Open **Extensions & Research Packs** to toggle/create domain research packs, check connector readiness, test MCP tool servers, and inspect approval-gated actions. |
-| **Settings menu (`⋮`)** | Rename project, toggle **Include Global Knowledge**, opt in to public web search, switch **Light / Dark** theme, open **System Learning**, open **Evidence Graph**, or enter an optional `OMNI_API_KEY`. |
+| **Settings menu (`⋮`)** | Rename project, toggle **Include Global Knowledge**, opt in to public web search, switch **Light / Dark** theme, or enter an optional `OMNI_API_KEY`. |
 
 ![Vernier header bar](images/workspace-bar.png)
 
 - **Projects** isolate sources, threads, and decisions. Your first upload or question auto-names an untitled project; rename it to lock the name.
-- **On phones (`< 768px`)**, a 3-tab bottom bar mirrors `Workspace`, `Data`, and `Actions`. Visuals stay on top, and the thread opens in a slide-up drawer.
+- **On phones (`< 768px`)**, a 3-tab bottom bar with a sliding active indicator pill mirrors `Workspace`, `Data`, and `Actions`. Bottom panels snap cleanly across **18%** (peek), **55%** (split), and **92%** (full) heights via touch drag or handle tap.
 
 ![Mobile Workspace with 3-tab bottom bar](images/mobile-canvas.png)
 
@@ -157,7 +157,6 @@ Click **`Ontology`** in `InsightStage` to explore typed domain entities and dire
 - **Anti-hairball cap:** Shows at most **25 entities** ranked by mentions and connections (displays a `Showing top 25 of N entities` pill when more exist).
 - **Filters & Cross-Topic bridging:** Filter by `All`, `Competitors`, `Pros & Cons`, or `Ecosystem`, and toggle **`Cross-Topic`** to highlight entities shared with other Vernier projects.
 - **Inspect & expand:** Click any entity node to open its slide-over inspector with aliases, *Outgoing*/*Incoming* labeled relationships (`COMPETES_WITH`, `HAS_RISK`, `MADE_BY`, …), verbatim source quotes, and **`Research deeper on "<label>"`** (starts a targeted follow-up run that updates both the report and ontology).
-- **Legacy Evidence Board:** Click **`Evidence Board`** in the toolbar (or open **Settings → Evidence Graph**) to access the full raw-evidence investigation board.
 
 ![Focal radial Ontology Explorer](images/ontology-canvas.png)
 
@@ -187,14 +186,9 @@ Click **`Ontology`** in `InsightStage` to explore typed domain entities and dire
 | `card_list` | Entity cards with status pill and detail drawer. |
 | `comparison_matrix` | Side-by-side comparison of 2–6 options with winner highlight. |
 | `anomaly_card` | Flagged deviation with observed vs. expected range and follow-up prompt. |
-| `graph` | Interactive node-link graph (`Ego view` on phones). |
-| `ego_explorer` | One entity and its grouped one-hop connections. |
+| `graph` | Compact node/relation summary card inside reports and decisions (use the `Ontology` tab for the interactive radial graph). |
+| `ego_explorer` | Focal entity badge and grouped one-hop connection chips. |
 | `brief` | Structured cited Markdown summary. |
-
-### Evidence Graph
-Open **`Evidence Graph`** in `InsightStage` (or from the Settings menu before starting a run) to link typed entities, resolve duplicates without losing conflicting statements (*contested* markers), run public transforms, pin nodes across layouts (`Layered`, `Radial`, `Grouped`, `Stress`), and attach manual clips to paywalled/blocked cards.
-
-![Evidence Graph investigation board](images/investigation-board.png)
 
 ---
 
@@ -204,7 +198,7 @@ Open **`Evidence Graph`** in `InsightStage` (or from the Settings menu before st
 - **Workflow & Notification Channels:** Set `WORKFLOW_WEBHOOK_URL` (+ optional `WORKFLOW_WEBHOOK_SECRET` for HMAC-SHA256 `X-Vernier-Signature`) to trigger **n8n** / **Windmill**, or `APPRISE_URLS` to notify Slack, Teams, Discord, Telegram, Email, or PagerDuty.
 - **Recurring Watches:** In **`Actions`**, attach a cron schedule to any endorsed SQL query. The worker re-evaluates it on schedule and after linked `pipeline_sync` refreshes, highlighting metric changes inside **`Decision check-in`** without overwriting human review notes.
 - **Decisions Log:** Filter recorded recommendations by confidence (`low`, `medium`, `high`), inspect linked evidence and views, and record outcome check-ins (**Pending**, **Confirmed**, **Partial**, **Wrong**).
-- **System Learning:** Open from **`Settings → System Learning`** or **`Data → Metrics & Rules`** to review suggested SQL patterns, judgment rules (with optional **Promote to Global** and **Rollback**), source reliability, and reusable playbooks.
+- **System Learning:** Open from **`Data → Metrics & Rules → Review System Learning`** to review suggested SQL patterns, judgment rules (with optional **Promote to Global** and **Rollback**), source reliability, and reusable playbooks.
 
 ![Decisions log with linked evidence](images/decisions-log.png)
 ![System Learning drawer](images/learning-drawer.png)
@@ -353,7 +347,7 @@ uv run omni-bi ingest dlt_connector --params '{
 ## 8. Privacy, web search, and auth
 
 - **Opt-in web search:** Disabled by default. Requires both a configured provider (`WEB_SEARCH_PROVIDER`) and toggling **Allow public web search** in the Settings menu. Queries are minimized (dataset names, column names, URLs, emails, IPs, and secret-like tokens are stripped). When coverage is `MISSING` or `PARTIAL`, Vernier fetches 3–5 public pages, stores raw Bronze blobs, indexes Silver documents, and extracts quantitative tables into `web_extracted_<run_id>`.
-- **Blocked sources:** Respects `robots.txt` and rate limits; paywalls, logins, and challenges are recorded without bypassing. Supply permitted HTML/PDF/image copies via the Evidence Graph card or `POST /v1/projects/{id}/manual-clip`.
+- **Blocked sources:** Respects `robots.txt` and rate limits; paywalls, logins, and challenges are recorded without bypassing. Supply permitted HTML/PDF/image copies via `POST /v1/projects/{id}/manual-clip`.
 - **Read-only SQL & timeout:** Queries are restricted to `SELECT`/`WITH`, capped at `SQL_ROW_LIMIT`, and executed in isolated read-only DuckDB connections. Runs enforce `DEFAULT_TIMEOUT_SECONDS` (active time) and can be cancelled anytime.
 - **Auth modes (`OMNI_BI_AUTH_MODE`):**
   - `local` *(default)*: open on localhost when `OMNI_ADMIN_PASSWORD_HASH` is unset and `OMNI_AUTH_REQUIRED=false`; enforces Argon2 login + signed session cookie once configured (or `OMNI_API_KEY` for programmatic access).

@@ -4,7 +4,7 @@ import { useSheet } from '../lib/sheet'
 import { CitedMarkdown } from './CitedMarkdown'
 import { FreshnessStrip } from './FreshnessStrip'
 import { TrustDetails } from './TrustDrawer'
-import { ViewCard } from './ViewCanvas'
+import { ViewCard } from './ViewCard'
 import { ChartView } from './views/ChartView'
 import { ComparisonMatrixView } from './views/ComparisonMatrixView'
 import { KpiStripView } from './views/KpiStripView'
@@ -219,7 +219,7 @@ export function ReportCanvas({
       </header>
 
       <div className="grid grid-cols-12 gap-4">
-        {blocks.map((block) => {
+        {blocks.map((block, idx) => {
           const highlighted = highlightedBlockIds.has(block.block_id)
           const isViewKind =
             block.kind === 'chart' ||
@@ -231,8 +231,9 @@ export function ReportCanvas({
               data-testid={isViewKind ? 'view-card' : 'report-block'}
               data-kind={block.kind}
               data-block-id={block.block_id}
+              style={{ animationDelay: `${Math.min(idx * 40, 240)}ms` }}
               className={`${colSpan(block)} @container min-w-0 rounded-[var(--radius-card)] border bg-surface p-4 max-md:p-3 ${
-                highlighted ? 'border-accent ring-1 ring-accent/40' : 'border-border'
+                highlighted ? 'v-block-updated border-accent' : 'v-block-enter border-border'
               }`}
             >
               <div className="mb-3 flex flex-wrap items-center gap-2">

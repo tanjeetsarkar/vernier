@@ -296,8 +296,9 @@ it('keeps shared learning read-only and attaches a late playbook run to its orig
     }
   })
   await screen.findByRole('option', { name: 'Market' })
-  openSettingsMenu()
-  fireEvent.click(screen.getByTestId('learning-open'))
+  fireEvent.click(screen.getByTestId('nav-tab-data'))
+  fireEvent.click(screen.getByTestId('data-tab-metrics'))
+  fireEvent.click(screen.getByRole('button', { name: 'Review System Learning' }))
   await screen.findByText('Verify official sources')
   expect(screen.getByRole('button', { name: 'Rollback' })).toBeTruthy()
   expect(screen.getByText('Evidence runs')).toBeTruthy()
@@ -309,8 +310,8 @@ it('keeps shared learning read-only and attaches a late playbook run to its orig
 
   fireEvent.click(screen.getByRole('button', { name: 'Close' }))
   fireEvent.change(selection(), { target: { value: second } })
-  openSettingsMenu()
-  fireEvent.click(screen.getByTestId('learning-open'))
+  fireEvent.click(screen.getByTestId('data-tab-metrics'))
+  fireEvent.click(screen.getByRole('button', { name: 'Review System Learning' }))
   await screen.findByText('Judgment rule · Global (read-only)')
   expect(screen.queryByRole('button', { name: 'Rollback' })).toBeNull()
   expect(screen.queryByText('Evidence runs')).toBeNull()

@@ -2,11 +2,9 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { ComparisonMatrixSpec, EgoExplorerSpec } from '../../api/types'
-import { graphFromEgoSpec, graphFromFlow, hubNode } from '../../lib/egoGraph'
+import type { ComparisonMatrixSpec } from '../../api/types'
 import { SheetProvider } from '../BottomSheet'
 import { ComparisonMatrixView } from './ComparisonMatrixView'
-import { EgoExplorerView } from './EgoExplorerView'
 import { TableView } from './TableView'
 
 const phone = () =>
@@ -55,56 +53,6 @@ describe('TableView', () => {
     render(<TableView columns={COLUMNS} rows={ROWS} />)
     expect(within(screen.getByTestId('table')).getAllByRole('columnheader')).toHaveLength(6)
     expect(screen.queryByTestId('table-mode-toggle')).toBeNull()
-  })
-})
-
-describe('EgoExplorerView', () => {
-  const graph = graphFromFlow(
-    [
-      { id: 'acme', data: { label: 'Acme Logistics', type: 'supplier' } },
-      { id: 'ne', data: { label: 'Northeast', type: 'region' } },
-      { id: 'strike', data: { label: 'Port strike', type: 'event' } },
-      { id: 'gulf', data: { label: 'Gulf Freight', type: 'supplier' } },
-    ],
-    [
-      { source: 'acme', target: 'ne', label: 'ships to' },
-      { source: 'strike', target: 'acme', label: 'disrupts' },
-      { source: 'gulf', target: 'ne', label: 'could serve' },
-    ],
-  )
-
-  it('centres on the hub, recentres on tap, and walks back via the breadcrumb', () => {
-    expect(hubNode(graph)).toBe('acme')
-    render(<EgoExplorerView graph={graph} focal="acme" />)
-    expect(screen.getByTestId('ego-focal').textContent).toContain('Acme Logistics')
-    expect(screen.getByText('ships to →')).toBeTruthy()
-    expect(screen.getByText('← disrupts')).toBeTruthy()
-
-    fireEvent.click(screen.getByRole('button', { name: /Northeast/ }))
-    expect(screen.getByTestId('ego-focal').textContent).toContain('Northeast')
-    expect(screen.getAllByTestId('ego-neighbor').map((b) => b.textContent)).toEqual([
-      expect.stringContaining('Gulf Freight'),
-      expect.stringContaining('Acme Logistics'),
-    ])
-
-    fireEvent.click(within(screen.getByTestId('ego-breadcrumb')).getByRole('button', { name: 'Acme Logistics' }))
-    expect(screen.getByTestId('ego-focal').textContent).toContain('Acme Logistics')
-    expect(screen.queryByTestId('ego-breadcrumb')).toBeNull()
-  })
-
-  it('turns an ego_explorer spec into a star graph that keeps direction', () => {
-    const spec: EgoExplorerSpec = {
-      focal_entity_id: 'acme',
-      focal_name: 'Acme Logistics',
-      focal_type: 'supplier',
-      focal_summary: null,
-      neighbors: [
-        { entity_id: 'strike', name: 'Port strike', entity_type: 'event', relation: 'disrupted by', direction: 'inbound', evidence_doc_ids: ['doc_1'], confidence: 1 },
-      ],
-    }
-    expect(graphFromEgoSpec(spec).edges).toEqual([
-      { source: 'strike', target: 'acme', relation: 'disrupted by', confidence: 1, evidence: ['doc_1'] },
-    ])
   })
 })
 

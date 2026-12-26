@@ -8,13 +8,12 @@ import type {
   ResearchPack,
   StageMode,
 } from '../api/reportTypes'
-import type { Dataset, DatasetPreview, DocumentSummary, ViewSpec } from '../api/types'
+import type { Dataset, DatasetPreview, ViewSpec } from '../api/types'
 import { useSheet } from '../lib/sheet'
 import { liveStatusLabel } from '../lib/timeline'
 import type { RunEntry, useProjectThread } from '../lib/useProjectThread'
 import type { RunSession } from '../lib/useRun'
 import { getCachedWorkspace, saveCachedWorkspace } from '../lib/workspaceSession'
-import { InvestigationBoard } from './investigation/InvestigationBoard'
 import { OntologyCanvas } from './investigation/OntologyCanvas'
 import { ReportCanvas } from './ReportCanvas'
 import { RunCard } from './RunCard'
@@ -24,10 +23,8 @@ import { TableView } from './views/TableView'
 interface Props {
   projectId: string
   mobile: boolean
-  webEnabled: boolean
   keyRevision: number
   datasets: Dataset[]
-  documents: DocumentSummary[]
   runs: RunEntry[]
   sessions: Record<string, RunSession | undefined>
   selectedRun: string | null
@@ -149,10 +146,8 @@ function facetSymbol(status: string): string {
 export function WorkspaceSplit({
   projectId,
   mobile,
-  webEnabled,
   keyRevision,
   datasets,
-  documents,
   runs,
   sessions,
   selectedRun,
@@ -176,7 +171,6 @@ export function WorkspaceSplit({
     () => initialCached?.stageMode ?? null,
   )
   const stageMode: StageMode = stageOverride ?? initialStageMode ?? 'report'
-  const [showLegacyBoard, setShowLegacyBoard] = useState(false)
   const [railCollapsed, setRailCollapsed] = useState<boolean>(
     () => initialCached?.railCollapsed ?? false,
   )
@@ -277,7 +271,6 @@ export function WorkspaceSplit({
 
   const selectStageMode = (id: StageMode) => {
     setStageOverride(id)
-    if (id !== 'ontology') setShowLegacyBoard(false)
     void api.patchProjectState(projectId, { stage_mode: id }).catch(() => {
       // silent background sync
     })
@@ -456,7 +449,7 @@ export function WorkspaceSplit({
                     facet.status === 'completed' || facet.status === 'covered_locally'
                       ? 'bg-ok-soft text-ok'
                       : facet.status === 'pending'
-                        ? 'bg-brand-soft text-brand'
+                        ? 'v-scanner-pill bg-brand-soft text-brand'
                         : 'bg-surface-subtle text-ink-muted'
                   }`}
                 >
@@ -727,49 +720,37 @@ export function WorkspaceSplit({
           onScroll={onStageScroll}
           className="min-h-0 flex-1 overflow-y-auto p-4 max-md:p-3 max-md:pb-[calc(7.5rem+env(safe-area-inset-bottom))]"
         >
-          {stageMode === 'report' && (
-            <ReportCanvas
-              report={report}
-              loading={reportLoading}
-              highlightedBlockIds={highlightedBlockIds}
-              onDismissHighlight={dismissHighlight}
-              runViews={views}
-              citations={current?.citations}
-              provenance={provenance}
-              statusPill={statusPill}
-              onAsk={onAsk}
-              onOpenOntology={() => selectStageMode('ontology')}
-              onPinWatch={onOpenActions}
-            />
-          )}
+          <div key={stageMode} className="v-stage-transition">
+            {stageMode === 'report' && (
+              <ReportCanvas
+                report={report}
+                loading={reportLoading}
+                highlightedBlockIds={highlightedBlockIds}
+                onDismissHighlight={dismissHighlight}
+                runViews={views}
+                citations={current?.citations}
+                provenance={provenance}
+                statusPill={statusPill}
+                onAsk={onAsk}
+                onOpenOntology={() => selectStageMode('ontology')}
+                onPinWatch={onOpenActions}
+              />
+            )}
 
-          {stageMode === 'ontology' && (
-            <div className="h-[calc(100vh-11rem)] min-h-[420px]">
-              {showLegacyBoard ? (
-                <InvestigationBoard
-                  projectId={projectId}
-                  mobile={mobile}
-                  webEnabled={webEnabled}
-                  documents={documents}
-                  keyRevision={keyRevision}
-                  embedded
-                  onBack={() => setShowLegacyBoard(false)}
-                  onSourcesChanged={onSourcesChanged}
-                />
-              ) : (
+            {stageMode === 'ontology' && (
+              <div className="h-[calc(100vh-11rem)] min-h-[420px]">
                 <OntologyCanvas
                   projectId={projectId}
                   refreshKey={keyRevision + (current?.ontologyUpdate?.totalNodes ?? 0)}
                   onRunStarted={onOntologyRunStarted}
-                  onOpenEvidenceBoard={() => setShowLegacyBoard(true)}
                 />
-              )}
-            </div>
-          )}
+              </div>
+            )}
 
-          {stageMode === 'data' && (
-            <BackingDataPane projectId={projectId} datasets={datasets} views={views} />
-          )}
+            {stageMode === 'data' && (
+              <BackingDataPane projectId={projectId} datasets={datasets} views={views} />
+            )}
+          </div>
         </div>
       </section>
 
