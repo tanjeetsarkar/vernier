@@ -8,7 +8,17 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
+
+from omni_bi.config_loader import (
+    ModularConfig,
+    YamlConfigSettingsSource,
+    load_modular_config,
+)
 
 
 class McpServerConfig(BaseModel):
@@ -79,7 +89,7 @@ class Settings(BaseSettings):
 
     omni_bi_auth_mode: Literal["local", "forward_auth", "oidc"] = Field(
         default="local",
-        validation_alias=AliasChoices("OMNI_BI_AUTH_MODE", "omni_bi_auth_mode"),
+        validation_alias=AliasChoices("OMNI_BI_AUTH_MODE", "OMNI_AUTH_MODE", "omni_bi_auth_mode"),
     )
     omni_bi_master_key: SecretStr | None = Field(
         default=None,
@@ -156,6 +166,29 @@ class Settings(BaseSettings):
                 return bool(self.exa_api_key)
             case _:
                 return False
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Precedence: init kwargs > process env > .env > config/*.yaml > defaults."""
+        return (
+            init_settings,
+            env_settings,
+            dotenv_settings,
+            YamlConfigSettingsSource(settings_cls),
+            file_secret_settings,
+        )
+
+    @cached_property
+    def modular(self) -> ModularConfig:
+        """Validated `config/*.yaml` sections (runtime, llm, agents, access, prompts)."""
+        return load_modular_config()
 
     @cached_property
     def mcp_servers(self) -> list[McpServerConfig]:

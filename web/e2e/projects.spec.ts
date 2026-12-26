@@ -86,6 +86,7 @@ test('Learning stays within the viewport and starts a playbook in Workspace afte
     const path = `/v1/projects/${projectId}`
     const scope = url.searchParams.get('project_id')
     if (url.pathname === path) return route.fulfill({ json: { id: projectId, name: 'Default Workspace', status: 'active', goal_summary: 'Track registry changes.', include_global_knowledge: false } })
+    if (url.pathname === `${path}/state`) return route.fulfill({ json: { project_id: projectId, active_thread_id: null, stage_mode: 'report', report: null, messages: [], ontology_node_count: 0 } })
     if (url.pathname === `${path}/adaptations`) return route.fulfill({ json: [record] })
     if (url.pathname === `${path}/learning/sources`) return route.fulfill({ json: [{
       source_key: longSource, entity_type: 'Organization', total_calls: 10, success_calls: 8, blocked_calls: 1,

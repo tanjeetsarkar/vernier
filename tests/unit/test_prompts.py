@@ -142,3 +142,33 @@ def test_prompt_and_tool_descriptions_cover_supporting_guidance() -> None:
     for level in ("`high`", "`medium`", "`low`"):
         assert level in RecordDecisionTool.description
     assert "columns length" in TableVisualizer.description
+
+
+def test_get_system_prompt_reads_planner_yaml_and_falls_back(tmp_path: object) -> None:
+    from pathlib import Path
+
+    from omni_bi.harness.prompts import get_system_prompt
+
+    assert isinstance(tmp_path, Path)
+    # Missing directory falls back to built-in SYSTEM_PROMPT.
+    assert get_system_prompt(tmp_path / "missing") == SYSTEM_PROMPT
+
+    # Empty planner template falls back to built-in SYSTEM_PROMPT.
+    prompts_dir = tmp_path / "prompts"
+    prompts_dir.mkdir()
+    (prompts_dir / "planner.yaml").write_text(
+        'version: "1.1"\ndescription: "empty"\ntemplate: "   "\n',
+        encoding="utf-8",
+    )
+    assert get_system_prompt(tmp_path) == SYSTEM_PROMPT
+
+    # Custom template overrides both get_system_prompt() and build_system_prompt().
+    (prompts_dir / "planner.yaml").write_text(
+        'version: "2.0"\ndescription: "custom"\ntemplate: |\n  Custom analyst rules.\n',
+        encoding="utf-8",
+    )
+    custom = get_system_prompt(tmp_path)
+    assert custom == "Custom analyst rules.\n"
+    built = build_system_prompt([], [], system_prompt=custom)
+    assert built.startswith("Custom analyst rules.\n")
+

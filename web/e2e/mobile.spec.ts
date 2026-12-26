@@ -87,16 +87,14 @@ test('v0.2 scenario on a phone, then on desktop', async ({ page }) => {
   await expect(table.getByTestId('pinned-cell').first()).toHaveCSS('position', 'sticky')
 
   const graph = view(page, 'graph')
-  await expect(graph.getByTestId('ego-focal')).toContainText('Acme Logistics')
-  await graph.getByTestId('ego-neighbor').filter({ hasText: 'Northeast' }).click()
-  await expect(graph.getByTestId('ego-focal')).toContainText('Northeast')
-  await expect(graph.getByTestId('ego-breadcrumb')).toContainText('Acme Logistics')
+  await expect(graph.getByTestId('graph-summary')).toContainText('Acme Logistics')
+  await expect(graph.getByTestId('graph-summary')).toContainText('Northeast')
 
   await view(page, 'card_list').getByTestId('card-list-item').first().click()
   await expect(page.getByTestId('bottom-sheet')).toContainText('Acme Logistics')
   await page.getByTestId('sheet-close').click()
   await expect(view(page, 'comparison_matrix').getByTestId('comparison-matrix-compact')).toBeVisible()
-  await expect(view(page, 'ego_explorer').getByTestId('ego-focal')).toContainText('Acme Logistics')
+  await expect(view(page, 'ego_explorer').getByTestId('ego-summary')).toContainText('Acme Logistics')
   await expectNoHorizontalOverflow(page)
 
   // 5. The anomaly's follow-up question prefills the prompt and opens the mobile thread drawer.
@@ -108,7 +106,7 @@ test('v0.2 scenario on a phone, then on desktop', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   await expect(page.getByTestId('mobile-nav')).toBeHidden()
   await expect(page.getByTestId('pane-rail')).toBeVisible()
-  await expect(view(page, 'graph').getByTestId('graph')).toBeVisible()
+  await expect(view(page, 'graph').getByTestId('graph-summary')).toBeVisible()
   await expect(view(page, 'comparison_matrix').getByTestId('comparison-matrix')).toBeVisible()
   await expect(view(page, 'chart').getByTestId('chart-readout')).toHaveCount(0)
   await page.getByTestId('pane-rail').getByTestId('citation').first().click()

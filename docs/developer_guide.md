@@ -56,14 +56,15 @@ For hosted models, follow the [OpenRouter setup](user_guide.md#use-openrouter) i
 
 ### Docker & container workflow
 
-Vernier ships a multi-stage root `Dockerfile` (Node 22 Vite build → slim Python 3.12 `uv` runtime, non-root `vernier` user) and a profile-based `compose.yaml` (`migrate` → `vernier-worker` → `vernier-api`, sharing `vernier_data` at `/data`):
+Vernier ships a multi-stage root `Dockerfile` (Node 22 Vite build → slim Python 3.12 `uv` runtime, non-root `vernier` user, baking `config/` at `/app/config`) and a profile-based `compose.yaml` (`migrate` → `vernier-worker` → `vernier-api`, sharing `vernier_data` at `/data` and mounting `./config:/config:ro` with `OMNI_CONFIG_DIR=/config` for rebuild-free config and prompt edits):
 
 ```bash
-cp .env.example .env
+uv run omni-bi init
 docker compose up -d --build
 docker compose --profile search --profile docs --profile actions --profile team up -d
 docker compose logs -f vernier-api vernier-worker
 docker compose exec vernier-api alembic current
+docker compose exec vernier-api omni-bi doctor
 docker compose exec vernier-api omni-bi backup --out /data/backups
 docker compose --profile search --profile docs --profile actions --profile team config --quiet
 ```
@@ -93,7 +94,8 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | :--- | :--- |
 | `omni_bi/__init__.py` | Package version. |
 | `omni_bi/cli.py` | Typer CLI: `serve`, `worker`, `ingest`, `plugins`, `semantic import/export`, `schema`, `backup`, `restore`, `version`. |
-| `omni_bi/config.py` | `Settings` (pydantic-settings), `McpServerConfig`, data-dir paths. |
+| `omni_bi/config.py` | `Settings` (pydantic-settings), `McpServerConfig`, data-dir paths, `modular` property. |
+| `omni_bi/config_loader.py` | Pydantic-validated `config/*.yaml` and `config/prompts/*.yaml` loader, `YamlConfigSettingsSource`, legacy `.env` scanner, and starter YAML renderer. |
 | `omni_bi/models.py` | Canonical Pydantic models, event types and payload models. This is the single source of truth. |
 | `omni_bi/project_models.py` | Project, shared-source request, and reversible adaptation records. |
 | `omni_bi/acquisition_models.py` | Blocked acquisition state and allowlisted public metadata. |
@@ -772,3 +774,9 @@ Milestone M11 builds on v1.1 via `alembic/versions/0008_v1_2_session_and_governa
 - **Legacy declutter:** Deleted the 10 superseded components (`EmptyThreadHome`, `ProjectWorkbench`, `ViewCanvas`, `InvestigationBoard`, `InvestigationCanvas`, `EntityNodeCard`, `SelectiveExpandSheet`, `TransformPanel`, `GraphView`, `EgoExplorerView`), their orphaned companions (`ThreadChat`, `SourcesPanel`, `NodeDetails`, `lib/board*.ts*`, `lib/elkWorker.ts`, `lib/egoGraph.ts`), `web/e2e/investigation_board.spec.ts`, `docs/images/investigation-board.png`, and the unused `elkjs` dependency.
 - **Consolidation & shell:** Extracted `ViewCard.tsx` (compact graph/ego summary cards, no `@xyflow/react` dependency) for `ReportCanvas` and `DecisionsLog`. Moved `ProjectSession` directly into `App.tsx`, preserving all M11 continuity invariants. Restricted `LearningDrawer` strictly to `Data → Metrics & Rules`.
 - **Precision motion (`web/src/styles/motion.css`):** Pure GPU-composited `transform`/`opacity` keyframes (< 5 KB, guarded by `@media (prefers-reduced-motion: reduce)`): `.v-block-enter` and `.v-block-updated` in `ReportCanvas`, `.v-scanner-pill` on pending research facets and `.v-stage-transition` in `WorkspaceSplit`, staggered `.v-node-bloom` on the inner card in `OntologyNodeCard`, 3 tactile snap-points (`18%`, `55%`, `92%`) with touch-drag and handle-tap cycling in `BottomSheet`, and a `translateX` sliding active indicator pill in `MobileNav`.
+
+## 20. v1.2 Modular Config Layer & Operator CLI (M13)
+
+- **Layered config (`config_loader.py`, `config.py`, `config/*.yaml`):** Optional `config/runtime.yaml`, `config/llm.yaml`, `config/agents.yaml`, `config/access.yaml`, and `config/prompts/planner.yaml` are validated strictly with Pydantic (`extra="forbid"`). `Settings.settings_customise_sources()` enforces `init kwargs > process env > .env > config/*.yaml > defaults`. `OMNI_AUTH_MODE` is accepted as an alias for `OMNI_BI_AUTH_MODE`. `egress.allow_private_hosts` maps solely to `web_search_allow_private_hosts` so `workflow_allow_private_hosts` stays independently opt-in.
+- **Prompt loading (`harness/prompts.py`):** `get_system_prompt()` loads `config/prompts/planner.yaml` via `load_prompt("planner")` and falls back to the built-in `SYSTEM_PROMPT` when absent or empty; starter `planner.yaml` matches `SYSTEM_PROMPT` verbatim.
+- **Operator CLI (`cli.py`):** `omni-bi init` writes a minimal bootstrap `.env` (`0o600`), Fernet key, session secret, optional Argon2 admin hash, and starter `config/*.yaml` (refusing overwrite without `--force`; setting `auth_required: true` when an admin password is provided). `omni-bi doctor` runs 8 checks (config schema + legacy `.env` deprecation warnings, Fernet key, DB migrations, worker heartbeat, LLM reachability, SearXNG/Docling health, disk space, and security posture) with `--json` output and exit code `1` on any `fail`.

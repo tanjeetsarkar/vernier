@@ -63,6 +63,7 @@ export default defineConfig({
       OMNI_PORT: String(port),
       OMNI_CONTACT_USER_AGENT: 'Vernier Browser Fixture (fixtures@example.invalid)',
       LLM_PROVIDER: 'mock',
+      OMNI_AUTO_DIGEST_LLM: 'false',
       OMNI_MOCK_SCRIPT: process.env.E2E_MOCK_SCRIPT ?? 'tests/fixtures/mock_script_northeast.json',
       OMNI_MOCK_DELAY_MS: process.env.E2E_MOCK_DELAY_MS ?? '250',
       OMNI_API_KEY: '',

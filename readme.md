@@ -2,7 +2,7 @@
 
 **Vernier** (`omni-bi`) is a self-hosted, local-first **Visual Intelligence & Hybrid BI** platform that combines unstructured intelligence (web pages, news, RSS, PDFs) with structured analytics (CSV, Parquet, JSON, APIs, databases) inside a bounded, auditable LLM research harness.
 
-Vernier **v1.1** runs on embedded SQLite (WAL + FTS5 + `sqlite-vec`) and read-only DuckDB over immutable Silver Parquet snapshots — with zero required message brokers or external graph/vector servers. It ships with **Research Packs & a Multi-Facet Planner**, **Living Multi-Block Reports** with incremental patching and Markdown/HTML export, a **Typed Domain Ontology** with a concentric radial explorer and cross-project bridging, a **3-Tier Fixed-Budget Context Manager**, a visible **Extensions Catalog**, and human-in-the-loop (HITL) approval gates for every external action.
+Vernier **v1.2** runs on embedded SQLite (WAL + FTS5 + `sqlite-vec`) and read-only DuckDB over immutable Silver Parquet snapshots — with zero required message brokers or external graph/vector servers. It ships with **Research Packs & a Multi-Facet Planner**, **Living Multi-Block Reports** with smart in-place block matching and Markdown/HTML export, a **Typed Domain Ontology** with a concentric radial explorer and cross-project bridging, a **3-Tier Fixed-Budget Context Manager**, **Seamless Workspace Continuity**, a lightweight GPU-composited **Precision Motion System**, **Modular `config/*.yaml` Configuration** with `omni-bi init` / `omni-bi doctor`, a visible **Extensions Catalog**, and human-in-the-loop (HITL) approval gates for every external action.
 
 ## What it does
 
@@ -17,8 +17,9 @@ Vernier **v1.1** runs on embedded SQLite (WAL + FTS5 + `sqlite-vec`) and read-on
 ### Option A — Docker Compose (recommended)
 
 ```bash
-cp .env.example .env                    # set LLM_* values (or keep local Ollama)
+uv run omni-bi init                     # interactive wizard -> minimal .env (0600) + config/*.yaml
 docker compose up -d --build            # migrate -> vernier-worker -> vernier-api (:8000)
+docker compose exec vernier-api omni-bi doctor
 
 # Optional service profiles:
 docker compose --profile search up -d   # SearXNG web search
@@ -27,15 +28,18 @@ docker compose --profile actions up -d  # n8n workflow automation (:5678)
 docker compose --profile team up -d     # PostgreSQL + pgvector
 ```
 
+`compose.yaml` mounts `./config:/config:ro` (`OMNI_CONFIG_DIR=/config`), so edits to `config/*.yaml` and `config/prompts/planner.yaml` apply on container restart without rebuilding the image.
+
 ### Option B — Local (`uv`)
 
 Requirements: Python 3.12+ with [uv](https://docs.astral.sh/uv/), Node 20+ (to build the UI), and an OpenAI-compatible model (local [Ollama](https://ollama.com) by default, or OpenRouter / OpenAI).
 
 ```bash
-cp .env.example .env
+uv run omni-bi init                       # generates 5-var bootstrap .env + config/*.yaml
 ollama pull qwen2.5:3b && ollama pull nomic-embed-text
 uv sync
 (cd web && npm install && npm run build)  # FastAPI serves web/dist
+uv run omni-bi doctor                     # verify config, Fernet key, DB, worker, LLM, security
 uv run omni-bi serve                      # http://127.0.0.1:8000 (API docs at /docs)
 # Optional second terminal for async syncs, DLQ replay, and watches:
 uv run omni-bi worker
@@ -53,7 +57,7 @@ LLM_PROVIDER=mock OMNI_MOCK_SCRIPT=tests/fixtures/mock_script_northeast.json OMN
 ```
 
 UI development: `cd web && npm run dev` (proxies `/v1` and `/healthz` to `OMNI_API_URL`, default `http://127.0.0.1:8000`).  
-Other CLI commands: `omni-bi plugins`, `omni-bi schema`, `omni-bi semantic export/import`, `omni-bi backup`, `omni-bi restore`, `omni-bi worker`, `omni-bi version`.
+Other CLI commands: `omni-bi init`, `omni-bi doctor`, `omni-bi plugins`, `omni-bi schema`, `omni-bi semantic export/import`, `omni-bi backup`, `omni-bi restore`, `omni-bi worker`, `omni-bi version`.
 
 ### Service integrations
 
@@ -87,3 +91,7 @@ npm run typecheck && npm run lint && npm test && npm run build && npm run e2e &&
 - [docs/v1_1_implementation_roadmap.md](docs/v1_1_implementation_roadmap.md): v1.1 Milestones M6–M10 roadmap and verification gates.
 - [docs/v1_1_spec_intelligence_engine.md](docs/v1_1_spec_intelligence_engine.md): v1.1 Intelligence Engine spec (planner, living report, ontology, 3-tier context).
 - [docs/v1_1_spec_ux_ontology_and_extensions.md](docs/v1_1_spec_ux_ontology_and_extensions.md): v1.1 UX spec (`ReportCanvas`, `OntologyCanvas`, `ExtensionsCatalog`).
+- [docs/v1_2_implementation_roadmap_and_playbook.md](docs/v1_2_implementation_roadmap_and_playbook.md): v1.2 Milestones M11–M15 roadmap.
+- [docs/v1_2_spec_ui_motion_and_continuity.md](docs/v1_2_spec_ui_motion_and_continuity.md): v1.2 continuity, block matching, UI declutter, and motion spec.
+- [docs/v1_2_spec_admin_rbac_telemetry_and_config.md](docs/v1_2_spec_admin_rbac_telemetry_and_config.md): v1.2 modular config, RBAC, telemetry, and operator CLI spec.
+- [docs/v1_2_spec_deployment_and_dx.md](docs/v1_2_spec_deployment_and_dx.md): v1.2 deployment tiers, TLS profile, and maintainer DX guide.

@@ -360,17 +360,21 @@ uv run omni-bi ingest dlt_connector --params '{
 
 ## 9. Docker and operations
 
-The default Compose stack runs `migrate` (`alembic upgrade head`) → `vernier-worker` → `vernier-api`, sharing the `vernier_data` volume at `/data`.
+The default Compose stack runs `migrate` (`alembic upgrade head`) → `vernier-worker` → `vernier-api`, sharing the `vernier_data` volume at `/data` and mounting `./config:/config:ro` (`OMNI_CONFIG_DIR=/config`) so edits to `config/*.yaml` or `config/prompts/planner.yaml` apply on container restart without rebuilding the image.
 
 ```bash
+# First-time setup (generates minimal .env + starter config/*.yaml)
+uv run omni-bi init
+
 # Start, inspect, and tail logs
 docker compose up -d --build
 docker compose ps
 docker compose logs -f vernier-api vernier-worker
 
-# Health probes (unauthenticated)
+# Health probes (unauthenticated) and operator diagnostics
 curl -fsS http://127.0.0.1:8000/healthz      # liveness
 curl -fsS http://127.0.0.1:8000/readyz       # DB + worker heartbeat (+ optional LLM check)
+docker compose exec vernier-api omni-bi doctor
 
 # Atomic backup & SHA-256 verified restore (tar.zst)
 docker compose exec vernier-api omni-bi backup --out /data/backups
@@ -426,6 +430,8 @@ List active plugins and availability with `uv run omni-bi plugins` (or `docker c
 
 | Command | Purpose |
 | :--- | :--- |
+| `omni-bi init [--dir DIR] [--non-interactive] [--force]` | Interactive 4-prompt wizard generating minimal bootstrap `.env` (`0600`), Fernet key, session secret, Argon2 admin hash, and starter `config/*.yaml`. |
+| `omni-bi doctor [--config-dir DIR] [--env-file PATH] [--json]` | Run 8 automated checks: config schema (+ legacy `.env` warnings), Fernet key, DB migrations, worker heartbeat, LLM reachability, SearXNG/Docling health, disk space, and security posture. |
 | `omni-bi serve [--host H] [--port P]` | Run the FastAPI server and built web UI. |
 | `omni-bi worker [--poll-interval S] [--heartbeat-interval S] [--drain-timeout S]` | Run the isolated background job worker loop. |
 | `omni-bi ingest <plugin> --params '<json>'` | Run an ingestor locally (local paths permitted). |
@@ -438,7 +444,7 @@ List active plugins and availability with `uv run omni-bi plugins` (or `docker c
 | `omni-bi version` | Print the installed version. |
 
 ### Configuration
-All settings load from environment variables or `.env` (see `.env.example` for a ready template).
+Vernier uses a **3-layer modular configuration** (precedence: process env > `.env` > `config/*.yaml` > defaults). Only 5 bootstrap variables are needed in `.env` (`OMNI_AUTH_MODE` — alias of `OMNI_BI_AUTH_MODE`, `OMNI_BI_MASTER_KEY`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`); optional tunable knobs and prompts live under `config/runtime.yaml`, `config/llm.yaml`, `config/agents.yaml`, `config/access.yaml`, and `config/prompts/planner.yaml`. All legacy `.env` variables below remain supported as overrides (see `.env.example` for a ready template).
 
 | Setting | Default | Purpose |
 | :--- | :--- | :--- |

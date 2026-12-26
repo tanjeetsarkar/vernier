@@ -15,8 +15,10 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
+from omni_bi.config_loader import load_prompt
 from omni_bi.harness.intents import terms
 from omni_bi.learning_models import ProjectMemoryEntry
 from omni_bi.models import Dataset, Run, SemanticEntry
@@ -151,20 +153,28 @@ def profiles_block(datasets: Sequence[Dataset]) -> str:
     return "\n".join(lines)
 
 
+def get_system_prompt(config_dir: Path | None = None) -> str:
+    """Return `config/prompts/planner.yaml`'s template when present, else built-in `SYSTEM_PROMPT`."""
+    tpl = load_prompt("planner", config_dir=config_dir)
+    if tpl is not None and tpl.template.strip():
+        return tpl.template.rstrip() + "\n"
+    return SYSTEM_PROMPT
+
+
 def build_system_prompt(
     entries: Sequence[SemanticEntry],
     datasets: Sequence[Dataset],
     *,
     global_rules: str = "",
     project_memory: str = "",
+    system_prompt: str | None = None,
 ) -> str:
+    base = system_prompt if system_prompt is not None else get_system_prompt()
     remaining = SEMANTIC_BUDGET_BYTES - len(global_rules.encode()) - bool(global_rules)
     knowledge = "\n".join(p for p in (global_rules, semantic_block(entries, remaining)) if p)
     return (
         "\n\n".join(
-            p
-            for p in (SYSTEM_PROMPT.rstrip(), knowledge, project_memory, profiles_block(datasets))
-            if p
+            p for p in (base.rstrip(), knowledge, project_memory, profiles_block(datasets)) if p
         )
         + "\n"
     )

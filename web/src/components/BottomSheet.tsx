@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type TouchEvent } from 'react'
 
 import { SheetContext, type SheetApi } from '../lib/sheet'
 
@@ -114,7 +114,12 @@ export function SheetProvider({ children }: { children: ReactNode }) {
             aria-label={sheet.title}
             data-testid="bottom-sheet"
             data-snap-point={snap}
-            style={{ transform: `translateY(${offsetVh}vh)` }}
+            style={
+              {
+                transform: `translateY(${offsetVh}vh)`,
+                '--sheet-offset-vh': `${offsetVh}vh`,
+              } as CSSProperties
+            }
             className={`${
               dragVh === null ? 'v-sheet-snap' : ''
             } absolute inset-x-0 bottom-0 flex h-[92vh] flex-col rounded-t-2xl border border-border bg-surface text-ink shadow-xl md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-[440px] md:!transform-none md:rounded-none md:border-y-0 md:border-r-0`}
@@ -148,7 +153,9 @@ export function SheetProvider({ children }: { children: ReactNode }) {
                 ✕
               </button>
             </header>
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">{sheet.body}</div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-[calc(var(--sheet-offset-vh)+env(safe-area-inset-bottom)+1rem)] md:py-3">
+              {sheet.body}
+            </div>
           </section>
         </div>
       )}

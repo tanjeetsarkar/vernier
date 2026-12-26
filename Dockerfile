@@ -20,6 +20,7 @@ COPY pyproject.toml uv.lock readme.md ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 COPY src/ ./src/
+COPY config/ ./config/
 COPY alembic.ini ./
 COPY alembic/ ./alembic/
 RUN uv sync --frozen --no-dev --no-editable
@@ -27,6 +28,7 @@ RUN uv sync --frozen --no-dev --no-editable
 COPY --from=web-builder /app/web/dist ./web/dist
 
 ENV OMNI_DATA_DIR=/data \
+    OMNI_CONFIG_DIR=/app/config \
     PATH="/app/.venv/bin:$PATH"
 
 USER vernier

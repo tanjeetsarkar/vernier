@@ -1,0 +1,10 @@
+# Users, OIDC & extension policy (Admin Only)
+roles:
+  default_new_user: "analyst"    # Options: "viewer" | "analyst"
+  oidc_group_map:
+    admin: ["vernier-admins"]
+    approver: ["vernier-approvers"]
+    analyst: ["vernier-analysts"]
+extensions:
+  allow_analyst_custom_packs: true   # Impact: Lets Analysts create project Research Packs
+  allow_analyst_mcp_servers: false   # Impact: Locks MCP server registration to Admins only

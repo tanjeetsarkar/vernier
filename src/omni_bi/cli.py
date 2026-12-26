@@ -4,13 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import secrets
+import shutil
+import sqlite3
+import stat
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
+import httpx
 import typer
+from pydantic import BaseModel
 
 from omni_bi import __version__
-from omni_bi.config import get_settings
+from omni_bi.config import Settings, get_settings
 
 app = typer.Typer(help="Omni-BI: local-first hybrid business intelligence.", no_args_is_help=True)
 
@@ -19,6 +27,488 @@ app = typer.Typer(help="Omni-BI: local-first hybrid business intelligence.", no_
 def version() -> None:
     """Print the installed version."""
     typer.echo(f"omni-bi {__version__}")
+
+
+class DoctorCheck(BaseModel):
+    name: str
+    status: Literal["pass", "warn", "fail"]
+    message: str
+    hint: str = ""
+
+
+def _models_url(settings: Settings) -> str:
+    base = (
+        "https://openrouter.ai/api/v1"
+        if settings.llm_provider == "openrouter"
+        else settings.llm_base_url
+    ).rstrip("/")
+    return f"{base}/models"
+
+
+def _probe_url(url: str, *, headers: dict[str, str] | None = None, transport: httpx.BaseTransport | None = None) -> tuple[bool, str]:
+    try:
+        with httpx.Client(timeout=3.0, transport=transport, follow_redirects=False) as client:
+            resp = client.get(url, headers=headers)
+        if resp.status_code < 500:
+            return True, f"HTTP {resp.status_code}"
+        return False, f"HTTP {resp.status_code}"
+    except httpx.HTTPError as exc:
+        return False, str(exc)
+
+
+def run_doctor_checks(
+    settings: Settings,
+    *,
+    config_dir: Path | None = None,
+    env_file: Path = Path(".env"),
+    transport: httpx.BaseTransport | None = None,
+) -> list[DoctorCheck]:
+    """Run all 8 automated operational and security diagnostics."""
+    from omni_bi.config_loader import find_legacy_env_keys, load_modular_config
+    from omni_bi.security.secrets import SecretsCipher, SecretsError
+    from omni_bi.store.sqlite_base import SCHEMA_VERSION
+
+    checks: list[DoctorCheck] = []
+
+    # 1. Config schema + legacy .env deprecation warnings
+    try:
+        modular = load_modular_config(config_dir)
+        legacy = find_legacy_env_keys(env_file)
+        if legacy:
+            checks.append(
+                DoctorCheck(
+                    name="config_schema",
+                    status="warn",
+                    message=(
+                        f"Validated {len(modular.loaded_files)} YAML file(s); "
+                        f"{len(legacy)} legacy .env var(s) detected: {', '.join(legacy[:8])}"
+                    ),
+                    hint="Legacy .env overrides remain supported; migrate tunable knobs to config/*.yaml.",
+                )
+            )
+        else:
+            checks.append(
+                DoctorCheck(
+                    name="config_schema",
+                    status="pass",
+                    message=f"Validated {len(modular.loaded_files)} YAML file(s) with clean bootstrap .env",
+                )
+            )
+    except ValueError as exc:
+        checks.append(
+            DoctorCheck(
+                name="config_schema",
+                status="fail",
+                message=str(exc),
+                hint="Fix the invalid YAML file or re-run `omni-bi init`.",
+            )
+        )
+
+    # 2. Fernet master key validity
+    try:
+        cipher = SecretsCipher(settings.omni_bi_master_key)
+        if cipher.configured:
+            checks.append(
+                DoctorCheck(
+                    name="fernet_key",
+                    status="pass",
+                    message="OMNI_BI_MASTER_KEY is a valid Fernet key",
+                )
+            )
+        else:
+            checks.append(
+                DoctorCheck(
+                    name="fernet_key",
+                    status="warn",
+                    message="OMNI_BI_MASTER_KEY is not set",
+                    hint="Run `omni-bi init` to generate a Fernet key for encrypted secrets.",
+                )
+            )
+    except SecretsError as exc:
+        checks.append(
+            DoctorCheck(
+                name="fernet_key",
+                status="fail",
+                message=str(exc),
+                hint="Generate a valid key via `omni-bi init` or `Fernet.generate_key()`.",
+            )
+        )
+
+    # 3. Database migration status & 4. Worker heartbeat
+    db_path = settings.sqlite_path
+    heartbeat_raw: str | None = None
+    if not db_path.is_file():
+        checks.append(
+            DoctorCheck(
+                name="db_migrations",
+                status="warn",
+                message=f"Database not initialized yet ({db_path})",
+                hint="Run `alembic upgrade head` or start `omni-bi serve` once.",
+            )
+        )
+    else:
+        try:
+            with sqlite3.connect(f"file:{db_path.resolve()}?mode=ro", uri=True) as conn:
+                row = conn.execute(
+                    "SELECT value FROM meta WHERE key='schema_version'"
+                ).fetchone()
+                hb_row = conn.execute(
+                    "SELECT value FROM meta WHERE key='worker_heartbeat'"
+                ).fetchone()
+                heartbeat_raw = str(hb_row[0]) if hb_row is not None else None
+            current_ver = int(row[0]) if row is not None else 0
+            if current_ver == SCHEMA_VERSION:
+                checks.append(
+                    DoctorCheck(
+                        name="db_migrations",
+                        status="pass",
+                        message=f"SQLite schema version is current (v{current_ver})",
+                    )
+                )
+            else:
+                checks.append(
+                    DoctorCheck(
+                        name="db_migrations",
+                        status="fail",
+                        message=f"SQLite schema is v{current_ver}, expected v{SCHEMA_VERSION}",
+                        hint="Run `alembic upgrade head` before serving traffic.",
+                    )
+                )
+        except (sqlite3.Error, ValueError) as exc:
+            checks.append(
+                DoctorCheck(
+                    name="db_migrations",
+                    status="fail",
+                    message=f"Could not inspect SQLite database: {exc}",
+                    hint="Verify database file permissions and integrity.",
+                )
+            )
+
+    hb_status: Literal["pass", "warn", "fail"] = "fail" if settings.omni_readyz_require_worker else "warn"
+    if heartbeat_raw is None:
+        checks.append(
+            DoctorCheck(
+                name="worker_heartbeat",
+                status=hb_status,
+                message="No worker heartbeat recorded",
+                hint="Start `omni-bi worker` if running background pipelines/watches.",
+            )
+        )
+    else:
+        try:
+            age_s = (datetime.now(UTC) - datetime.fromisoformat(heartbeat_raw)).total_seconds()
+            if age_s <= settings.worker_heartbeat_ttl_seconds:
+                checks.append(
+                    DoctorCheck(
+                        name="worker_heartbeat",
+                        status="pass",
+                        message=f"Worker heartbeat fresh ({age_s:.1f}s ago)",
+                    )
+                )
+            else:
+                checks.append(
+                    DoctorCheck(
+                        name="worker_heartbeat",
+                        status=hb_status,
+                        message=(
+                            f"Worker heartbeat stale ({age_s:.1f}s ago > "
+                            f"{settings.worker_heartbeat_ttl_seconds}s TTL)"
+                        ),
+                        hint="Check `vernier-worker` logs and restart the worker.",
+                    )
+                )
+        except ValueError as exc:
+            checks.append(
+                DoctorCheck(
+                    name="worker_heartbeat",
+                    status=hb_status,
+                    message=f"Invalid worker heartbeat timestamp: {exc}",
+                )
+            )
+
+    # 5. LLM reachability
+    if settings.llm_provider == "mock":
+        checks.append(
+            DoctorCheck(
+                name="llm_reachability",
+                status="pass",
+                message="Mock LLM mode active (network probe skipped)",
+            )
+        )
+    else:
+        headers = (
+            {"Authorization": f"Bearer {settings.llm_api_key}"} if settings.llm_api_key else None
+        )
+        ok, detail = _probe_url(_models_url(settings), headers=headers, transport=transport)
+        checks.append(
+            DoctorCheck(
+                name="llm_reachability",
+                status="pass" if ok else "warn",
+                message=(
+                    f"LLM endpoint reachable ({detail})"
+                    if ok
+                    else f"LLM endpoint unreachable: {detail}"
+                ),
+                hint="" if ok else f"Verify LLM_BASE_URL ({settings.llm_base_url}) is running.",
+            )
+        )
+
+    # 6. SearXNG / Docling health
+    service_issues: list[str] = []
+    if settings.web_search_provider == "searxng" and settings.web_search_url:
+        ok, detail = _probe_url(settings.web_search_url, transport=transport)
+        if not ok:
+            service_issues.append(f"SearXNG ({detail})")
+    if settings.docling_url:
+        docling_probe = f"{settings.docling_url.rstrip('/')}/health"
+        ok, detail = _probe_url(docling_probe, transport=transport)
+        if not ok:
+            service_issues.append(f"Docling ({detail})")
+    if service_issues:
+        checks.append(
+            DoctorCheck(
+                name="search_and_docling",
+                status="warn",
+                message=f"Optional service unreachable: {', '.join(service_issues)}",
+                hint="Start the corresponding Compose profile or unset the service URL.",
+            )
+        )
+    else:
+        checks.append(
+            DoctorCheck(
+                name="search_and_docling",
+                status="pass",
+                message="Configured optional search/document services healthy (or disabled)",
+            )
+        )
+
+    # 7. Disk space
+    probe_dir = settings.omni_data_dir.resolve()
+    while not probe_dir.exists() and probe_dir != probe_dir.parent:
+        probe_dir = probe_dir.parent
+    usage = shutil.disk_usage(probe_dir)
+    free_mb = usage.free / (1024 * 1024)
+    if free_mb >= 1024:
+        checks.append(
+            DoctorCheck(
+                name="disk_space",
+                status="pass",
+                message=f"{free_mb / 1024:.1f} GiB free at {probe_dir}",
+            )
+        )
+    elif free_mb >= 200:
+        checks.append(
+            DoctorCheck(
+                name="disk_space",
+                status="warn",
+                message=f"Low disk space: {free_mb:.0f} MiB free at {probe_dir}",
+                hint="Free disk space before running large ingestions or backups.",
+            )
+        )
+    else:
+        checks.append(
+            DoctorCheck(
+                name="disk_space",
+                status="fail",
+                message=f"Critically low disk space: {free_mb:.0f} MiB free at {probe_dir}",
+                hint="At least 200 MiB free is required.",
+            )
+        )
+
+    # 8. Security posture
+    warnings: list[str] = []
+    public_bind = settings.omni_host in ("0.0.0.0", "::")
+    if public_bind and not settings.omni_auth_required:
+        warnings.append("auth_required=false while bound to non-loopback host")
+    if public_bind and settings.omni_bi_auth_mode == "local" and not settings.omni_admin_password_hash:
+        warnings.append("local mode has no OMNI_ADMIN_PASSWORD_HASH on non-loopback bind")
+    if settings.web_search_allow_private_hosts:
+        warnings.append("web_search_allow_private_hosts=true (confirm trusted network only)")
+    if os.name == "posix" and env_file.is_file():
+        mode = stat.S_IMODE(env_file.stat().st_mode)
+        if mode & 0o077:
+            warnings.append(f"{env_file} permissions are {oct(mode)} (recommend 0o600)")
+    if warnings:
+        checks.append(
+            DoctorCheck(
+                name="security_posture",
+                status="warn",
+                message="; ".join(warnings),
+                hint="Enable OMNI_AUTH_REQUIRED=true, set an admin password, and chmod 600 .env.",
+            )
+        )
+    else:
+        checks.append(
+            DoctorCheck(
+                name="security_posture",
+                status="pass",
+                message="Security defaults look healthy",
+            )
+        )
+
+    return checks
+
+
+@app.command()
+def init(
+    target_dir: Annotated[
+        Path, typer.Option("--dir", help="Directory where .env and config/ will be written")
+    ] = Path("."),
+    auth_mode: Annotated[
+        str | None, typer.Option("--auth-mode", help="local | forward_auth | oidc")
+    ] = None,
+    admin_password: Annotated[
+        str | None, typer.Option("--admin-password", help="Admin password (hashed with Argon2)")
+    ] = None,
+    llm_base_url: Annotated[
+        str | None, typer.Option("--llm-base-url", help="OpenAI-compatible LLM base URL")
+    ] = None,
+    llm_api_key: Annotated[
+        str | None, typer.Option("--llm-api-key", help="LLM API key")
+    ] = None,
+    llm_model: Annotated[
+        str | None, typer.Option("--llm-model", help="Primary LLM model name")
+    ] = None,
+    web_search: Annotated[
+        str | None, typer.Option("--web-search", help="none | searxng | tavily | exa")
+    ] = None,
+    non_interactive: Annotated[
+        bool, typer.Option("--non-interactive", help="Use flags/defaults without prompting")
+    ] = False,
+    force: Annotated[
+        bool, typer.Option("--force", help="Overwrite existing .env and config/*.yaml files")
+    ] = False,
+) -> None:
+    """Initialize a minimal bootstrap `.env` and starter `config/*.yaml` files."""
+    from omni_bi.config_loader import render_starter_configs
+    from omni_bi.harness.prompts import SYSTEM_PROMPT
+    from omni_bi.security.auth import hash_password
+    from omni_bi.security.secrets import generate_master_key
+
+    env_path = target_dir / ".env"
+    if env_path.exists() and not force:
+        typer.echo(f"refusing to overwrite existing {env_path} (pass --force to overwrite)", err=True)
+        raise typer.Exit(1)
+
+    if non_interactive:
+        chosen_auth = (auth_mode or "local").strip().lower()
+        chosen_pw = admin_password or ""
+        chosen_url = (llm_base_url or "http://localhost:11434/v1").strip()
+        chosen_key = (llm_api_key or "ollama").strip()
+        chosen_model = (llm_model or "qwen2.5:3b").strip()
+        chosen_search = (web_search or "none").strip().lower()
+    else:
+        chosen_auth = (
+            auth_mode
+            or typer.prompt("Auth mode (local | forward_auth | oidc)", default="local")
+        ).strip().lower()
+        if admin_password is not None:
+            chosen_pw = admin_password
+        elif chosen_auth == "local":
+            chosen_pw = typer.prompt(
+                "Admin password (leave blank for open localhost mode)",
+                default="",
+                hide_input=True,
+                confirmation_prompt=True,
+                show_default=False,
+            )
+        else:
+            chosen_pw = ""
+        chosen_url = (
+            llm_base_url
+            or typer.prompt("LLM base URL", default="http://localhost:11434/v1")
+        ).strip()
+        chosen_key = (llm_api_key or typer.prompt("LLM API key", default="ollama")).strip()
+        chosen_model = (llm_model or typer.prompt("Primary LLM model", default="qwen2.5:3b")).strip()
+        chosen_search = (
+            web_search
+            or typer.prompt("Web search provider (none | searxng | tavily | exa)", default="none")
+        ).strip().lower()
+
+    if chosen_auth not in ("local", "forward_auth", "oidc"):
+        typer.echo(f"invalid auth mode: {chosen_auth!r}", err=True)
+        raise typer.Exit(1)
+    if chosen_search not in ("none", "searxng", "tavily", "exa"):
+        typer.echo(f"invalid web search provider: {chosen_search!r}", err=True)
+        raise typer.Exit(1)
+
+    target_dir.mkdir(parents=True, exist_ok=True)
+    master_key = generate_master_key()
+    session_secret = secrets.token_urlsafe(32)
+    env_lines = [
+        "# Vernier v1.2 minimal bootstrap environment (generated by `omni-bi init`)",
+        f"OMNI_AUTH_MODE={chosen_auth}",
+        f"OMNI_BI_MASTER_KEY={master_key}",
+        f"LLM_BASE_URL={chosen_url}",
+        f"LLM_API_KEY={chosen_key}",
+        f"LLM_MODEL={chosen_model}",
+        f"OMNI_SESSION_SECRET={session_secret}",
+    ]
+    if chosen_pw:
+        env_lines.append(f"OMNI_ADMIN_PASSWORD_HASH={hash_password(chosen_pw)}")
+    if chosen_search != "none":
+        env_lines.append(f"WEB_SEARCH_PROVIDER={chosen_search}")
+    env_path.write_text("\n".join(env_lines) + "\n", encoding="utf-8")
+    if os.name == "posix":
+        os.chmod(env_path, 0o600)
+
+    config_root = target_dir / "config"
+    configs = render_starter_configs(
+        auth_required=bool(chosen_pw),
+        llm_primary=chosen_model,
+        llm_fast=chosen_model,
+        planner_template=SYSTEM_PROMPT,
+    )
+    written_configs: list[Path] = []
+    skipped_configs: list[Path] = []
+    for rel, content in configs.items():
+        dest = config_root / rel
+        if dest.exists() and not force:
+            skipped_configs.append(dest)
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(content, encoding="utf-8")
+        written_configs.append(dest)
+
+    typer.echo(f"wrote {env_path}")
+    for path in written_configs:
+        typer.echo(f"wrote {path}")
+    for path in skipped_configs:
+        typer.echo(f"kept existing {path}")
+    typer.echo("Next steps: run `omni-bi doctor`, then `omni-bi serve` and `omni-bi worker`.")
+
+
+@app.command()
+def doctor(
+    config_dir: Annotated[
+        Path | None, typer.Option("--config-dir", help="Path to config/ directory")
+    ] = None,
+    env_file: Annotated[
+        Path, typer.Option("--env-file", help="Path to .env file to audit")
+    ] = Path(".env"),
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Emit JSON check results")
+    ] = False,
+) -> None:
+    """Run 8 automated health, config, migration, and security checks."""
+    from omni_bi.config_loader import defer_yaml_errors
+
+    try:
+        settings = get_settings()
+    except ValueError:
+        with defer_yaml_errors():
+            settings = get_settings()
+    checks = run_doctor_checks(settings, config_dir=config_dir, env_file=env_file)
+    if json_output:
+        typer.echo(json.dumps([c.model_dump() for c in checks], indent=2))
+    else:
+        for check in checks:
+            tag = f"[{check.status.upper()}]"
+            typer.echo(f"{tag:<6} {check.name:<18} {check.message}")
+            if check.hint and check.status != "pass":
+                typer.echo(f"       hint: {check.hint}")
+    if any(c.status == "fail" for c in checks):
+        raise typer.Exit(1)
 
 
 @app.command()

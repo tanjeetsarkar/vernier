@@ -1,0 +1,14 @@
+# Infrastructure & safety controls (Admin Only)
+server:
+  auth_required: false           # Impact: Requires login for all /v1/* routes (set true in prod)
+  upload_max_mb: 200             # Impact: Max file upload size per CSV/Parquet/PDF
+sql:
+  row_limit: 500                 # Impact: Max rows returned per LLM SQL query
+  timeout_seconds: 10            # Impact: Cancels runaway DuckDB queries
+  memory_limit: "1GB"            # Impact: Caps DuckDB RAM per API process
+worker:
+  concurrency: 3                 # Impact: Parallel ingestion/facet jobs in vernier-worker
+  heartbeat_ttl_seconds: 60      # Impact: /readyz fails if worker misses heartbeat longer than this
+egress:
+  allow_private_hosts: false     # Impact: Maps to WEB_SEARCH_ALLOW_PRIVATE_HOSTS (SSRF protection)
+  fetch_timeout_seconds: 15      # Impact: Max wait per web page fetch
