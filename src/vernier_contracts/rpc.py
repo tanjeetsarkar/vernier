@@ -96,6 +96,26 @@ class ProjectIntelSnapshot(BaseModel):
     tier1_text: str = ""
 
 
+class InternalToolSpec(BaseModel):
+    """Schema metadata for one Core-owned tool or action exposed to `vernier-harness`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    category: Literal["tool", "action"]
+    description: str
+    parameters: dict[str, Any]
+    requires_approval: bool = False
+    uses_web: bool = False
+    available: bool = True
+
+
+class InternalToolsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tools: list[InternalToolSpec] = Field(default_factory=list)
+
+
 class TokenRefreshResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -104,6 +124,15 @@ class TokenRefreshResponse(BaseModel):
     project_id: str
     role: str
     run_id: str | None = None
+
+
+class TokenReissueRequest(BaseModel):
+    """Request a fresh JWT for an active run whose delegated token expired in a queue/crash."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str = Field(min_length=1)
+    expired_token: str = Field(min_length=1)
 
 
 class InternalApprovalCreateRequest(BaseModel):

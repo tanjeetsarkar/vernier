@@ -11,12 +11,13 @@ import asyncio
 import hmac
 import re
 import time
-from typing import Any, Literal, cast, get_args
+from typing import Annotated, Any, Literal, cast, get_args
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import ValidationError
 
 from omni_bi.api.deps import ServicesDep
+from omni_bi.harness.auto_visualizer import derive_safe_title, ensure_mandatory_view
 from omni_bi.harness.context_manager import ContextManager
 from omni_bi.harness.events import EventBus, RunEventBus
 from omni_bi.models import (
@@ -32,15 +33,19 @@ from omni_bi.ontology import triples_to_ontology
 from omni_bi.ontology.resolver import rank_subgraph
 from omni_bi.ontology.schema import ExtractedTriple
 from omni_bi.plugins.protocols import ToolResult
+from omni_bi.plugins.tools.record_decision import record_decision_source_yield
 from omni_bi.redact import redact_text
 from omni_bi.reports import apply_report_patches, build_followup_patches, build_initial_report
 from omni_bi.security.audit import AuditAction, record_audit_event
 from omni_bi.security.auth import AuthPrincipal, Role
 from omni_bi.security.principal_jwt import (
     InternalPrincipalDep,
+    PrincipalTokenError,
     require_capability,
     require_principal_context,
+    require_service_token_strict,
     sign_principal_token,
+    verify_principal_token_for_reissue,
 )
 from omni_bi.security.rbac import ROLE_RANK, capabilities_for_role
 from omni_bi.store.base import MetadataStore
@@ -52,16 +57,20 @@ from vernier_contracts.rpc import (
     InternalAuditRequest,
     InternalToolRequest,
     InternalToolResponse,
+    InternalToolSpec,
+    InternalToolsResponse,
     ProjectIntelSnapshot,
     RunCommitRequest,
     RunCommitResponse,
     TokenRefreshResponse,
+    TokenReissueRequest,
 )
 
 router = APIRouter(
     tags=["internal-rpc"],
     dependencies=[Depends(require_principal_context)],
 )
+reissue_router = APIRouter(tags=["internal-rpc"])
 
 _EVIDENCE_ID_RE = re.compile(r"\b(?:doc|ds|viz|dec)_[0-9a-f]{32}\b")
 _VALID_AUDIT_ACTIONS: frozenset[str] = frozenset(get_args(AuditAction))
@@ -140,6 +149,42 @@ async def _resolve_citation(store: MetadataStore, evidence_id: str, project_id: 
     ):
         return Citation(id=dec.id, kind="decision", title=dec.title)
     return None
+
+
+@router.get("/tools", response_model=InternalToolsResponse)
+async def list_internal_tools(
+    services: ServicesDep,
+    principal: InternalPrincipalDep,
+) -> InternalToolsResponse:
+    """Expose offered Core tool/action JSON schemas so slim Harness never imports `omni_bi`."""
+    require_capability(principal, "research:run")
+    policy = await services.web_policy()
+    registry = services.registry
+    specs: list[InternalToolSpec] = []
+    for name in sorted(registry.callable_names()):
+        plugin = registry.get_callable(name)
+        if plugin is None:
+            continue
+        uses_web = bool(getattr(plugin, "uses_web", False))
+        if uses_web:
+            allowed = policy.search_effective if name == "web_search" else policy.fetch_effective
+            if not allowed:
+                continue
+        elif registry.availability(plugin) is not None:
+            continue
+        category: Literal["tool", "action"] = "action" if name in registry.actions else "tool"
+        specs.append(
+            InternalToolSpec(
+                name=name,
+                category=category,
+                description=plugin.description,
+                parameters=registry.input_schema(plugin),
+                requires_approval=bool(getattr(plugin, "requires_approval", False)),
+                uses_web=uses_web,
+                available=True,
+            )
+        )
+    return InternalToolsResponse(tools=specs)
 
 
 @router.post("/tools/execute", response_model=InternalToolResponse)
@@ -222,6 +267,7 @@ async def execute_tool(
                 update={"run_id": effective_run_id, "project_id": project.id}
             )
             await services.store.add_decision(dec)
+            await record_decision_source_yield(ctx, dec)
             result = result.model_copy(update={"decision": dec})
 
     return _to_tool_response(result)
@@ -373,6 +419,21 @@ async def commit_run(
     for existing_view in all_views:
         if existing_view.id not in seen_view_ids:
             persisted_views.append(existing_view)
+
+    # Guarantee >= 1 ViewSpec server-side when Harness emits none.
+    if not persisted_views and services.settings.modular.agents.research.mandatory_visual_fallback:
+        fallback_views = ensure_mandatory_view(
+            existing_views=[],
+            sql_results=body.sql_results,
+            doc_snippets=body.doc_snippets,
+            answer_markdown=answer,
+            query=run.prompt,
+            run_id=run_id,
+            title_override=derive_safe_title(body.sql_results, body.doc_snippets),
+        )
+        for fv in fallback_views:
+            await services.store.add_view(fv)
+            persisted_views.append(fv)
 
     citations: list[Citation] = []
     for mid in mentioned:
@@ -558,12 +619,10 @@ async def get_project_intel(
 
 @router.post("/auth/refresh", response_model=TokenRefreshResponse)
 async def refresh_principal_token(
-    request: Request,
     services: ServicesDep,
     principal: InternalPrincipalDep,
 ) -> TokenRefreshResponse:
     """Re-mint a short-lived `X-Vernier-Principal` JWT for long-running runs."""
-    del request
     effective_role: Role = principal.role
     if effective_role != "admin":
         override = await services.store.get_project_membership(
@@ -588,6 +647,54 @@ async def refresh_principal_token(
         project_id=principal.project_id,
         role=effective_role,
         run_id=principal.run_id,
+    )
+
+
+@reissue_router.post("/auth/reissue", response_model=TokenRefreshResponse)
+async def reissue_principal_token(
+    body: TokenReissueRequest,
+    services: ServicesDep,
+    _settings: Annotated[object, Depends(require_service_token_strict)],
+) -> TokenRefreshResponse:
+    """Reissue a short-lived JWT after crash/PEL expiry (service-auth + active-run + sig check)."""
+    del _settings
+    try:
+        ctx = verify_principal_token_for_reissue(
+            body.expired_token, services.settings, max_age_seconds=86_400
+        )
+    except PrincipalTokenError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+    run = await services.store.get_run(body.run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    if run.status not in {"queued", "running"}:
+        raise HTTPException(status_code=409, detail=f"run is {run.status}, not active")
+    if ctx.run_id != run.id or ctx.project_id != run.project_id:
+        raise HTTPException(status_code=403, detail="expired token does not match active run")
+
+    effective_role: Role = ctx.role
+    if effective_role != "admin":
+        override = await services.store.get_project_membership(run.project_id, ctx.sub)
+        if override in ROLE_RANK:
+            effective_role = cast(Role, override)
+
+    ttl = services.settings.internal_jwt_ttl_seconds
+    now = int(time.time())
+    token = sign_principal_token(
+        AuthPrincipal(subject=ctx.sub, role=effective_role),
+        services.settings,
+        project_id=run.project_id,
+        run_id=run.id,
+        ttl_seconds=ttl,
+        capabilities=capabilities_for_role(effective_role, services.settings),
+    )
+    return TokenRefreshResponse(
+        token=token,
+        expires_at=now + ttl,
+        project_id=run.project_id,
+        role=effective_role,
+        run_id=run.id,
     )
 
 

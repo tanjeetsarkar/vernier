@@ -140,6 +140,9 @@ class Settings(BaseSettings):
     internal_service_token: SecretStr | None = None
     internal_rpc_enabled: bool = True
 
+    # --- v2.0 Harness Service Cutover ------------------------------------------
+    harness_mode: Literal["inprocess", "remote"] = "inprocess"
+
     omni_readyz_require_worker: bool = False
     omni_readyz_check_llm: bool = False
     worker_poll_interval_seconds: float = 1.0

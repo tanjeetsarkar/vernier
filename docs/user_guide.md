@@ -581,15 +581,17 @@ Vernier uses a **3-layer modular configuration** (precedence: process env > `.en
 | `S3_USE_PATH_STYLE` / `S3_AUTO_CREATE_BUCKET` | `true` / `true` | Path-style addressing (MinIO) and bucket auto-creation. |
 | `INTERNAL_JWT_SECRET` | *(unset)* | Required (`>= 32` chars) HS256 signing key for `X-Vernier-Principal` JWTs on `/internal/v1/*`. Fails closed (`503`) when unset. |
 | `INTERNAL_JWT_TTL_SECONDS` | `900` | Lifetime (seconds, 60–3600) of minted internal principal JWTs (refreshed via `POST /internal/v1/auth/refresh`). |
-| `INTERNAL_SERVICE_TOKEN` | *(unset)* | Optional shared token required in `X-Vernier-Service-Auth` alongside the JWT on `/internal/v1/*`. |
+| `INTERNAL_SERVICE_TOKEN` | *(unset)* | Optional shared token required in `X-Vernier-Service-Auth` alongside the JWT on `/internal/v1/*`, and **mandatory** for `POST /internal/v1/auth/reissue` (`503` when unset). |
 | `INTERNAL_RPC_ENABLED` | `true` | Master toggle for Core's `/internal/v1/*` gateway (returns `503` when `false`). |
+| `HARNESS_MODE` | `inprocess` *(Compose: `remote`)* | Run agent loops inside `vernier-api` (`inprocess`, used by offline unit tests) or dispatch via Redis Streams to standalone `vernier-harness` (`remote`, default in `compose.yaml`). |
 
 ### Internal Service RPC (`/internal/v1/*`) — Operator Notes
 
 In v2.0, `vernier-core` mounts the internal RPC gateway on port `8000` under `/internal/v1/*` (Phase 6 Helm templates can optionally isolate it onto a dedicated internal port `8081`). **Never expose `/internal/v1/*` through a public Ingress or reverse proxy.**
 
 - **Fail-closed auth**: All 8 routes require a valid HS256 `X-Vernier-Principal` JWT signed with `INTERNAL_JWT_SECRET` (`>= 32` chars) plus optional `X-Vernier-Service-Auth` (`INTERNAL_SERVICE_TOKEN`). If the secret is unset or `INTERNAL_RPC_ENABLED=false`, every route returns `503`.
-- **Routes (8 total)**: `POST /internal/v1/tools/execute`, `POST /internal/v1/actions/execute` (requires approved `approval_id`, constant-time SHA-256 `args_digest`, and atomic CAS replay guard), `POST /internal/v1/runs/{run_id}/commit`, `GET /internal/v1/projects/{project_id}/intel`, `POST /internal/v1/auth/refresh`, `POST /internal/v1/approvals`, `GET /internal/v1/approvals/{approval_id}`, and `POST /internal/v1/audit/events`.
+- **Routes (10 total)**: `GET /internal/v1/tools` (schema discovery so Harness never imports `omni_bi`), `POST /internal/v1/tools/execute`, `POST /internal/v1/actions/execute` (requires approved `approval_id`, constant-time SHA-256 `args_digest`, and atomic CAS replay guard), `POST /internal/v1/runs/{run_id}/commit` (with mandatory `ViewSpec` fallback), `GET /internal/v1/projects/{project_id}/intel`, `POST /internal/v1/auth/refresh`, `POST /internal/v1/auth/reissue` (service-token-guarded delegated reissue for expired tokens after crash/`XAUTOCLAIM`, `<= 24h` age + active run check), `POST /internal/v1/approvals`, `GET /internal/v1/approvals/{approval_id}`, and `POST /internal/v1/audit/events`.
+- **Standalone Harness (`vernier-harness`)**: Runs from slim `Dockerfile.harness` (no DuckDB/Pandera/PyArrow, no `OMNI_BI_MASTER_KEY`, no `INTERNAL_JWT_SECRET`, no S3 credentials). Set both `INTERNAL_JWT_SECRET` and `INTERNAL_SERVICE_TOKEN` (`>= 32` chars) in `.env` before running `docker compose up -d --build`.
 - **Zero-trust scoping**: `project_id`, `sub`, `role`, and `capabilities` are always derived from the verified JWT—never from request bodies—and `web_enabled` is recomputed server-side.
 
 ### Troubleshooting

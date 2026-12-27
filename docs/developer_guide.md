@@ -649,14 +649,18 @@ Mounted on port `8000` (never exposed through Ingress; optional dedicated port `
 
 | Method & Path | Capability | Behavior |
 | :--- | :--- | :--- |
-| `POST /internal/v1/tools/execute` | `research:run` | Executes non-action tools scoped to JWT `project_id`, server-computed `web_policy()`, and DB-verified `observed_ids`. |
+| `GET /internal/v1/tools` | `research:run` | Lists offered Core tool/action JSON schemas filtered by `web_policy()`. |
+| `POST /internal/v1/tools/execute` | `research:run` | Executes non-action tools scoped to JWT `project_id`, server-computed `web_policy()`, DB-verified `observed_ids`, and records decision source yield. |
 | `POST /internal/v1/actions/execute` | `research:run` | Verifies `status='approved'`, constant-time SHA-256 `args_digest`, project scope, and CAS `claim_approval_execution()` (`409` on replay). |
-| `POST /internal/v1/runs/{run_id}/commit` | `research:run` | Scrubs unverified IDs, persists views, patches `LivingReport`, upserts ontology triples, marks run `completed`, publishes events. |
+| `POST /internal/v1/runs/{run_id}/commit` | `research:run` | Scrubs unverified IDs, persists views (running `ensure_mandatory_view()` if empty), patches `LivingReport`, upserts ontology triples, marks run `completed`, publishes events. |
 | `GET /internal/v1/projects/{project_id}/intel` | `intelligence:read` | Returns Tier-1 project intelligence snapshot (`403` on project mismatch). |
 | `POST /internal/v1/auth/refresh` | valid JWT | Re-mints a fresh principal JWT (checking project membership override). |
+| `POST /internal/v1/auth/reissue` | `X-Vernier-Service-Auth` | Reissues a fresh `900s` JWT for an active (`queued`/`running`) run whose token expired during crash/PEL delay (`verify_exp=False`, HS256 sig + `<= 24h` age). |
 | `POST /internal/v1/approvals` | `research:run` | Creates a `pending` `ApprovalRequest` with server-computed `args_digest`. |
 | `GET /internal/v1/approvals/{approval_id}` | `intelligence:read` | Reads approval state and digest scoped to JWT `project_id`. |
 | `POST /internal/v1/audit/events` | valid JWT | Appends sanitized `AuditEvent` forcing `actor_id`, `actor_role`, and `project_id` from JWT (`202`). |
+
+Standalone **7-pillar Harness** lives in `src/vernier_harness/` (`config.py`, `llm.py`, `pg_store.py`, `memory.py`, `context.py`, `tools.py`, `permission.py`, `verifier.py`, `loop.py`, `orchestrator.py`, `app.py`) and ships in `Dockerfile.harness` (zero `omni_bi`, `duckdb`, `pandera`, or `pyarrow` imports; zero Core secrets). Set `HARNESS_MODE=remote` (default in `compose.yaml`) to dispatch runs and HITL resumes over Redis Stream `vernier:jobs:harness:run`.
 
 ## 12. Testing strategy
 

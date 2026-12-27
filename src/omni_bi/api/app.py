@@ -123,6 +123,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         return JSONResponse({"detail": str(exc)}, status_code=409)
 
     app.include_router(internal_rpc.router, prefix="/internal/v1")
+    app.include_router(internal_rpc.reissue_router, prefix="/internal/v1")
     app.include_router(health.router)
 
     if WEB_DIST.is_dir():

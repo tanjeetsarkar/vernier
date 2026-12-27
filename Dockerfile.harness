@@ -1,0 +1,38 @@
+# Slim standalone runtime for `vernier-harness` (7-pillar agent orchestrator).
+# Intentionally excludes `omni_bi`, `duckdb`, `pandera`, `pyarrow`, `web/dist`, and all Core secrets.
+FROM python:3.12-slim AS runtime
+WORKDIR /app
+
+RUN groupadd --gid 1000 vernier \
+    && useradd --uid 1000 --gid 1000 --create-home vernier
+
+RUN pip install --no-cache-dir \
+    "asyncpg>=0.30" \
+    "fastapi>=0.115" \
+    "httpx>=0.27" \
+    "openai>=1.55" \
+    "pydantic>=2.10" \
+    "pydantic-settings>=2.6" \
+    "PyJWT[crypto]>=2.9" \
+    "pyyaml>=6.0" \
+    "redis[hiredis]>=5.2" \
+    "uvicorn[standard]>=0.32"
+
+COPY src/vernier_contracts/ ./src/vernier_contracts/
+COPY src/vernier_harness/ ./src/vernier_harness/
+COPY config/ ./config/
+
+ENV PYTHONPATH=/app/src \
+    OMNI_CONFIG_DIR=/config \
+    HARNESS_HEALTH_HOST=0.0.0.0 \
+    HARNESS_HEALTH_PORT=8082 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+USER vernier
+EXPOSE 8082
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8082/healthz', timeout=4)"
+
+CMD ["python", "-m", "vernier_harness.app"]

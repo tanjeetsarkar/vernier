@@ -115,6 +115,67 @@ def verify_principal_token(
         raise PrincipalTokenError(f"invalid principal claims: {exc}") from exc
 
 
+def verify_principal_token_for_reissue(
+    token: str,
+    settings: Settings,
+    *,
+    max_age_seconds: int = 86_400,
+) -> PrincipalContext:
+    """Verify an expired token's HS256 signature, issuer, audience, and max reissue age.
+
+    Must ONLY be called on endpoints authenticated by `require_service_auth()`.
+    """
+    secret = _require_secret(settings)
+    compact = _strip_bearer(token)
+    if not compact:
+        raise PrincipalTokenError("missing expired principal token")
+    try:
+        decoded = jwt.decode(
+            compact,
+            secret,
+            algorithms=["HS256"],
+            audience=INTERNAL_JWT_AUDIENCE,
+            issuer=INTERNAL_JWT_ISSUER,
+            options={"verify_exp": False, "require": list(_REQUIRED_CLAIMS)},
+        )
+    except jwt.PyJWTError as exc:
+        raise PrincipalTokenError(f"invalid expired principal token: {exc}") from exc
+    if not isinstance(decoded, dict):
+        raise PrincipalTokenError("invalid principal token payload")
+    try:
+        ctx = PrincipalContext.model_validate(decoded)
+    except ValidationError as exc:
+        raise PrincipalTokenError(f"invalid principal claims: {exc}") from exc
+    now = int(time.time())
+    if now - ctx.iat > max_age_seconds:
+        raise PrincipalTokenError("principal token exceeded maximum reissue age")
+    return ctx
+
+
+def require_service_token_strict(request: Request) -> Settings:
+    """Fail-closed dependency requiring `INTERNAL_SERVICE_TOKEN` and matching header."""
+    services = getattr(request.app.state, "services", None)
+    if services is None:
+        raise HTTPException(status_code=503, detail="services unavailable")
+    settings: Settings = services.settings
+    if not settings.internal_rpc_enabled:
+        raise HTTPException(status_code=503, detail="internal RPC is disabled")
+    try:
+        _require_secret(settings)
+    except InternalAuthConfigError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if settings.internal_service_token is None or not settings.internal_service_token.get_secret_value().strip():
+        raise HTTPException(
+            status_code=503,
+            detail="INTERNAL_SERVICE_TOKEN is required for token reissue",
+        )
+    expected = settings.internal_service_token.get_secret_value().strip()
+    supplied = (request.headers.get(SERVICE_AUTH_HEADER) or "").strip()
+    if not supplied or not secrets.compare_digest(supplied, expected):
+        raise HTTPException(status_code=401, detail="invalid or missing internal service token")
+    return settings
+
+
 def verify_service_token(header_value: str | None, settings: Settings) -> None:
     """Enforce optional `X-Vernier-Service-Auth` shared secret when configured."""
     if settings.internal_service_token is None:

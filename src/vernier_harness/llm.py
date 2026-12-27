@@ -1,0 +1,190 @@
+"""Lightweight LLM client protocol, OpenAI-compatible client, and scripted mock for Harness."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from pathlib import Path
+from typing import Any, Literal, Protocol
+
+from pydantic import BaseModel, Field
+
+from vernier_harness.config import HarnessSettings
+
+ModelTier = Literal["primary", "fast"]
+
+
+class HarnessToolCall(BaseModel):
+    id: str
+    name: str
+    arguments: str = "{}"
+
+
+class HarnessLLMResponse(BaseModel):
+    content: str | None = None
+    tool_calls: list[HarnessToolCall] = Field(default_factory=list)
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+
+class HarnessLLMError(RuntimeError):
+    """Raised when the configured LLM provider fails or returns invalid output."""
+
+
+class HarnessLLMClient(Protocol):
+    model: str
+    fast_model: str
+
+    async def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        tier: ModelTier = "primary",
+        temperature: float = 0.2,
+    ) -> HarnessLLMResponse: ...
+
+
+class OpenAIHarnessLLM:
+    """Thin AsyncOpenAI wrapper supporting dual-model (`primary` / `fast`) routing."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        api_key: str,
+        model: str,
+        fast_model: str | None = None,
+        timeout_seconds: float = 120.0,
+    ) -> None:
+        from openai import AsyncOpenAI
+
+        self.model = model
+        self.fast_model = (fast_model or "").strip() or model
+        self._client = AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=timeout_seconds)
+
+    async def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        tier: ModelTier = "primary",
+        temperature: float = 0.2,
+    ) -> HarnessLLMResponse:
+        chosen = self.fast_model if tier == "fast" else self.model
+        kwargs: dict[str, Any] = {
+            "model": chosen,
+            "messages": messages,
+            "temperature": temperature,
+        }
+        if tools:
+            kwargs["tools"] = tools
+            kwargs["tool_choice"] = "auto"
+        try:
+            resp = await self._client.chat.completions.create(**kwargs)
+        except Exception as exc:
+            raise HarnessLLMError(f"{type(exc).__name__}: {exc}") from exc
+        if not resp.choices:
+            raise HarnessLLMError("LLM returned zero choices")
+        msg = resp.choices[0].message
+        calls: list[HarnessToolCall] = []
+        for tc in msg.tool_calls or []:
+            fn = getattr(tc, "function", None)
+            if fn is None:
+                continue
+            calls.append(
+                HarnessToolCall(
+                    id=tc.id or f"call_{uuid.uuid4().hex[:12]}",
+                    name=fn.name,
+                    arguments=fn.arguments or "{}",
+                )
+            )
+        usage = resp.usage
+        return HarnessLLMResponse(
+            content=msg.content,
+            tool_calls=calls,
+            prompt_tokens=int(usage.prompt_tokens) if usage else 0,
+            completion_tokens=int(usage.completion_tokens) if usage else 0,
+        )
+
+
+class MockTurn(BaseModel):
+    content: str | None = None
+    tool_calls: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class MockHarnessLLM:
+    """Deterministic scripted LLM client for offline and crash-resume tests."""
+
+    def __init__(self, script: list[MockTurn] | None = None, *, model: str = "mock") -> None:
+        self.model = model
+        self.fast_model = model
+        self._script = list(script or [])
+        self.call_count = 0
+        self.seen_messages: list[list[dict[str, Any]]] = []
+
+    @classmethod
+    def from_file(cls, path: Path) -> MockHarnessLLM:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        turns = [MockTurn.model_validate(item) for item in raw]
+        return cls(turns)
+
+    async def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        tier: ModelTier = "primary",
+        temperature: float = 0.2,
+    ) -> HarnessLLMResponse:
+        del tools, tier, temperature
+        self.seen_messages.append([dict(m) for m in messages])
+        idx = self.call_count
+        self.call_count += 1
+        if idx >= len(self._script):
+            return HarnessLLMResponse(
+                content="Completed analysis with available workspace evidence.",
+                prompt_tokens=40,
+                completion_tokens=15,
+            )
+        turn = self._script[idx]
+        calls: list[HarnessToolCall] = []
+        for raw in turn.tool_calls:
+            args = raw.get("arguments", {})
+            args_str = args if isinstance(args, str) else json.dumps(args)
+            calls.append(
+                HarnessToolCall(
+                    id=str(raw.get("id") or f"call_{idx}_{len(calls)}"),
+                    name=str(raw["name"]),
+                    arguments=args_str,
+                )
+            )
+        return HarnessLLMResponse(
+            content=turn.content,
+            tool_calls=calls,
+            prompt_tokens=sum(len(str(m.get("content") or "")) for m in messages) // 4 + 1,
+            completion_tokens=(len(turn.content or "") // 4) + len(calls) * 8 + 1,
+        )
+
+
+def build_harness_llm(settings: HarnessSettings) -> HarnessLLMClient:
+    if settings.llm_provider == "mock":
+        if settings.omni_mock_script and settings.omni_mock_script.is_file():
+            return MockHarnessLLM.from_file(settings.omni_mock_script)
+        return MockHarnessLLM()
+    base_url = (
+        "https://openrouter.ai/api/v1"
+        if settings.llm_provider == "openrouter"
+        else settings.llm_base_url
+    )
+    return OpenAIHarnessLLM(
+        base_url=base_url,
+        api_key=settings.llm_api_key,
+        model=settings.llm_model,
+        fast_model=settings.llm_fast_model,
+        timeout_seconds=settings.llm_timeout_seconds,
+    )

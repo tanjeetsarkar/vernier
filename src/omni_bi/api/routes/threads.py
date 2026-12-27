@@ -53,7 +53,11 @@ async def start_run(
         raise HTTPException(429, str(ProjectBudgetExceededError(budget)))
     try:
         return await runs.start(
-            thread_id, body.prompt, project_id=project.id, user_id=principal.subject
+            thread_id,
+            body.prompt,
+            project_id=project.id,
+            user_id=principal.subject,
+            user_role=principal.role,
         )
     except NotFoundError as exc:
         raise HTTPException(404, str(exc)) from exc

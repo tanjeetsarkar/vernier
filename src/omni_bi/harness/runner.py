@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import cast
 
 from omni_bi.harness.engine import RunEngine
 from omni_bi.harness.events import EventBus, RunEventBus
@@ -16,7 +17,11 @@ from omni_bi.harness.reflector import Reflector
 from omni_bi.models import TERMINAL_STATUSES, ApprovalRequest, Run, new_id, utcnow
 from omni_bi.redact import redact_text
 from omni_bi.security.audit import record_audit_event
+from omni_bi.security.auth import AuthPrincipal, Role
+from omni_bi.security.principal_jwt import sign_principal_token
 from omni_bi.services import Services
+from omni_bi.store.redis_setup import STREAM_HARNESS_RUN
+from vernier_contracts.jobs import RunBudget, RunJob
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +44,23 @@ class RunManager:
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._user_ids: dict[str, str] = {}
 
+    def _is_remote(self) -> bool:
+        return self.services.settings.harness_mode == "remote"
+
+    def _run_budget(self) -> RunBudget:
+        research_cfg = self.services.settings.modular.agents.research
+        return RunBudget(
+            max_steps=research_cfg.max_steps,
+            max_tool_calls=24,
+            default_timeout_seconds=self.services.settings.default_timeout_seconds,
+        )
+
+    async def _enqueue_remote(self, job: RunJob) -> None:
+        enqueue = getattr(self.bus, "enqueue_stream", None)
+        if not callable(enqueue):
+            raise RuntimeError("HARNESS_MODE=remote requires BUS_BACKEND=redis")
+        await enqueue(STREAM_HARNESS_RUN, {"job": job.model_dump(mode="json")})  # type: ignore[misc]
+
     async def start(
         self,
         thread_id: str,
@@ -46,6 +68,7 @@ class RunManager:
         *,
         project_id: str | None = None,
         user_id: str = "local",
+        user_role: Role = "analyst",
     ) -> Run:
         thread = await self.store.get_thread(thread_id)
         if thread is None or (project_id is not None and project_id != thread.project_id):
@@ -61,8 +84,28 @@ class RunManager:
         )
         await self.store.create_run(run)
         await self.services.maybe_auto_name_project(thread.project_id, seed=prompt, run_id=run.id)
-        self._user_ids[run.id] = user_id or "local"
-        self._spawn(run.id, user_id=self._user_ids[run.id])
+        actor = user_id or "local"
+        self._user_ids[run.id] = actor
+        if self._is_remote():
+            token = sign_principal_token(
+                AuthPrincipal(subject=actor, role=user_role),
+                self.services.settings,
+                project_id=thread.project_id,
+                run_id=run.id,
+            )
+            job = RunJob(
+                run_id=run.id,
+                thread_id=thread_id,
+                project_id=thread.project_id,
+                user_id=actor,
+                prompt=prompt,
+                principal_token=token,
+                budget=self._run_budget(),
+                idempotency_key=f"run:{run.id}:init",
+            )
+            await self._enqueue_remote(job)
+        else:
+            self._spawn(run.id, user_id=actor)
         return run
 
     def _spawn(
@@ -160,11 +203,33 @@ class RunManager:
                 else "Continuing without the action",
             },
         )
-        self._spawn(
-            approval.run_id,
-            approval_id,
-            user_id=self._user_ids.get(approval.run_id, actor_id or "local"),
-        )
+        resume_user = self._user_ids.get(approval.run_id, actor_id or "local")
+        if self._is_remote():
+            safe_role: Role = (
+                cast(Role, actor_role)
+                if actor_role in {"viewer", "analyst", "approver", "admin"}
+                else "approver"
+            )
+            token = sign_principal_token(
+                AuthPrincipal(subject=resume_user, role=safe_role),
+                self.services.settings,
+                project_id=run.project_id,
+                run_id=approval.run_id,
+            )
+            job = RunJob(
+                run_id=approval.run_id,
+                thread_id=run.thread_id,
+                project_id=run.project_id,
+                user_id=resume_user,
+                prompt=run.prompt,
+                principal_token=token,
+                resume_approval_id=approval_id,
+                budget=self._run_budget(),
+                idempotency_key=f"run:{approval.run_id}:resume:{approval_id}",
+            )
+            await self._enqueue_remote(job)
+        else:
+            self._spawn(approval.run_id, approval_id, user_id=resume_user)
         resolved = await self.store.get_approval(approval_id)
         assert resolved is not None
         if status == "rejected":
@@ -172,7 +237,9 @@ class RunManager:
         return resolved
 
     async def recover(self) -> list[str]:
-        """Fail runs that were mid-flight when the process died; paused runs stay resumable."""
+        """Fail interrupted in-process runs; remote runs recover via Redis XAUTOCLAIM checkpoints."""
+        if self._is_remote():
+            return []
         interrupted = await self.store.recover_interrupted_runs()
         for run_id in interrupted:
             await self.store.update_run(
