@@ -240,7 +240,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/api/routes/__init__.py` | Route package. |
 | `omni_bi/api/routes/health.py` | Unauthenticated `/healthz` liveness and `/readyz` readiness probes. |
 | `omni_bi/api/routes/ingest.py` | `POST /v1/ingest` (URL plugins) and `POST /v1/ingest/upload` (files). |
-| `omni_bi/api/routes/internal_rpc.py` | Fail-closed `/internal/v1/*` Core Data & Egress RPC gateway (8 routes) for `vernier-harness`. |
+| `omni_bi/api/routes/internal_rpc.py` | Fail-closed `/internal/v1/*` Core Data & Egress RPC gateway (10 routes) for `vernier-harness`. |
 | `omni_bi/api/routes/documents.py` | List, search and get documents. |
 | `omni_bi/api/routes/datasets.py` | List, get, and read-only preview datasets (`/v1/datasets/{id}/preview`). |
 | `omni_bi/api/routes/threads.py` | Threads, and starting runs. |
@@ -652,7 +652,7 @@ Mounted on port `8000` (never exposed through Ingress; optional dedicated port `
 | `GET /internal/v1/tools` | `research:run` | Lists offered Core tool/action JSON schemas filtered by `web_policy()`. |
 | `POST /internal/v1/tools/execute` | `research:run` | Executes non-action tools scoped to JWT `project_id`, server-computed `web_policy()`, DB-verified `observed_ids`, and records decision source yield. |
 | `POST /internal/v1/actions/execute` | `research:run` | Verifies `status='approved'`, constant-time SHA-256 `args_digest`, project scope, and CAS `claim_approval_execution()` (`409` on replay). |
-| `POST /internal/v1/runs/{run_id}/commit` | `research:run` | Scrubs unverified IDs, persists views (running `ensure_mandatory_view()` if empty), patches `LivingReport`, upserts ontology triples, marks run `completed`, publishes events. |
+| `POST /internal/v1/runs/{run_id}/commit` | `research:run` | Scrubs unverified IDs, persists views (running `ensure_mandatory_view()` if empty), patches `LivingReport`, upserts ontology triples (running Core `extract_triples_from_text()` with a `30s` timeout inside `usage_scope` when `ontology_triples` is empty), marks run `completed`, publishes events. |
 | `GET /internal/v1/projects/{project_id}/intel` | `intelligence:read` | Returns Tier-1 project intelligence snapshot (`403` on project mismatch). |
 | `POST /internal/v1/auth/refresh` | valid JWT | Re-mints a fresh principal JWT (checking project membership override). |
 | `POST /internal/v1/auth/reissue` | `X-Vernier-Service-Auth` | Reissues a fresh `900s` JWT for an active (`queued`/`running`) run whose token expired during crash/PEL delay (`verify_exp=False`, HS256 sig + `<= 24h` age). |
@@ -661,6 +661,12 @@ Mounted on port `8000` (never exposed through Ingress; optional dedicated port `
 | `POST /internal/v1/audit/events` | valid JWT | Appends sanitized `AuditEvent` forcing `actor_id`, `actor_role`, and `project_id` from JWT (`202`). |
 
 Standalone **7-pillar Harness** lives in `src/vernier_harness/` (`config.py`, `llm.py`, `pg_store.py`, `memory.py`, `context.py`, `tools.py`, `permission.py`, `verifier.py`, `loop.py`, `orchestrator.py`, `app.py`) and ships in `Dockerfile.harness` (zero `omni_bi`, `duckdb`, `pandera`, or `pyarrow` imports; zero Core secrets). Set `HARNESS_MODE=remote` (default in `compose.yaml`) to dispatch runs and HITL resumes over Redis Stream `vernier:jobs:harness:run`.
+
+Operational invariants for remote Harness runs:
+- **Timeline parity (`loop.py`):** Emits paired `step_started` / `step_completed` events (unique `stp_*` IDs) around workspace preparation (`routing`), each LLM turn (`llm`), every tool/action call (`tool_call` → `tool_result` → `step_completed`), and commit verification (`synthesis`) so `web/src/lib/timeline.ts` renders live progress and closes errored steps before `run_failed`.
+- **LLM resilience (`llm.py`):** `OpenAIHarnessLLM.chat()` formats `error.message`, `metadata.provider_name`, and `metadata.raw`, strips rejected `temperature`, and retries transient upstream `404`s (e.g., `openrouter/free` router drops) up to 2 times with exponential backoff without retrying permanent `404` errors.
+- **Commit timeout & reclaim idempotency (`tools.py`, `loop.py`):** `commit_run()` uses a `90s` HTTP timeout (`45s` for other Core RPCs) above Core's `30s` fallback ontology extraction bound; `execute()` short-circuits runs already in `completed`/`cancelled`/`failed`, and `commit_run()` timeout/`409` checks Postgres status before deciding whether to return `completed`/`cancelled` or re-raise.
+- **Configurable budgets (`config/agents.yaml`):** `ResearchConfig` (`omni_bi/config_loader.py`), `RunBudget` (`vernier_contracts/jobs.py`), and `HarnessResearchLimits` (`vernier_harness/config.py`) share `research.max_steps` (`1–100`, default `12`), `research.max_tool_calls` (`1–1000`, default `24`), and `research.max_facets` (`1–25`, default `5`). `RunManager._run_budget()` forwards `research.max_tool_calls` instead of hardcoding `24`.
 
 ## 12. Testing strategy
 

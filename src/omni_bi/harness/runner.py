@@ -51,7 +51,7 @@ class RunManager:
         research_cfg = self.services.settings.modular.agents.research
         return RunBudget(
             max_steps=research_cfg.max_steps,
-            max_tool_calls=24,
+            max_tool_calls=research_cfg.max_tool_calls,
             default_timeout_seconds=self.services.settings.default_timeout_seconds,
         )
 

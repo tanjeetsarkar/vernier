@@ -146,13 +146,18 @@ class CoreRpcClient:
         path: str,
         *,
         json_body: dict[str, Any] | None = None,
+        timeout_seconds: float | None = None,
     ) -> httpx.Response:
         await self.ensure_fresh_token()
-        resp = await self._client.request(method, path, headers=self._headers(), json=json_body)
+        req_kwargs: dict[str, Any] = {"headers": self._headers(), "json": json_body}
+        if timeout_seconds is not None:
+            req_kwargs["timeout"] = timeout_seconds
+        resp = await self._client.request(method, path, **req_kwargs)
         if resp.status_code == 401 and self.service_token:
             # Handle clock skew or mid-flight expiry with exactly one reissue retry.
             await self.reissue_token()
-            resp = await self._client.request(method, path, headers=self._headers(), json=json_body)
+            req_kwargs["headers"] = self._headers()
+            resp = await self._client.request(method, path, **req_kwargs)
         if resp.status_code >= 400:
             raise CoreRpcError(resp.status_code, resp.text[:400])
         return resp
@@ -194,6 +199,7 @@ class CoreRpcClient:
             "POST",
             f"/internal/v1/runs/{run_id}/commit",
             json_body=req.model_dump(mode="json"),
+            timeout_seconds=90.0,
         )
         return RunCommitResponse.model_validate(resp.json())
 

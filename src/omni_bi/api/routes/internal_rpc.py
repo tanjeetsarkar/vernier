@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import logging
 import re
 import time
 from typing import Annotated, Any, Literal, cast, get_args
@@ -29,9 +30,10 @@ from omni_bi.models import (
     new_id,
     utcnow,
 )
-from omni_bi.ontology import triples_to_ontology
+from omni_bi.ontology import extract_triples_from_text, triples_to_ontology
 from omni_bi.ontology.resolver import rank_subgraph
 from omni_bi.ontology.schema import ExtractedTriple
+from omni_bi.plugins.packs import select_pack_for_query
 from omni_bi.plugins.protocols import ToolResult
 from omni_bi.plugins.tools.record_decision import record_decision_source_yield
 from omni_bi.redact import redact_text
@@ -49,6 +51,7 @@ from omni_bi.security.principal_jwt import (
 )
 from omni_bi.security.rbac import ROLE_RANK, capabilities_for_role
 from omni_bi.store.base import MetadataStore
+from omni_bi.telemetry_usage import usage_scope
 from vernier_contracts.principal import canonical_args_digest
 from vernier_contracts.rpc import (
     InternalActionRequest,
@@ -65,6 +68,8 @@ from vernier_contracts.rpc import (
     TokenRefreshResponse,
     TokenReissueRequest,
 )
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(
     tags=["internal-rpc"],
@@ -504,13 +509,42 @@ async def commit_run(
 
     nodes_added = 0
     edges_added = 0
+    parsed_triples: list[ExtractedTriple] = []
     if body.ontology_triples:
-        parsed_triples: list[ExtractedTriple] = []
         for raw_triple in body.ontology_triples:
             try:
                 parsed_triples.append(ExtractedTriple.model_validate(raw_triple))
             except ValidationError as exc:
                 raise HTTPException(status_code=422, detail=redact_text(str(exc), 400)) from exc
+    else:
+        snippet_text = "\n".join(
+            str(d.get("snippet") or "")[:400] for d in body.doc_snippets[:5] if isinstance(d, dict)
+        )
+        combined = f"{answer}\n\n{snippet_text}".strip()
+        if combined:
+            pack = select_pack_for_query(run.prompt)
+            max_triples = services.settings.modular.agents.ontology.max_triples_per_batch
+            with usage_scope(
+                services.store,
+                project_id=principal.project_id,
+                user_id=principal.sub,
+                run_id=run_id,
+            ):
+                try:
+                    parsed_triples = await asyncio.wait_for(
+                        extract_triples_from_text(
+                            combined,
+                            llm=services.llm,
+                            pack=pack,
+                            max_triples=max_triples,
+                        ),
+                        timeout=30.0,
+                    )
+                except TimeoutError:
+                    log.warning("ontology extraction timed out for %s after 30s", run_id)
+                    parsed_triples = []
+
+    if parsed_triples:
         source_id = next(iter(sorted(verified_observed)), run_id)
         nodes, edges = triples_to_ontology(
             parsed_triples, project_id=principal.project_id, source_id=source_id

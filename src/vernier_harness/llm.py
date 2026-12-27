@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import uuid
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -11,7 +13,73 @@ from pydantic import BaseModel, Field
 
 from vernier_harness.config import HarnessSettings
 
+log = logging.getLogger(__name__)
+
 ModelTier = Literal["primary", "fast"]
+_TRANSIENT_404_HINTS = (
+    "provider returned error",
+    "temporarily unavailable",
+    "overloaded",
+    "no endpoints found",
+)
+_REJECTION_HINTS = (
+    "unsupported",
+    "not support",
+    "not allowed",
+    "not accepted",
+    "does not support",
+    "does not accept",
+    "unknown parameter",
+    "unrecognized",
+    "invalid",
+    "only support",
+    "only default",
+    "must be 1",
+    "no endpoints found",
+)
+
+
+def _format_provider_error(exc: Exception) -> tuple[str, str, str | None]:
+    """Return (display_message, lowercase_combined, explicit_param) including OpenRouter metadata."""
+    parts: list[str] = []
+    param: str | None = None
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        error = body.get("error")
+        inner = error if isinstance(error, dict) else body
+        msg = inner.get("message")
+        if isinstance(msg, str) and msg.strip():
+            parts.append(msg.strip())
+        raw_param = inner.get("param")
+        if isinstance(raw_param, str) and raw_param.strip():
+            param = raw_param.strip().lower()
+        metadata = inner.get("metadata")
+        if isinstance(metadata, dict):
+            provider = metadata.get("provider_name")
+            if isinstance(provider, str) and provider.strip():
+                parts.append(f"provider={provider.strip()}")
+            raw = metadata.get("raw")
+            if isinstance(raw, str) and raw.strip():
+                parts.append(raw.strip())
+    detail = " — ".join(parts) if parts else str(exc)
+    status = getattr(exc, "status_code", None)
+    label = f"{type(exc).__name__} (HTTP {status})" if status is not None else type(exc).__name__
+    display = f"{label}: {detail}" if detail else label
+    return display[:500], f"{exc} {detail}".lower(), param
+
+
+def _should_drop_temperature(lower_msg: str, param: str | None, kwargs: dict[str, Any]) -> bool:
+    if "temperature" not in kwargs:
+        return False
+    if param is not None:
+        return param == "temperature"
+    return "temperature" in lower_msg and any(hint in lower_msg for hint in _REJECTION_HINTS)
+
+
+def _is_transient_provider_404(exc: Exception, lower_msg: str) -> bool:
+    return getattr(exc, "status_code", None) == 404 and any(
+        hint in lower_msg for hint in _TRANSIENT_404_HINTS
+    )
 
 
 class HarnessToolCall(BaseModel):
@@ -60,11 +128,15 @@ class OpenAIHarnessLLM:
         model: str,
         fast_model: str | None = None,
         timeout_seconds: float = 120.0,
+        max_transient_retries: int = 2,
+        retry_base_delay_seconds: float = 0.75,
     ) -> None:
         from openai import AsyncOpenAI
 
         self.model = model
         self.fast_model = (fast_model or "").strip() or model
+        self._max_transient_retries = max(0, max_transient_retries)
+        self._retry_base_delay = max(0.0, retry_base_delay_seconds)
         self._client = AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=timeout_seconds)
 
     async def chat(
@@ -84,10 +156,36 @@ class OpenAIHarnessLLM:
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = "auto"
-        try:
-            resp = await self._client.chat.completions.create(**kwargs)
-        except Exception as exc:
-            raise HarnessLLMError(f"{type(exc).__name__}: {exc}") from exc
+        retries_used = 0
+        dropped_temp = False
+        while True:
+            try:
+                resp = await self._client.chat.completions.create(**kwargs)
+                break
+            except Exception as exc:
+                display, lower_msg, param = _format_provider_error(exc)
+                if not dropped_temp and _should_drop_temperature(lower_msg, param, kwargs):
+                    kwargs.pop("temperature", None)
+                    dropped_temp = True
+                    log.info("Retrying chat without unsupported temperature parameter (%s)", display)
+                    continue
+                if (
+                    retries_used < self._max_transient_retries
+                    and _is_transient_provider_404(exc, lower_msg)
+                ):
+                    retries_used += 1
+                    delay = self._retry_base_delay * (2 ** (retries_used - 1))
+                    log.warning(
+                        "Transient provider 404 (%s); retrying (%d/%d) in %.2fs",
+                        display,
+                        retries_used,
+                        self._max_transient_retries,
+                        delay,
+                    )
+                    if delay > 0:
+                        await asyncio.sleep(delay)
+                    continue
+                raise HarnessLLMError(display) from exc
         if not resp.choices:
             raise HarnessLLMError("LLM returned zero choices")
         msg = resp.choices[0].message

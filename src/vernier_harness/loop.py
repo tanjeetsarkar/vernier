@@ -7,10 +7,12 @@ import json
 import logging
 import re
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+import httpx
 from pydantic import ValidationError
 
 from vernier_contracts.jobs import CheckpointState, RunJob, RunLoopState
@@ -37,10 +39,49 @@ from vernier_harness.verifier import EVIDENCE_ID_RE, verify_before_commit
 
 log = logging.getLogger(__name__)
 _URL_RE = re.compile(r"https?://[^\s<>\"')\]]+")
+_SENSITIVE_ARG_KEYS = ("key", "token", "secret", "password", "auth", "credential")
+_TOOL_LABELS: dict[str, str] = {
+    "list_sources": "Listing workspace sources",
+    "doc_search": "Searching documents",
+    "duckdb_sql": "Querying datasets",
+    "lookup_semantic": "Looking up definitions",
+    "web_search": "Searching the web",
+    "web_fetch": "Fetching web sources",
+    "create_view": "Creating visual",
+    "record_decision": "Recording decision",
+    "memory_update": "Updating memory",
+    "export_report": "Exporting report",
+}
 
 LoopOutcome = Literal["completed", "paused_hitl", "failed", "cancelled"]
 EventPublisher = Callable[[str, str, dict[str, Any]], Awaitable[None]]
 CheckpointHook = Callable[[CheckpointState], Awaitable[None] | None]
+
+
+def _new_step_id() -> str:
+    return f"stp_{uuid.uuid4().hex[:12]}"
+
+
+def _tool_label(name: str) -> str:
+    return _TOOL_LABELS.get(name, f"Running {name}")
+
+
+def _summarize_call_args(raw_args: dict[str, Any]) -> list[dict[str, str]]:
+    """Build compact, non-sensitive activity details matching Core's `ActivityDetail` shape."""
+    details: list[dict[str, str]] = []
+    for k, v in raw_args.items():
+        lk = str(k).lower()
+        if any(s in lk for s in _SENSITIVE_ARG_KEYS):
+            continue
+        if isinstance(v, (str, int, float, bool)):
+            val = str(v).strip()
+            if val:
+                details.append({"label": str(k)[:80], "value": val[:200]})
+        elif isinstance(v, list) and v:
+            details.append({"label": str(k)[:80], "value": f"{len(v)} item(s)"})
+        if len(details) >= 4:
+            break
+    return details
 
 
 def _tool_msg(call_id: str, tool_name: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -91,6 +132,37 @@ class HarnessLoop:
             tier1_max_tokens=settings.tier1_max_tokens,
             tier2_max_tokens=settings.tier2_max_tokens,
             max_context_tokens=settings.max_context_tokens,
+        )
+
+    async def _step_start(self, run_id: str, kind: str, label: str) -> tuple[str, float]:
+        step_id = _new_step_id()
+        await self.publish_event(
+            run_id,
+            "step_started",
+            {"step_id": step_id, "kind": kind, "label": label},
+        )
+        return step_id, time.monotonic()
+
+    async def _step_end(
+        self,
+        run_id: str,
+        step_id: str,
+        started: float,
+        *,
+        status: Literal["ok", "error", "skipped", "cancelled"],
+        summary: str,
+        details: list[dict[str, Any]] | None = None,
+    ) -> None:
+        await self.publish_event(
+            run_id,
+            "step_completed",
+            {
+                "step_id": step_id,
+                "status": status,
+                "summary": summary[:400],
+                "details": list(details or []),
+                "duration_ms": int((time.monotonic() - started) * 1000),
+            },
         )
 
     async def _save_cp(
@@ -148,8 +220,13 @@ class HarnessLoop:
         max_tokens = min(job.budget.max_tokens, limits.max_tokens)
         timeout_ms = min(job.budget.default_timeout_seconds, limits.default_timeout_seconds) * 1000
 
-        if await self._is_cancelled(job.run_id):
+        current_status = await self.pg.get_run_status(job.run_id)
+        if current_status == "cancelled":
             return "cancelled"
+        if current_status == "completed":
+            return "completed"
+        if current_status == "failed":
+            return "failed"
 
         await self.pg.update_run_state(job.run_id, status="running")
         claims = peek_jwt_claims(self.rpc.token)
@@ -172,6 +249,9 @@ class HarnessLoop:
                 "run_started",
                 {"thread_id": job.thread_id, "model": self.llm.model, "mode": "remote"},
             )
+            init_step_id, init_started = await self._step_start(
+                job.run_id, "routing", "Preparing workspace context"
+            )
             frozen_mem = await self.memory.snapshot(job.project_id, job.user_id)
             skills = await self.pg.list_active_skills(job.project_id)
             bundle_pins = {
@@ -181,6 +261,20 @@ class HarnessLoop:
             intel = await self.rpc.get_project_intel(job.project_id)
             summary, recent_turns = await self.pg.get_thread_memory_and_recent_turns(
                 job.thread_id, job.run_id, limit=3
+            )
+            await self._step_end(
+                job.run_id,
+                init_step_id,
+                init_started,
+                status="ok",
+                summary=(
+                    f"{len(tool_specs)} tool(s), {len(intel.datasets)} dataset(s), "
+                    f"{len(skills)} skill(s) ready"
+                ),
+                details=[
+                    {"label": "Tools", "value": str(len(tool_specs))},
+                    {"label": "Datasets", "value": str(len(intel.datasets))},
+                ],
             )
             messages = self.context.build_opening_messages(
                 frozen_memory=frozen_mem,
@@ -323,14 +417,41 @@ class HarnessLoop:
 
             # THINK
             pruned = self.context.prune_messages(messages)
-            llm_started = time.monotonic()
+            llm_step_id, llm_started = await self._step_start(
+                job.run_id, "llm", "Deciding the next step"
+            )
             try:
                 response = await self.llm.chat(pruned, offered_schemas, tier="primary")
             except HarnessLLMError as exc:
+                await self._step_end(
+                    job.run_id,
+                    llm_step_id,
+                    llm_started,
+                    status="error",
+                    summary=str(exc),
+                )
                 return await self._fail(job.run_id, started, active_ms, f"llm_error: {exc}")
-            llm_ms = int((time.monotonic() - llm_started) * 1000)
             steps_used += 1
             tokens_used += response.total_tokens
+            llm_ms = int((time.monotonic() - llm_started) * 1000)
+            llm_summary = (
+                f"Next: {', '.join(c.name for c in response.tool_calls)}"
+                if response.tool_calls
+                else "Answer drafted"
+                if response.content
+                else "No answer produced"
+            )
+            await self._step_end(
+                job.run_id,
+                llm_step_id,
+                llm_started,
+                status="ok" if (response.tool_calls or response.content) else "error",
+                summary=llm_summary,
+                details=[
+                    {"label": "Step", "value": str(steps_used)},
+                    {"label": "Tokens", "value": str(response.total_tokens)},
+                ],
+            )
 
             await self.pg.record_llm_usage(
                 project_id=job.project_id,
@@ -380,6 +501,9 @@ class HarnessLoop:
                 if await self._is_cancelled(job.run_id):
                     return "cancelled"
                 # VERIFY -> COMMIT
+                commit_step_id, commit_started = await self._step_start(
+                    job.run_id, "synthesis", "Verifying evidence and finalizing answer"
+                )
                 verified = await verify_before_commit(
                     prompt=job.prompt,
                     answer=response.content,
@@ -400,10 +524,62 @@ class HarnessLoop:
                             update_living_report=True,
                         ),
                     )
-                except CoreRpcError as exc:
-                    if exc.status_code == 409 and await self._is_cancelled(job.run_id):
+                except httpx.TimeoutException:
+                    db_status = await self.pg.get_run_status(job.run_id)
+                    if db_status == "completed":
+                        await self._step_end(
+                            job.run_id,
+                            commit_step_id,
+                            commit_started,
+                            status="ok",
+                            summary="Commit finalized (confirmed after HTTP timeout)",
+                        )
+                        return "completed"
+                    if db_status == "cancelled":
+                        await self._step_end(
+                            job.run_id,
+                            commit_step_id,
+                            commit_started,
+                            status="cancelled",
+                            summary="Cancelled",
+                        )
                         return "cancelled"
+                    raise
+                except CoreRpcError as exc:
+                    db_status = await self.pg.get_run_status(job.run_id) if exc.status_code == 409 else None
+                    if db_status == "cancelled":
+                        await self._step_end(
+                            job.run_id,
+                            commit_step_id,
+                            commit_started,
+                            status="cancelled",
+                            summary="Cancelled",
+                        )
+                        return "cancelled"
+                    if db_status == "completed":
+                        await self._step_end(
+                            job.run_id,
+                            commit_step_id,
+                            commit_started,
+                            status="ok",
+                            summary="Commit already finalized",
+                        )
+                        return "completed"
+                    await self._step_end(
+                        job.run_id,
+                        commit_step_id,
+                        commit_started,
+                        status="error",
+                        summary=str(exc),
+                    )
                     return await self._fail(job.run_id, started, active_ms, str(exc))
+                await self._step_end(
+                    job.run_id,
+                    commit_step_id,
+                    commit_started,
+                    status="ok",
+                    summary=f"Committed answer with {len(observed_ids)} verified source(s)",
+                )
 
                 step_index += 1
                 total_ms = active_ms + int((time.monotonic() - started) * 1000)
@@ -453,35 +629,72 @@ class HarnessLoop:
                 await self.pg.update_run_state(job.run_id, tool_calls_used=tool_calls_used)
 
                 resolved_name, is_sandbox = map_tool_alias(tc.name)
+                label = _tool_label(resolved_name)
                 if is_sandbox:
-                    messages.append(
-                        _tool_msg(
-                            tc.id,
-                            tc.name,
-                            {
-                                "ok": False,
-                                "error": "sandbox execution is not available until Phase 4 (vernier-sandbox)",
-                            },
-                        )
+                    err = "sandbox execution is not available until Phase 4 (vernier-sandbox)"
+                    t_step_id, t_started = await self._step_start(job.run_id, "tool", label)
+                    await self.publish_event(
+                        job.run_id,
+                        "tool_call",
+                        {"step_id": t_step_id, "tool": resolved_name, "label": label, "details": []},
                     )
+                    await self.publish_event(
+                        job.run_id,
+                        "tool_result",
+                        {"step_id": t_step_id, "tool": resolved_name, "ok": False, "summary": err},
+                    )
+                    await self._step_end(
+                        job.run_id, t_step_id, t_started, status="error", summary=err
+                    )
+                    messages.append(_tool_msg(tc.id, tc.name, {"ok": False, "error": err}))
                     continue
                 try:
                     raw_args = json.loads(tc.arguments or "{}")
                     if not isinstance(raw_args, dict):
                         raise ValueError("tool arguments must be a JSON object")
                 except (json.JSONDecodeError, ValueError) as exc:
-                    messages.append(
-                        _tool_msg(tc.id, resolved_name, {"ok": False, "error": str(exc)})
+                    err = str(exc)
+                    t_step_id, t_started = await self._step_start(job.run_id, "tool", label)
+                    await self.publish_event(
+                        job.run_id,
+                        "tool_call",
+                        {"step_id": t_step_id, "tool": resolved_name, "label": label, "details": []},
                     )
+                    await self.publish_event(
+                        job.run_id,
+                        "tool_result",
+                        {"step_id": t_step_id, "tool": resolved_name, "ok": False, "summary": err},
+                    )
+                    await self._step_end(
+                        job.run_id, t_step_id, t_started, status="error", summary=err
+                    )
+                    messages.append(_tool_msg(tc.id, resolved_name, {"ok": False, "error": err}))
                     continue
 
                 decision = gate.evaluate(resolved_name, raw_args)
+                kind = "action" if decision.decision == "ASK" else "tool"
+                t_step_id, t_started = await self._step_start(job.run_id, kind, label)
+                await self.publish_event(
+                    job.run_id,
+                    "tool_call",
+                    {
+                        "step_id": t_step_id,
+                        "tool": resolved_name,
+                        "label": label,
+                        "details": _summarize_call_args(raw_args),
+                    },
+                )
                 if decision.decision == "DENY":
-                    messages.append(
-                        _tool_msg(
-                            tc.id, resolved_name, {"ok": False, "error": f"denied: {decision.reason}"}
-                        )
+                    err = f"denied: {decision.reason}"
+                    await self.publish_event(
+                        job.run_id,
+                        "tool_result",
+                        {"step_id": t_step_id, "tool": resolved_name, "ok": False, "summary": err},
                     )
+                    await self._step_end(
+                        job.run_id, t_step_id, t_started, status="error", summary=err
+                    )
+                    messages.append(_tool_msg(tc.id, resolved_name, {"ok": False, "error": err}))
                     continue
 
                 if decision.decision == "ASK":
@@ -494,6 +707,13 @@ class HarnessLoop:
                             reason=action_spec.description if action_spec else decision.reason,
                             tool_call_id=tc.id,
                         )
+                    )
+                    await self._step_end(
+                        job.run_id,
+                        t_step_id,
+                        t_started,
+                        status="ok",
+                        summary=f"Waiting for approval to run {resolved_name}",
                     )
                     paused_payload = {
                         "approval_id": approval.approval_id,
@@ -509,15 +729,52 @@ class HarnessLoop:
                     try:
                         mem_params = MemoryUpdateInput.model_validate(raw_args)
                     except ValidationError as exc:
-                        messages.append(
-                            _tool_msg(tc.id, resolved_name, {"ok": False, "error": str(exc)})
+                        err = str(exc)
+                        await self.publish_event(
+                            job.run_id,
+                            "tool_result",
+                            {
+                                "step_id": t_step_id,
+                                "tool": resolved_name,
+                                "ok": False,
+                                "summary": err[:300],
+                            },
                         )
+                        await self._step_end(
+                            job.run_id, t_step_id, t_started, status="error", summary=err[:300]
+                        )
+                        messages.append(_tool_msg(tc.id, resolved_name, {"ok": False, "error": err}))
                     else:
                         mem_res = await self.memory.apply_update(
                             project_id=job.project_id,
                             user_id=job.user_id,
                             actor_id=job.user_id,
                             params=mem_params,
+                        )
+                        mem_ok = bool(mem_res.get("ok"))
+                        mem_summary = str(
+                            mem_res.get("summary")
+                            or mem_res.get("error")
+                            or ("Memory updated" if mem_ok else "Memory update failed")
+                        )
+                        await self.publish_event(
+                            job.run_id,
+                            "tool_result",
+                            {
+                                "step_id": t_step_id,
+                                "tool": resolved_name,
+                                "ok": mem_ok,
+                                "summary": mem_summary[:300],
+                                "details": [],
+                                "citations": [],
+                            },
+                        )
+                        await self._step_end(
+                            job.run_id,
+                            t_step_id,
+                            t_started,
+                            status="ok" if mem_ok else "error",
+                            summary=mem_summary[:300],
                         )
                         messages.append(_tool_msg(tc.id, resolved_name, mem_res))
                     continue
@@ -534,6 +791,25 @@ class HarnessLoop:
                         )
                     )
                 except CoreRpcError as exc:
+                    await self.publish_event(
+                        job.run_id,
+                        "tool_result",
+                        {
+                            "step_id": t_step_id,
+                            "tool": resolved_name,
+                            "ok": False,
+                            "summary": exc.detail[:300],
+                            "details": [],
+                            "citations": [],
+                        },
+                    )
+                    await self._step_end(
+                        job.run_id,
+                        t_step_id,
+                        t_started,
+                        status="error",
+                        summary=exc.detail[:300],
+                    )
                     messages.append(
                         _tool_msg(tc.id, resolved_name, {"ok": False, "error": exc.detail})
                     )
@@ -550,13 +826,21 @@ class HarnessLoop:
                     job.run_id,
                     "tool_result",
                     {
-                        "step_id": f"stp_{step_index}",
+                        "step_id": t_step_id,
                         "tool": resolved_name,
                         "ok": tool_res.ok,
                         "summary": tool_res.summary,
                         "details": tool_res.details,
                         "citations": tool_res.citations,
                     },
+                )
+                await self._step_end(
+                    job.run_id,
+                    t_step_id,
+                    t_started,
+                    status="ok" if tool_res.ok else "error",
+                    summary=tool_res.summary or tool_res.error or label,
+                    details=tool_res.details,
                 )
 
             step_index += 1

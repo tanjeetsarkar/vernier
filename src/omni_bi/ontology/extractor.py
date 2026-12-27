@@ -98,7 +98,7 @@ async def extract_triples_from_text(
             return []
         parsed = json.loads(extract_json_object(response.content))
     except Exception as exc:
-        log.debug("ontology triple extraction failed (%s)", type(exc).__name__)
+        log.warning("ontology triple extraction failed (%s: %s)", type(exc).__name__, exc)
         return []
 
     raw_triples = parsed.get("triples") if isinstance(parsed, dict) else None

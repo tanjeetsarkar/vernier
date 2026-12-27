@@ -62,10 +62,10 @@ services:
           "CMD",
           "python",
           "-c",
-          "import asyncio, asyncpg, datetime as dt, os, sys; from omni_bi.store.postgres_base import normalize_asyncpg_dsn;\nasync def main():\n  c = await asyncpg.connect(normalize_asyncpg_dsn(os.environ['OMNI_DATABASE_URL']), timeout=5)\n  try: val = await c.fetchval(\"SELECT value FROM meta WHERE key='worker_heartbeat'\")\n  finally: await c.close()\n  sys.exit(0 if val and (dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(str(val))).total_seconds() < 60 else 1)\nasyncio.run(main())",
+          "import asyncio, asyncpg, datetime as dt, os, sys;\nd = os.environ['OMNI_DATABASE_URL']\ndsn = 'postgresql://' + d.removeprefix('postgresql+asyncpg://') if d.startswith('postgresql+asyncpg://') else ('postgresql://' + d.removeprefix('postgres://') if d.startswith('postgres://') else d)\nasync def main():\n  c = await asyncpg.connect(dsn, timeout=5)\n  try: val = await c.fetchval(\"SELECT value FROM meta WHERE key='worker_heartbeat'\")\n  finally: await c.close()\n  sys.exit(0 if val and (dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(str(val))).total_seconds() < 60 else 1)\nasyncio.run(main())",
         ]
       interval: 15s
-      timeout: 5s
+      timeout: 10s
       retries: 4
       start_period: 15s
 
