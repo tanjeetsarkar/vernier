@@ -36,6 +36,7 @@ class PromotionResult(BaseModel):
     pipeline_run: PipelineRun
     bronze_hash: str
     silver_snapshot_path: Path | None = None
+    silver_snapshot_uri: str | None = None
     row_count: int = 0
     columns: list[ColumnProfile] = []
     quality_report: QualityReport
@@ -208,9 +209,22 @@ async def promote_to_silver(
         )
 
     # 5. Atomic immutable Silver Parquet write & isolated DuckDB profiling.
-    target = silver_snapshot_path(silver_dir, dataset_id, snapshot_id or new_id("snp"))
+    from omni_bi.store.s3_blob_store import S3BlobStore, silver_object_key
+
+    snap_id = snapshot_id or new_id("snp")
+    target = silver_snapshot_path(silver_dir, dataset_id, snap_id)
     await asyncio.to_thread(write_silver_parquet, clean_df, target)
     row_count, columns = await asyncio.to_thread(profile_parquet, target)
+    if isinstance(blobs, S3BlobStore):
+        obj_key = silver_object_key(dataset_id, snap_id)
+        snapshot_uri = await asyncio.to_thread(
+            blobs.put_object_file,
+            obj_key,
+            target,
+            content_type="application/vnd.apache.parquet",
+        )
+    else:
+        snapshot_uri = str(target)
 
     stage = (
         PipelineStage.DEGRADED if report.quarantined_rows > 0 else PipelineStage.READY
@@ -220,7 +234,7 @@ async def promote_to_silver(
         run = await store.update_pipeline_run(
             run_id,
             stage=stage,
-            silver_snapshot_path=str(target),
+            silver_snapshot_path=snapshot_uri,
             rows_ingested=row_count,
             rows_quarantined=report.quarantined_rows,
             quality_checks=report.checks,
@@ -231,7 +245,7 @@ async def promote_to_silver(
         run = run.model_copy(
             update={
                 "stage": stage,
-                "silver_snapshot_path": str(target),
+                "silver_snapshot_path": snapshot_uri,
                 "rows_ingested": row_count,
                 "rows_quarantined": report.quarantined_rows,
                 "quality_checks": report.checks,
@@ -243,6 +257,7 @@ async def promote_to_silver(
         pipeline_run=run,
         bronze_hash=bronze_hash,
         silver_snapshot_path=target,
+        silver_snapshot_uri=snapshot_uri,
         row_count=row_count,
         columns=columns,
         quality_report=report,

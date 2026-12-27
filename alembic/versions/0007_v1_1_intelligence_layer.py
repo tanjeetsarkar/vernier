@@ -142,7 +142,15 @@ def upgrade() -> None:
             sa.Column("updated_at", sa.Text(), nullable=False),
         )
 
-    op.execute(sa.text("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '9')"))
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute(
+            sa.text(
+                "INSERT INTO meta(key, value) VALUES ('schema_version', '9') "
+                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
+            )
+        )
+    else:
+        op.execute(sa.text("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '9')"))
 
 
 def downgrade() -> None:
@@ -165,4 +173,12 @@ def downgrade() -> None:
         op.drop_table("thread_memory")
     if "research_packs" in existing:
         op.drop_table("research_packs")
-    op.execute(sa.text("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '8')"))
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute(
+            sa.text(
+                "INSERT INTO meta(key, value) VALUES ('schema_version', '8') "
+                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
+            )
+        )
+    else:
+        op.execute(sa.text("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '8')"))

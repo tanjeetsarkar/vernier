@@ -353,22 +353,41 @@ def upgrade() -> None:
                 f"Existing database is at schema_version={row[0]}; open it once with v0.3 "
                 "(`omni-bi` / `SQLiteStore`) to upgrade to v6 before running Alembic."
             )
+    is_sqlite = conn.dialect.name == "sqlite"
     for stmt in _BASELINE_SQLITE_DDL:
+        if not is_sqlite and "USING fts5(" in stmt:
+            continue
         conn.execute(sa.text(stmt))
     now = datetime.now(UTC).isoformat()
-    conn.execute(
-        sa.text(
-            "INSERT OR IGNORE INTO projects (id, name, created_at, updated_at) "
-            "VALUES (:id, :name, :now, :now)"
-        ),
-        {"id": _DEFAULT_PROJECT_ID, "name": "Default Workspace", "now": now},
-    )
-    conn.execute(
-        sa.text(
-            "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', :ver)"
-        ),
-        {"ver": str(_V0_3_SCHEMA_VERSION)},
-    )
+    if is_sqlite:
+        conn.execute(
+            sa.text(
+                "INSERT OR IGNORE INTO projects (id, name, created_at, updated_at) "
+                "VALUES (:id, :name, :now, :now)"
+            ),
+            {"id": _DEFAULT_PROJECT_ID, "name": "Default Workspace", "now": now},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', :ver)"
+            ),
+            {"ver": str(_V0_3_SCHEMA_VERSION)},
+        )
+    else:
+        conn.execute(
+            sa.text(
+                "INSERT INTO projects (id, name, created_at, updated_at) "
+                "VALUES (:id, :name, :now, :now) ON CONFLICT (id) DO NOTHING"
+            ),
+            {"id": _DEFAULT_PROJECT_ID, "name": "Default Workspace", "now": now},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO meta (key, value) VALUES ('schema_version', :ver) "
+                "ON CONFLICT (key) DO NOTHING"
+            ),
+            {"ver": str(_V0_3_SCHEMA_VERSION)},
+        )
 
 
 def downgrade() -> None:

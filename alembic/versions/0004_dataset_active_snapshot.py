@@ -24,7 +24,15 @@ def upgrade() -> None:
     cols = {c["name"] for c in sa.inspect(bind).get_columns("datasets")}
     if "active_snapshot_path" not in cols:
         op.add_column("datasets", sa.Column("active_snapshot_path", sa.Text(), nullable=True))
-    op.execute(sa.text("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '7')"))
+    if bind.dialect.name == "postgresql":
+        op.execute(
+            sa.text(
+                "INSERT INTO meta(key, value) VALUES ('schema_version', '7') "
+                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
+            )
+        )
+    else:
+        op.execute(sa.text("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '7')"))
 
 
 def downgrade() -> None:
@@ -33,4 +41,12 @@ def downgrade() -> None:
     if "active_snapshot_path" in cols:
         with op.batch_alter_table("datasets") as batch_op:
             batch_op.drop_column("active_snapshot_path")
-    op.execute(sa.text("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '6')"))
+    if bind.dialect.name == "postgresql":
+        op.execute(
+            sa.text(
+                "INSERT INTO meta(key, value) VALUES ('schema_version', '6') "
+                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
+            )
+        )
+    else:
+        op.execute(sa.text("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '6')"))

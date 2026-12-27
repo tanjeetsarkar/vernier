@@ -25,11 +25,11 @@ import httpx
 from pydantic import BaseModel, Field
 
 from omni_bi.harness.events import (
-    EventBus,
     FacetCompletedPayload,
     FacetEventStatus,
     ResearchPlanFacetPayload,
     ResearchPlanReadyPayload,
+    RunEventBus,
 )
 from omni_bi.harness.intents import STOPWORDS, WORD_RE
 from omni_bi.harness.llm import chat_with_options, extract_json_object
@@ -317,7 +317,7 @@ class ResearchPlanner:
     def __init__(
         self,
         *,
-        bus: EventBus | None = None,
+        bus: RunEventBus | None = None,
         max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
         max_facets_per_run: int = DEFAULT_MAX_FACETS_PER_RUN,
         max_urls_per_facet: int = DEFAULT_MAX_URLS_PER_FACET,

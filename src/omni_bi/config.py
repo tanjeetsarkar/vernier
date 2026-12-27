@@ -110,6 +110,30 @@ class Settings(BaseSettings):
 
     omni_plugin_dirs: str = ""
 
+    # --- v2.0 Dual-Backend Storage & Event Bus ---------------------------------
+    store_backend: Literal["sqlite", "postgres"] = "sqlite"
+    blob_backend: Literal["local", "s3"] = "local"
+    bus_backend: Literal["memory", "redis"] = "memory"
+
+    omni_database_url: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("OMNI_DATABASE_URL", "DATABASE_URL", "omni_database_url"),
+    )
+    pg_pool_min_size: int = 2
+    pg_pool_max_size: int = 10
+
+    redis_url: SecretStr | None = None
+    redis_stream_maxlen: int = 50_000
+    redis_claim_idle_ms: int = 120_000
+
+    s3_endpoint_url: str | None = None
+    s3_bucket: str = "vernier"
+    s3_access_key: SecretStr | None = None
+    s3_secret_key: SecretStr | None = None
+    s3_region: str = "us-east-1"
+    s3_use_path_style: bool = True
+    s3_auto_create_bucket: bool = True
+
     omni_readyz_require_worker: bool = False
     omni_readyz_check_llm: bool = False
     worker_poll_interval_seconds: float = 1.0
@@ -146,6 +170,10 @@ class Settings(BaseSettings):
     @property
     def silver_dir(self) -> Path:
         return self.omni_data_dir / "silver"
+
+    @property
+    def silver_cache_dir(self) -> Path:
+        return self.omni_data_dir / "silver_cache"
 
     @property
     def export_dir(self) -> Path:
@@ -200,6 +228,7 @@ class Settings(BaseSettings):
             self.omni_data_dir,
             self.blob_dir,
             self.silver_dir,
+            self.silver_cache_dir,
             self.export_dir,
             self.upload_dir,
         ):

@@ -18,7 +18,101 @@ from omni_bi.store.sqlite_project_schema import migrate_projects
 
 T = TypeVar("T")
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
+
+V2_0_HARNESS_AND_SKILLS_STATEMENTS: tuple[str, ...] = (
+    """CREATE TABLE IF NOT EXISTS plugins (
+        plugin_id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        source_type TEXT NOT NULL,
+        source_uri TEXT,
+        active_version TEXT NOT NULL,
+        active_sha256 TEXT NOT NULL,
+        trust_tier TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'draft',
+        scope TEXT NOT NULL DEFAULT 'project',
+        project_id TEXT,
+        manifest_json TEXT NOT NULL,
+        approved_by TEXT,
+        approved_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS skills (
+        skill_id TEXT PRIMARY KEY,
+        plugin_id TEXT NOT NULL REFERENCES plugins(plugin_id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        version TEXT NOT NULL,
+        bundle_sha256 TEXT NOT NULL,
+        allowed_tools_json TEXT NOT NULL DEFAULT '[]',
+        has_scripts INTEGER NOT NULL DEFAULT 0,
+        has_hooks INTEGER NOT NULL DEFAULT 0,
+        origin TEXT NOT NULL DEFAULT 'installed',
+        status TEXT NOT NULL DEFAULT 'draft',
+        scope TEXT NOT NULL DEFAULT 'project',
+        project_id TEXT,
+        skill_md TEXT NOT NULL,
+        resources_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_skills_active_scope ON skills(status, scope, project_id)",
+    """CREATE TABLE IF NOT EXISTS agent_memory (
+        memory_id TEXT PRIMARY KEY,
+        scope TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        content TEXT NOT NULL DEFAULT '',
+        char_limit INTEGER NOT NULL DEFAULT 2500,
+        version INTEGER NOT NULL DEFAULT 1,
+        updated_by TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(scope, owner_id)
+    )""",
+    """CREATE TABLE IF NOT EXISTS run_checkpoints (
+        run_id TEXT NOT NULL,
+        step_index INTEGER NOT NULL,
+        state TEXT NOT NULL,
+        bundle_pins_json TEXT NOT NULL,
+        frozen_memory_json TEXT NOT NULL,
+        messages_json TEXT NOT NULL,
+        observed_ids_json TEXT NOT NULL,
+        observed_urls_json TEXT NOT NULL,
+        steps_used INTEGER NOT NULL DEFAULT 0,
+        tokens_used INTEGER NOT NULL DEFAULT 0,
+        active_ms INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (run_id, step_index)
+    )""",
+    """CREATE TABLE IF NOT EXISTS batch_jobs (
+        batch_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        job_type TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        total_items INTEGER NOT NULL,
+        completed_items INTEGER NOT NULL DEFAULT 0,
+        failed_items INTEGER NOT NULL DEFAULT 0,
+        max_in_flight INTEGER NOT NULL DEFAULT 5,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS batch_job_items (
+        item_id TEXT PRIMARY KEY,
+        batch_id TEXT NOT NULL REFERENCES batch_jobs(batch_id) ON DELETE CASCADE,
+        item_index INTEGER NOT NULL,
+        payload_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        max_retries INTEGER NOT NULL DEFAULT 3,
+        run_id TEXT,
+        result_json TEXT,
+        error TEXT,
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_batch_items_status ON batch_job_items(batch_id, status)",
+)
 
 V1_2_ADMIN_USERS_STATEMENTS: tuple[str, ...] = (
     """CREATE TABLE IF NOT EXISTS local_users (
@@ -426,6 +520,9 @@ class SQLiteBase:
             if "monthly_token_budget" not in existing_proj_cols:
                 conn.execute("ALTER TABLE projects ADD COLUMN monthly_token_budget INTEGER")
             for statement in V1_2_ADMIN_USERS_STATEMENTS:
+                conn.execute(statement)
+        if version < 12:
+            for statement in V2_0_HARNESS_AND_SKILLS_STATEMENTS:
                 conn.execute(statement)
         conn.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",

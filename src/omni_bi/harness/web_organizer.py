@@ -347,7 +347,9 @@ async def materialize_extracted_table(
         row_count=promoted.row_count,
         columns=promoted.columns,
         ingested_at=utcnow(),
-        active_snapshot_path=str(promoted.silver_snapshot_path),
+        active_snapshot_path=(
+            promoted.pipeline_run.silver_snapshot_path or str(promoted.silver_snapshot_path)
+        ),
         metadata=metadata,
     )
     await ctx.store.add_dataset(dataset, project_id=ctx.project_id)

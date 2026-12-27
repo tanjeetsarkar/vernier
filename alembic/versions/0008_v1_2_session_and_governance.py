@@ -88,7 +88,15 @@ def upgrade() -> None:
             WHERE last_active_thread_id IS NULL"""
         )
     )
-    op.execute(sa.text("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '10')"))
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute(
+            sa.text(
+                "INSERT INTO meta(key, value) VALUES ('schema_version', '10') "
+                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
+            )
+        )
+    else:
+        op.execute(sa.text("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '10')"))
 
 
 def downgrade() -> None:
@@ -114,4 +122,12 @@ def downgrade() -> None:
             for col in cols_to_drop:
                 batch_op.drop_column(col)
 
-    op.execute(sa.text("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '9')"))
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute(
+            sa.text(
+                "INSERT INTO meta(key, value) VALUES ('schema_version', '9') "
+                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
+            )
+        )
+    else:
+        op.execute(sa.text("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '9')"))

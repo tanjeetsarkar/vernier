@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
+from typing import cast
+
 import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -83,16 +86,30 @@ async def readyz(request: Request) -> JSONResponse:
         worker_state = "unknown"
 
     llm_state = await _check_llm(settings)
-    worker_ok = (not settings.omni_readyz_require_worker) or (worker_state == "ok")
-    ready = db_ok and worker_ok and (llm_state != "unreachable")
+    bus = getattr(services, "bus", None)
+    redis_ping = getattr(bus, "ping", None)
+    if callable(redis_ping):
+        try:
+            ping_fn = cast(Callable[[], Awaitable[bool]], redis_ping)
+            redis_ok = bool(await ping_fn())
+        except Exception:
+            redis_ok = False
+        redis_state = "ok" if redis_ok else "error"
+    else:
+        redis_ok = True
+        redis_state = "skipped"
 
-    return JSONResponse(
-        status_code=200 if ready else 503,
-        content={
-            "status": "ready" if ready else "not_ready",
-            "db": "ok" if db_ok else "error",
-            "worker": worker_state,
-            "worker_age_seconds": worker_age_seconds,
-            "llm": llm_state,
-        },
-    )
+    worker_ok = (not settings.omni_readyz_require_worker) or (worker_state == "ok")
+    ready = db_ok and worker_ok and redis_ok and (llm_state != "unreachable")
+
+    content: dict[str, str | float | None] = {
+        "status": "ready" if ready else "not_ready",
+        "db": "ok" if db_ok else "error",
+        "worker": worker_state,
+        "worker_age_seconds": worker_age_seconds,
+        "llm": llm_state,
+    }
+    if redis_state != "skipped":
+        content["redis"] = redis_state
+
+    return JSONResponse(status_code=200 if ready else 503, content=content)

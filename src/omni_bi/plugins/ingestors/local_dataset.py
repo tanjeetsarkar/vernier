@@ -102,7 +102,9 @@ class LocalDatasetIngestor:
             row_count=promoted.row_count,
             columns=promoted.columns,
             ingested_at=utcnow(),
-            active_snapshot_path=str(promoted.silver_snapshot_path),
+            active_snapshot_path=(
+                promoted.pipeline_run.silver_snapshot_path or str(promoted.silver_snapshot_path)
+            ),
             metadata={
                 "format": fmt,
                 "pipeline_run_id": promoted.pipeline_run.run_id,

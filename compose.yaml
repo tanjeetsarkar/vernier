@@ -115,9 +115,12 @@ services:
       - n8n_data:/home/node/.n8n
 
   postgres:
-    profiles: ["team"]
+    profiles: ["team", "v2"]
     image: pgvector/pgvector:pg17
     restart: unless-stopped
+    mem_limit: 512m
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     environment:
       POSTGRES_DB: vernier
       POSTGRES_USER: vernier
@@ -130,7 +133,46 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    profiles: ["team", "v2"]
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    mem_limit: 128m
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    profiles: ["team", "v2"]
+    image: cgr.dev/chainguard/minio:latest
+    restart: unless-stopped
+    mem_limit: 512m
+    command: ["server", "/data", "--console-address", ":9001"]
+    ports:
+      - "127.0.0.1:${MINIO_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    environment:
+      MINIO_ROOT_USER: "${S3_ACCESS_KEY:-minioadmin}"
+      MINIO_ROOT_PASSWORD: "${S3_SECRET_KEY:-minioadmin}"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "/usr/bin/mc", "ready", "local"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
 volumes:
   vernier_data:
   n8n_data:
   pg_data:
+  redis_data:
+  minio_data:

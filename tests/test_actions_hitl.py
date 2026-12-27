@@ -26,6 +26,7 @@ from omni_bi.plugins.actions.trigger_workflow import (
     TriggerWorkflowInput,
 )
 from omni_bi.services import build_services
+from omni_bi.store.sqlite_store import SQLiteStore
 
 
 async def test_trigger_workflow_hmac_and_hitl_approval_pause(tmp_path: Path) -> None:
@@ -158,9 +159,11 @@ async def test_trigger_workflow_rejects_tampered_args_digest(tmp_path: Path) -> 
         approval = (await services.store.list_approvals(status="pending", run_id=run.id))[0]
 
         # Tamper action_args directly in SQLite without updating args_digest.
+        assert isinstance(services.store, SQLiteStore)
+        sqlite_store = services.store
         tampered = json.dumps({"summary": "TAMPERED SUMMARY"})
-        await services.store._call(
-            lambda: services.store._conn.execute(
+        await sqlite_store._call(
+            lambda: sqlite_store._conn.execute(
                 "UPDATE approvals SET action_args_json=? WHERE id=?", (tampered, approval.id)
             )
         )

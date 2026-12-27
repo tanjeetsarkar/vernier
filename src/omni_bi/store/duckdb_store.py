@@ -100,13 +100,15 @@ def _sql_quote_literal(value: str) -> str:
 
 
 class DuckDBAnalyticsStore:
-    """Lock-free SQL query runner over immutable Silver Parquet snapshots."""
+    """Lock-free SQL query runner over immutable Silver Parquet snapshots (local or S3-cached)."""
 
     def __init__(
         self,
         path: Path,
         *,
         silver_dir: Path | None = None,
+        silver_cache_dir: Path | None = None,
+        s3_store: Any | None = None,
         metadata: MetadataStore | None = None,
         memory_limit: str = _DEFAULT_MEMORY_LIMIT,
         threads: int = _DEFAULT_THREADS,
@@ -114,6 +116,9 @@ class DuckDBAnalyticsStore:
         self.path = path
         self.silver_dir = (silver_dir or (path.parent / "silver")).resolve()
         self.silver_dir.mkdir(parents=True, exist_ok=True)
+        self.silver_cache_dir = (silver_cache_dir or (path.parent / "silver_cache")).resolve()
+        self.silver_cache_dir.mkdir(parents=True, exist_ok=True)
+        self._s3_store = s3_store
         self._metadata = metadata
         self.memory_limit = memory_limit
         self.threads = threads
@@ -135,7 +140,7 @@ class DuckDBAnalyticsStore:
         timeout_seconds: float = 10.0,
         *,
         allowed_tables: frozenset[str] | None = None,
-        snapshots: dict[str, Path] | None = None,
+        snapshots: dict[str, Path | str] | None = None,
     ) -> SqlResult:
         statement = validate_readonly_sql(sql)
         if snapshots is None:
@@ -148,15 +153,15 @@ class DuckDBAnalyticsStore:
         snapshots = await self._default_snapshots()
         return sorted(snapshots)
 
-    async def _default_snapshots(self) -> dict[str, Path]:
+    async def _default_snapshots(self) -> dict[str, Path | str]:
         if self._metadata is not None:
             datasets = await self._metadata.list_datasets()
             return {
-                ds.name: Path(ds.active_snapshot_path)
+                ds.name: ds.active_snapshot_path
                 for ds in datasets
                 if ds.active_snapshot_path
             }
-        return await asyncio.to_thread(self._load_catalog)
+        return dict(await asyncio.to_thread(self._load_catalog))
 
     def _load_catalog(self) -> dict[str, Path]:
         with self._catalog_lock:
@@ -183,6 +188,22 @@ class DuckDBAnalyticsStore:
                 raise
 
     def _safe_snapshot_path(self, raw_path: Path | str) -> Path:
+        from omni_bi.store.s3_blob_store import is_s3_uri, parse_s3_uri
+
+        if is_s3_uri(raw_path):
+            if self._s3_store is None:
+                raise SqlQueryError(f"S3 snapshot requires s3_store configuration: {raw_path}")
+            bucket, key = parse_s3_uri(str(raw_path))
+            local_target = (self.silver_cache_dir / key).resolve()
+            if not local_target.is_relative_to(self.silver_cache_dir):
+                raise SqlSecurityError(f"S3 snapshot key escapes cache directory: {raw_path}")
+            if local_target.suffix.lower() != ".parquet":
+                raise SqlQueryError(f"silver snapshot not Parquet: {raw_path}")
+            cached = self._s3_store.get_object_to_path(key, local_target, bucket=bucket)
+            if not cached.is_file():
+                raise SqlQueryError(f"silver snapshot missing in cache: {raw_path}")
+            return cached
+
         resolved = Path(raw_path).resolve()
         if not resolved.is_relative_to(self.silver_dir):
             raise SqlSecurityError(f"snapshot path escapes silver directory: {raw_path}")
@@ -261,7 +282,7 @@ class DuckDBAnalyticsStore:
         row_limit: int,
         timeout_seconds: float,
         allowed_tables: frozenset[str] | None,
-        raw_snapshots: dict[str, Path],
+        raw_snapshots: dict[str, Path | str],
     ) -> SqlResult:
         scoped: dict[str, Path] = {}
         for name, snap_path in raw_snapshots.items():
@@ -376,8 +397,8 @@ class ProjectAnalyticsStore:
     ) -> SqlResult:
         datasets = await self._metadata.list_datasets(project_id=self._project_id)
         allowed = frozenset(ds.name.lower() for ds in datasets)
-        snapshots = {
-            ds.name: Path(ds.active_snapshot_path)
+        snapshots: dict[str, Path | str] = {
+            ds.name: ds.active_snapshot_path
             for ds in datasets
             if ds.active_snapshot_path
         }

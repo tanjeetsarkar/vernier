@@ -11,7 +11,7 @@ import asyncio
 import logging
 
 from omni_bi.harness.engine import RunEngine
-from omni_bi.harness.events import EventBus
+from omni_bi.harness.events import EventBus, RunEventBus
 from omni_bi.harness.reflector import Reflector
 from omni_bi.models import TERMINAL_STATUSES, ApprovalRequest, Run, new_id, utcnow
 from omni_bi.redact import redact_text
@@ -30,10 +30,10 @@ class ConflictError(RuntimeError):
 
 
 class RunManager:
-    def __init__(self, services: Services, bus: EventBus | None = None) -> None:
+    def __init__(self, services: Services, bus: RunEventBus | None = None) -> None:
         self.services = services
         self.store = services.store
-        self.bus = bus or EventBus(services.store)
+        self.bus: RunEventBus = bus or services.bus or EventBus(services.store)
         self.reflector = Reflector(self.store)
         self.engine = RunEngine(services, self.bus, self.reflector)
         self._tasks: dict[str, asyncio.Task[None]] = {}

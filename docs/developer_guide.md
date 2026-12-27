@@ -154,6 +154,30 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/store/duckdb_entities.py` | Parameterized candidate name and country blocking. |
 | `omni_bi/store/sql_guard.py` | Static SQL validator (single `SELECT`/`WITH`; no DDL/DML/`COPY`/`ATTACH`/…). |
 | `omni_bi/store/blob_store.py` | Content-addressed `data/blobs/<sha256>`. |
+| `omni_bi/store/s3_blob_store.py` | S3 / MinIO content-addressed Bronze blobs & Silver Parquet storage with read-through local cache. |
+| `omni_bi/store/redis_setup.py` | Redis Streams & Pub/Sub topology constants and idempotent `XGROUP CREATE ... MKSTREAM` bootstrap. |
+| `omni_bi/store/redis_bus.py` | `RedisEventBus`: multi-replica Pub/Sub SSE fan-out, control channels, and Streams/DLQ helpers. |
+| `omni_bi/store/postgres_base.py` | `asyncpg` pool, `pgvector` registration, dynamic `document_chunks` + GIN FTS indexes, and helpers. |
+| `omni_bi/store/postgres_store.py` | `PostgresStore`: v2.0 `MetadataStore` composition over 18 PostgreSQL mixins. |
+| `omni_bi/store/postgres_knowledge.py` | Hybrid `tsvector` + `pgvector` RRF search, datasets, and entity graph. |
+| `omni_bi/store/postgres_runs.py` | Threads, runs, row-locked monotonic `run_events`, views, and decisions. |
+| `omni_bi/store/postgres_approvals.py` | Digest-bound CAS approvals and workspace settings. |
+| `omni_bi/store/postgres_semantic.py` | `semantic_entries` CRUD on PostgreSQL. |
+| `omni_bi/store/postgres_digests.py` | `source_digests` upsert and recent-digest listing on PostgreSQL. |
+| `omni_bi/store/postgres_projects.py` | Project lifecycle, source links, auto-naming, and state on PostgreSQL. |
+| `omni_bi/store/postgres_acquisition.py` | Blocked sources and manual clips on PostgreSQL. |
+| `omni_bi/store/postgres_investigation.py` | Canonical entities, statements, links, judgements, and canvas on PostgreSQL. |
+| `omni_bi/store/postgres_learning.py` | Learned memory, adaptations, playbooks, and decision outcomes on PostgreSQL. |
+| `omni_bi/store/postgres_working_brief.py` | Periodic working brief compaction on PostgreSQL. |
+| `omni_bi/store/postgres_telemetry.py` | Source telemetry and citation yield on PostgreSQL. |
+| `omni_bi/store/postgres_transform_jobs.py` | Durable transform jobs, replay events, and TTL cache on PostgreSQL. |
+| `omni_bi/store/postgres_pipeline.py` | `pipeline_runs`, `sync_schedules`, and `dlq_records` on PostgreSQL. |
+| `omni_bi/store/postgres_watches.py` | Recurring watches CRUD and due queries on PostgreSQL. |
+| `omni_bi/store/postgres_security.py` | Project RBAC memberships and Fernet encrypted secrets on PostgreSQL. |
+| `omni_bi/store/postgres_governance.py` | Local users, project token budgets, audit log, and usage telemetry on PostgreSQL. |
+| `omni_bi/store/postgres_reports.py` | Versioned `living_reports` and `report_versions` on PostgreSQL. |
+| `omni_bi/store/postgres_ontology.py` | `ontology_nodes`, `ontology_edges`, cross-project links, and `thread_memory` on PostgreSQL. |
+| `omni_bi/store/postgres_packs.py` | Built-in overrides and custom `ResearchPack` blueprints on PostgreSQL. |
 | `omni_bi/harness/__init__.py` | Harness package. |
 | `omni_bi/harness/llm.py` | `LLMClient` protocol, OpenAI-compatible client (also used for OpenRouter), `MockLLMClient`, hashing embedder. |
 | `omni_bi/harness/events.py` | `EventBus` (persist then fan out), SSE serialization, `StepRecorder`. |

@@ -22,7 +22,7 @@ from omni_bi.harness.auto_visualizer import (
 )
 from omni_bi.harness.context_manager import ContextManager
 from omni_bi.harness.dispatch import EVIDENCE_ID_RE, CallError, ToolDispatcher, rebuild_observed
-from omni_bi.harness.events import EventBus, StepRecorder
+from omni_bi.harness.events import RunEventBus, StepRecorder
 from omni_bi.harness.llm import LLMError, MockLLMClient, ToolCall
 from omni_bi.harness.prompts import (
     assistant_message,
@@ -70,7 +70,7 @@ def args_digest(args: dict[str, Any]) -> str:
 
 
 class RunEngine:
-    def __init__(self, services: Services, bus: EventBus, reflector: Reflector) -> None:
+    def __init__(self, services: Services, bus: RunEventBus, reflector: Reflector) -> None:
         self.services = services
         self.store = services.store
         self.bus = bus

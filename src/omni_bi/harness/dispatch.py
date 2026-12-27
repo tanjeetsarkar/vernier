@@ -14,7 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from omni_bi.harness.events import EventBus, StepRecorder
+from omni_bi.harness.events import RunEventBus, StepRecorder
 from omni_bi.harness.prompts import PLAN_HEADER, tool_message
 from omni_bi.harness.provenance import ProvenanceCollector
 from omni_bi.models import (
@@ -43,7 +43,7 @@ class ToolDispatcher:
         self,
         registry: PluginRegistry,
         store: MetadataStore,
-        bus: EventBus,
+        bus: RunEventBus,
         ctx: PluginContext,
         timeout_seconds: float,
         provenance: ExecutionProvenance | None = None,

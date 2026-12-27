@@ -10,7 +10,9 @@ Read the companion specification documents in order before writing code:
 5. [docs/developer_guide.md](docs/developer_guide.md) — Hands-on guide: setup, codebase map, request flow, writing plugins, testing, and keeping the guides in sync.
 6. [docs/user_guide.md](docs/user_guide.md) — End-user walkthrough with screenshots; the source of truth for user-visible behaviour.
 
-## Non-Negotiable Simplicity Guardrails (v1)
+## Non-Negotiable Simplicity Guardrails (v1 — amended for v2.0 Phase 1)
+
+> **v2.0 Phase 1 Amendment**: Opt-in dual-backend storage and bus implementations (`STORE_BACKEND=postgres`, `BLOB_BACKEND=s3`, `BUS_BACKEND=redis`) are now implemented alongside the default v1.2 single-node SQLite / local-disk / in-memory-bus stack (`compose.yaml` profile `v2` / `team`). Default `uv run omni-bi serve` must continue to require zero containers.
 
 Coding agents MUST NOT introduce enterprise infrastructure that violates v1 scope. Specifically:
 - **Zero required Docker containers for local development.** The entire backend must run via `uv run omni-bi serve` using embedded SQLite, embedded DuckDB, and local filesystem storage.

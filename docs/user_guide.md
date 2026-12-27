@@ -581,6 +581,14 @@ Vernier uses a **3-layer modular configuration** (precedence: process env > `.en
 | `OMNI_OIDC_ISSUER` / `OMNI_OIDC_CLIENT_ID` | *(unset)* | OIDC issuer URL and client ID. |
 | `OMNI_OIDC_CLIENT_SECRET` / `OMNI_OIDC_REDIRECT_URI` | *(unset)* | Optional OIDC client secret and callback URL. |
 | `OMNI_OIDC_ADMIN_GROUPS` / `OMNI_OIDC_APPROVER_GROUPS` / `OMNI_OIDC_ANALYST_GROUPS` | *(empty)* | Comma-separated group-to-role mappings. |
+| `STORE_BACKEND` / `BLOB_BACKEND` / `BUS_BACKEND` | `sqlite` / `local` / `memory` | v2.0 backend selectors (`postgres`, `s3`, `redis` opt-in). |
+| `OMNI_DATABASE_URL` | *(unset)* | PostgreSQL 17 + `pgvector` DSN (`DATABASE_URL` accepted as alias). |
+| `PG_POOL_MIN_SIZE` / `PG_POOL_MAX_SIZE` | `2` / `10` | `asyncpg` connection pool bounds. |
+| `REDIS_URL` | *(unset)* | Redis URL for Pub/Sub SSE fan-out and Streams queues. |
+| `REDIS_STREAM_MAXLEN` / `REDIS_CLAIM_IDLE_MS` | `50000` / `120000` | Approximate stream retention cap and `XAUTOCLAIM` idle threshold (ms). |
+| `S3_ENDPOINT_URL` / `S3_BUCKET` / `S3_REGION` | *(unset)* / `vernier` / `us-east-1` | S3 / MinIO endpoint, bucket, and region. |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | *(unset)* | S3 / MinIO credentials. |
+| `S3_USE_PATH_STYLE` / `S3_AUTO_CREATE_BUCKET` | `true` / `true` | Path-style addressing (MinIO) and bucket auto-creation. |
 
 ### Troubleshooting
 

@@ -15,7 +15,7 @@ from collections import defaultdict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel
 
@@ -31,6 +31,18 @@ from omni_bi.models import (
 )
 from omni_bi.redact import redact_text
 from omni_bi.store.base import MetadataStore
+
+
+class RunEventBus(Protocol):
+    """Protocol implemented by in-memory `EventBus` and distributed `RedisEventBus`."""
+
+    store: MetadataStore
+
+    async def publish(
+        self, run_id: str, event_type: EventType, payload: BaseModel | dict[str, Any]
+    ) -> RunEvent: ...
+
+    def subscribe(self, run_id: str) -> Any: ...
 
 
 class EventBus:
@@ -106,7 +118,7 @@ class Step:
 class StepRecorder:
     """Emits `step_started`/`step_completed` around a block, with timing and redacted text."""
 
-    def __init__(self, bus: EventBus, run_id: str) -> None:
+    def __init__(self, bus: RunEventBus, run_id: str) -> None:
         self.bus = bus
         self.run_id = run_id
 
