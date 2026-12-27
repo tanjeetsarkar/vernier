@@ -110,10 +110,10 @@ class Settings(BaseSettings):
 
     omni_plugin_dirs: str = ""
 
-    # --- v2.0 Dual-Backend Storage & Event Bus ---------------------------------
-    store_backend: Literal["sqlite", "postgres"] = "sqlite"
-    blob_backend: Literal["local", "s3"] = "local"
-    bus_backend: Literal["memory", "redis"] = "memory"
+    # --- v2.0 Dual-Backend Storage & Event Bus (Docker/K8s defaults) -----------
+    store_backend: Literal["sqlite", "postgres"] = "postgres"
+    blob_backend: Literal["local", "s3"] = "s3"
+    bus_backend: Literal["memory", "redis"] = "redis"
 
     omni_database_url: SecretStr | None = Field(
         default=None,
@@ -133,6 +133,12 @@ class Settings(BaseSettings):
     s3_region: str = "us-east-1"
     s3_use_path_style: bool = True
     s3_auto_create_bucket: bool = True
+
+    # --- v2.0 Internal Service RPC & Principal JWT -----------------------------
+    internal_jwt_secret: SecretStr | None = None
+    internal_jwt_ttl_seconds: int = Field(default=900, ge=60, le=3600)
+    internal_service_token: SecretStr | None = None
+    internal_rpc_enabled: bool = True
 
     omni_readyz_require_worker: bool = False
     omni_readyz_check_llm: bool = False

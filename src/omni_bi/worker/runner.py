@@ -13,7 +13,7 @@ from typing import Any, Protocol, cast
 
 from omni_bi.models import utcnow
 from omni_bi.redact import redact_text
-from omni_bi.worker.queue import Job, SQLiteJobQueue
+from omni_bi.worker.queue import Job, JobQueue
 from omni_bi.worker.tasks import TaskRegistry
 
 log = logging.getLogger(__name__)
@@ -24,11 +24,11 @@ class HeartbeatStore(Protocol):
 
 
 class WorkerRunner:
-    """Consumes jobs from `SQLiteJobQueue`, emits heartbeats, and drains cleanly on stop signals."""
+    """Consumes jobs from a `JobQueue`, emits heartbeats, and drains cleanly on stop signals."""
 
     def __init__(
         self,
-        queue: SQLiteJobQueue,
+        queue: JobQueue,
         store: HeartbeatStore,
         tasks: TaskRegistry,
         *,

@@ -12,6 +12,7 @@ from typing import Any, TypeVar
 
 import sqlite_vec
 
+from omni_bi.store.base import EmbeddingDimMismatchError as EmbeddingDimMismatchError
 from omni_bi.store.sqlite_investigation_schema import migrate_investigation
 from omni_bi.store.sqlite_learning_schema import migrate_learning
 from omni_bi.store.sqlite_project_schema import migrate_projects
@@ -395,10 +396,6 @@ CREATE TABLE IF NOT EXISTS source_digests (
     created_at TEXT NOT NULL
 );
 """
-
-
-class EmbeddingDimMismatchError(RuntimeError):
-    """The database was created with a different EMBEDDING_DIM than configured."""
 
 
 # Columns added after v0.1. `CREATE TABLE IF NOT EXISTS` never alters an existing table, so

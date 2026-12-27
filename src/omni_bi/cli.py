@@ -45,6 +45,39 @@ def _models_url(settings: Settings) -> str:
     return f"{base}/models"
 
 
+async def _open_metadata_store(settings: Settings):
+    """Open the configured metadata store (`postgres` default, or `sqlite` for offline tests)."""
+    if settings.store_backend == "postgres":
+        if settings.omni_database_url is None:
+            raise ValueError("STORE_BACKEND=postgres requires OMNI_DATABASE_URL")
+        from omni_bi.store.postgres_store import PostgresStore
+
+        return await PostgresStore.create(
+            settings.omni_database_url.get_secret_value(),
+            embedding_dim=settings.embedding_dim,
+            min_size=1,
+            max_size=max(2, settings.pg_pool_min_size),
+        )
+    from omni_bi.store.sqlite_store import SQLiteStore
+
+    settings.ensure_dirs()
+    return SQLiteStore(settings.sqlite_path, embedding_dim=settings.embedding_dim)
+
+
+async def _inspect_postgres_meta(dsn: str) -> tuple[int, str | None]:
+    import asyncpg
+
+    from omni_bi.store.postgres_base import normalize_asyncpg_dsn
+
+    conn = await asyncpg.connect(normalize_asyncpg_dsn(dsn), timeout=5.0)
+    try:
+        ver_val = await conn.fetchval("SELECT value FROM meta WHERE key='schema_version'")
+        hb_val = await conn.fetchval("SELECT value FROM meta WHERE key='worker_heartbeat'")
+        return (int(ver_val) if ver_val is not None else 0, str(hb_val) if hb_val is not None else None)
+    finally:
+        await conn.close()
+
+
 def _probe_url(url: str, *, headers: dict[str, str] | None = None, transport: httpx.BaseTransport | None = None) -> tuple[bool, str]:
     try:
         with httpx.Client(timeout=3.0, transport=transport, follow_redirects=False) as client:
@@ -135,54 +168,96 @@ def run_doctor_checks(
         )
 
     # 3. Database migration status & 4. Worker heartbeat
-    db_path = settings.sqlite_path
     heartbeat_raw: str | None = None
-    if not db_path.is_file():
-        checks.append(
-            DoctorCheck(
-                name="db_migrations",
-                status="warn",
-                message=f"Database not initialized yet ({db_path})",
-                hint="Run `alembic upgrade head` or start `omni-bi serve` once.",
-            )
-        )
-    else:
-        try:
-            with sqlite3.connect(f"file:{db_path.resolve()}?mode=ro", uri=True) as conn:
-                row = conn.execute(
-                    "SELECT value FROM meta WHERE key='schema_version'"
-                ).fetchone()
-                hb_row = conn.execute(
-                    "SELECT value FROM meta WHERE key='worker_heartbeat'"
-                ).fetchone()
-                heartbeat_raw = str(hb_row[0]) if hb_row is not None else None
-            current_ver = int(row[0]) if row is not None else 0
-            if current_ver == SCHEMA_VERSION:
-                checks.append(
-                    DoctorCheck(
-                        name="db_migrations",
-                        status="pass",
-                        message=f"SQLite schema version is current (v{current_ver})",
-                    )
-                )
-            else:
-                checks.append(
-                    DoctorCheck(
-                        name="db_migrations",
-                        status="fail",
-                        message=f"SQLite schema is v{current_ver}, expected v{SCHEMA_VERSION}",
-                        hint="Run `alembic upgrade head` before serving traffic.",
-                    )
-                )
-        except (sqlite3.Error, ValueError) as exc:
+    if settings.store_backend == "postgres":
+        if settings.omni_database_url is None:
             checks.append(
                 DoctorCheck(
                     name="db_migrations",
                     status="fail",
-                    message=f"Could not inspect SQLite database: {exc}",
-                    hint="Verify database file permissions and integrity.",
+                    message="STORE_BACKEND=postgres requires OMNI_DATABASE_URL",
+                    hint="Set OMNI_DATABASE_URL (or run via Docker Compose / Kubernetes).",
                 )
             )
+        else:
+            try:
+                current_ver, heartbeat_raw = asyncio.run(
+                    _inspect_postgres_meta(settings.omni_database_url.get_secret_value())
+                )
+                if current_ver == SCHEMA_VERSION:
+                    checks.append(
+                        DoctorCheck(
+                            name="db_migrations",
+                            status="pass",
+                            message=f"PostgreSQL schema version is current (v{current_ver})",
+                        )
+                    )
+                else:
+                    checks.append(
+                        DoctorCheck(
+                            name="db_migrations",
+                            status="fail",
+                            message=f"PostgreSQL schema is v{current_ver}, expected v{SCHEMA_VERSION}",
+                            hint="Run `alembic upgrade head` before serving traffic.",
+                        )
+                    )
+            except Exception as exc:
+                checks.append(
+                    DoctorCheck(
+                        name="db_migrations",
+                        status="fail",
+                        message=f"Could not inspect PostgreSQL database: {exc}",
+                        hint="Verify PostgreSQL is reachable and `alembic upgrade head` has run.",
+                    )
+                )
+    else:
+        db_path = settings.sqlite_path
+        if not db_path.is_file():
+            checks.append(
+                DoctorCheck(
+                    name="db_migrations",
+                    status="warn",
+                    message=f"Database not initialized yet ({db_path})",
+                    hint="Run `alembic upgrade head` or start `omni-bi serve` once.",
+                )
+            )
+        else:
+            try:
+                with sqlite3.connect(f"file:{db_path.resolve()}?mode=ro", uri=True) as conn:
+                    row = conn.execute(
+                        "SELECT value FROM meta WHERE key='schema_version'"
+                    ).fetchone()
+                    hb_row = conn.execute(
+                        "SELECT value FROM meta WHERE key='worker_heartbeat'"
+                    ).fetchone()
+                    heartbeat_raw = str(hb_row[0]) if hb_row is not None else None
+                current_ver = int(row[0]) if row is not None else 0
+                if current_ver == SCHEMA_VERSION:
+                    checks.append(
+                        DoctorCheck(
+                            name="db_migrations",
+                            status="pass",
+                            message=f"SQLite schema version is current (v{current_ver})",
+                        )
+                    )
+                else:
+                    checks.append(
+                        DoctorCheck(
+                            name="db_migrations",
+                            status="fail",
+                            message=f"SQLite schema is v{current_ver}, expected v{SCHEMA_VERSION}",
+                            hint="Run `alembic upgrade head` before serving traffic.",
+                        )
+                    )
+            except (sqlite3.Error, ValueError) as exc:
+                checks.append(
+                    DoctorCheck(
+                        name="db_migrations",
+                        status="fail",
+                        message=f"Could not inspect SQLite database: {exc}",
+                        hint="Verify database file permissions and integrity.",
+                    )
+                )
 
     hb_status: Literal["pass", "warn", "fail"] = "fail" if settings.omni_readyz_require_worker else "warn"
     if heartbeat_raw is None:
@@ -542,16 +617,28 @@ def worker(
     """Run the isolated background job worker loop."""
     import logging
 
-    from omni_bi.store.sqlite_store import SQLiteStore
-    from omni_bi.worker import SQLiteJobQueue, WorkerRunner, build_pipeline_tasks
+    from omni_bi.worker import (
+        JobQueue,
+        PostgresJobQueue,
+        SQLiteJobQueue,
+        WorkerRunner,
+        build_pipeline_tasks,
+    )
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     settings = get_settings()
     settings.ensure_dirs()
 
     async def _run() -> None:
-        store = SQLiteStore(settings.sqlite_path, embedding_dim=settings.embedding_dim)
-        queue = SQLiteJobQueue(settings.sqlite_path)
+        store = await _open_metadata_store(settings)
+        queue: JobQueue
+        if settings.store_backend == "postgres":
+            from omni_bi.store.postgres_store import PostgresStore
+
+            assert isinstance(store, PostgresStore)
+            queue = PostgresJobQueue(store.pool, owns_pool=False)
+        else:
+            queue = SQLiteJobQueue(settings.sqlite_path)
         runner = WorkerRunner(
             queue=queue,
             store=store,
@@ -624,16 +711,15 @@ def schema(
 def backup(
     out: Annotated[Path, typer.Option("--out", help="Directory to write the .tar.zst backup")],
 ) -> None:
-    """Create an atomic `.tar.zst` backup (SQLite online backup + Silver Parquet + Bronze blobs)."""
+    """Create an atomic `.tar.zst` backup of local data artifacts (use `pg_dump` / PITR for PostgreSQL)."""
     from omni_bi.backup import create_backup
     from omni_bi.security.audit import record_audit_event
-    from omni_bi.store.sqlite_store import SQLiteStore
 
     settings = get_settings()
     archive = create_backup(settings.data_dir, out)
-    if settings.sqlite_path.is_file():
+    if settings.store_backend == "postgres" or settings.sqlite_path.is_file():
         async def _audit() -> None:
-            store = SQLiteStore(settings.sqlite_path, embedding_dim=settings.embedding_dim)
+            store = await _open_metadata_store(settings)
             try:
                 await record_audit_event(
                     store,
@@ -642,13 +728,18 @@ def backup(
                     actor_role="admin",
                     target_type="backup",
                     target_id=archive.name,
-                    details={"archive": archive.name},
+                    details={"archive": archive.name, "store_backend": settings.store_backend},
                 )
             finally:
                 await store.close()
 
         asyncio.run(_audit())
     typer.echo(f"wrote {archive}")
+    if settings.store_backend == "postgres":
+        typer.echo(
+            "note: STORE_BACKEND=postgres — back up PostgreSQL separately with `pg_dump` "
+            "or managed PITR snapshots, and version your S3/MinIO bucket."
+        )
 
 
 @app.command()
@@ -763,7 +854,6 @@ def admin_create_user(
 
     from omni_bi.security.audit import record_audit_event
     from omni_bi.security.auth import hash_password
-    from omni_bi.store.sqlite_store import SQLiteStore
 
     chosen_role = _validate_role(role)
     if password is not None and password_stdin:
@@ -784,7 +874,7 @@ def admin_create_user(
     settings.ensure_dirs()
 
     async def _run() -> dict[str, object]:
-        store = SQLiteStore(settings.sqlite_path, embedding_dim=settings.embedding_dim)
+        store = await _open_metadata_store(settings)
         try:
             user = await store.create_local_user(email, pw_hash, chosen_role)
             await record_audit_event(
@@ -815,14 +905,13 @@ def admin_set_role(
 ) -> None:
     """Update a local user's role and record an audit event."""
     from omni_bi.security.audit import record_audit_event
-    from omni_bi.store.sqlite_store import SQLiteStore
 
     chosen_role = _validate_role(role)
     settings = get_settings()
     settings.ensure_dirs()
 
     async def _run() -> dict[str, object] | None:
-        store = SQLiteStore(settings.sqlite_path, embedding_dim=settings.embedding_dim)
+        store = await _open_metadata_store(settings)
         try:
             updated = await store.set_local_user_role(email, chosen_role)
             if updated is not None:
@@ -855,13 +944,12 @@ def admin_set_budget(
 ) -> None:
     """Set a project's hard monthly LLM token cap and record an audit event."""
     from omni_bi.security.audit import record_audit_event
-    from omni_bi.store.sqlite_store import SQLiteStore
 
     settings = get_settings()
     settings.ensure_dirs()
 
     async def _run() -> bool:
-        store = SQLiteStore(settings.sqlite_path, embedding_dim=settings.embedding_dim)
+        store = await _open_metadata_store(settings)
         try:
             ok = await store.set_project_monthly_budget(project, tokens)
             if ok:
@@ -898,13 +986,12 @@ def admin_export_audit(
 ) -> None:
     """Export append-only security and governance audit events."""
     from omni_bi.security.audit import AuditEvent, format_audit_csv, format_audit_jsonl
-    from omni_bi.store.sqlite_store import SQLiteStore
 
     settings = get_settings()
     settings.ensure_dirs()
 
     async def _run() -> list[AuditEvent]:
-        store = SQLiteStore(settings.sqlite_path, embedding_dim=settings.embedding_dim)
+        store = await _open_metadata_store(settings)
         try:
             return await store.list_audit_events(limit=limit)
         finally:

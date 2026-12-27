@@ -44,6 +44,9 @@ async def test_local_auth_argon2_login_cookie_and_session(tmp_path: Path) -> Non
     pw_hash = hash_password("correct horse battery staple")
     settings = Settings(
         omni_data_dir=tmp_path,
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
         llm_provider="mock",
         omni_bi_auth_mode="local",
         omni_admin_username="owner",
@@ -94,6 +97,9 @@ async def test_forward_auth_rbac_matrix_and_fernet_schedule_decryption(tmp_path:
     cipher = SecretsCipher(master_key)
     settings = Settings(
         omni_data_dir=tmp_path,
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
         llm_provider="mock",
         omni_bi_auth_mode="forward_auth",
         omni_bi_master_key=SecretStr(master_key),
@@ -241,6 +247,9 @@ async def test_oidc_pkce_and_jwks_flow(tmp_path: Path) -> None:
 
     settings = Settings(
         omni_data_dir=tmp_path,
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
         llm_provider="mock",
         omni_bi_auth_mode="oidc",
         omni_oidc_issuer=issuer,

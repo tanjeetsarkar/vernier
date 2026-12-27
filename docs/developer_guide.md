@@ -54,19 +54,19 @@ cd web && npm run dev
 Use a real model by dropping `LLM_PROVIDER=mock` and running Ollama (`ollama pull qwen2.5:3b nomic-embed-text`).
 For hosted models, follow the [OpenRouter setup](user_guide.md#use-openrouter) instead.
 
-### Docker & container workflow
+### Docker & container workflow (default v2.0 runtime)
 
-Vernier ships a multi-stage root `Dockerfile` (Node 22 Vite build → slim Python 3.12 `uv` runtime, non-root `vernier` user, baking `config/` at `/app/config`) and a profile-based `compose.yaml` (`migrate` → `vernier-worker` → `vernier-api`, sharing `vernier_data` at `/data` and mounting `./config:/config:ro` with `OMNI_CONFIG_DIR=/config` for rebuild-free config and prompt edits):
+Vernier runs via **Docker Compose / Kubernetes** backed by **PostgreSQL 17 (`pgvector`)**, **Redis** (Streams + Pub/Sub), and **MinIO / S3**—no local `uv run omni-bi serve` or SQLite database is used in runtime operation. `compose.yaml` starts `postgres`, `redis`, `minio`, `migrate`, `vernier-worker`, and `vernier-api` by default (zero optional profiles required for core storage). `SQLiteStore`/`SQLiteJobQueue` remain strictly as opt-in test adapters for fast offline unit tests.
 
 ```bash
-uv run omni-bi init
+cp .env.example .env                    # set LLM_* and INTERNAL_JWT_SECRET (>= 32 chars)
 docker compose up -d --build
-docker compose --profile search --profile docs --profile actions --profile team up -d
+docker compose --profile search --profile docs --profile actions up -d
 docker compose logs -f vernier-api vernier-worker
 docker compose exec vernier-api alembic current
 docker compose exec vernier-api omni-bi doctor
-docker compose exec vernier-api omni-bi backup --out /data/backups
-docker compose --profile search --profile docs --profile actions --profile team config --quiet
+docker compose exec vernier-api pg_dump "$OMNI_DATABASE_URL" > backup.sql   # managed PITR in prod
+docker compose --profile search --profile docs --profile actions config --quiet
 ```
 
 **npm scripts** (`web/package.json`):
@@ -240,6 +240,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/api/routes/__init__.py` | Route package. |
 | `omni_bi/api/routes/health.py` | Unauthenticated `/healthz` liveness and `/readyz` readiness probes. |
 | `omni_bi/api/routes/ingest.py` | `POST /v1/ingest` (URL plugins) and `POST /v1/ingest/upload` (files). |
+| `omni_bi/api/routes/internal_rpc.py` | Fail-closed `/internal/v1/*` Core Data & Egress RPC gateway (8 routes) for `vernier-harness`. |
 | `omni_bi/api/routes/documents.py` | List, search and get documents. |
 | `omni_bi/api/routes/datasets.py` | List, get, and read-only preview datasets (`/v1/datasets/{id}/preview`). |
 | `omni_bi/api/routes/threads.py` | Threads, and starting runs. |
@@ -270,6 +271,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/security/secrets.py` | `SecretsCipher`: Fernet envelope encryption (`fernet:v1:`) for connector configs and secret overrides. |
 | `omni_bi/security/auth.py` | `local` (Argon2 + cookie), `forward_auth`, and `oidc` (PKCE + JWKS) authentication handlers. |
 | `omni_bi/security/audit.py` | Pillar 2 append-only security/governance audit logger with secret redaction and JSONL/CSV formatters. |
+| `omni_bi/security/principal_jwt.py` | Fail-closed HS256 `X-Vernier-Principal` JWT signing/verification, optional `X-Vernier-Service-Auth`, and `InternalPrincipalDep`. |
 | `omni_bi/security/rbac.py` | Hierarchical project RBAC (`viewer < analyst < approver < admin`), capability sets, and `access.yaml` extension guards. |
 | `omni_bi/store/sqlite_watches.py` | SQLite CRUD and due-watch queries for `watches`. |
 | `omni_bi/store/sqlite_security.py` | SQLite persistence for `project_memberships` and Fernet `encrypted_secrets`. |
@@ -287,7 +289,8 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/pipeline/medallion.py` | Immutable Bronze → Silver Parquet writer and isolated DuckDB profiler. |
 | `omni_bi/pipeline/dlq.py` | Dead-Letter Queue persistence and replay onto new immutable Silver snapshots. |
 | `omni_bi/worker/__init__.py` | Isolated background worker package exports. |
-| `omni_bi/worker/queue.py` | Durable WAL SQLite job queue (`idempotency_key` dedupe, `2^attempt` backoff, stale-lock reclaim). |
+| `omni_bi/worker/queue.py` | `JobQueue` protocol and offline test `SQLiteJobQueue` (`idempotency_key` dedupe, `2^attempt` backoff, stale-lock reclaim). |
+| `omni_bi/worker/postgres_queue.py` | `PostgresJobQueue`: multi-pod-safe PostgreSQL queue over `worker_jobs` using `FOR UPDATE SKIP LOCKED`. |
 | `omni_bi/worker/tasks.py` | Worker `TaskRegistry` (`noop`, `pipeline_sync`, `dlq_replay`). |
 | `omni_bi/worker/runner.py` | `WorkerRunner` loop with periodic heartbeats and graceful `SIGTERM`/`SIGINT` drain. |
 
@@ -577,14 +580,21 @@ MCP tools appear as 🔌 candidates in the source plan. Tests use an in-process 
 
 ## 9. Storage layer
 
-| Store | File | Holds |
+In v2.0 Docker/Kubernetes deployments, **`PostgresStore` (`STORE_BACKEND=postgres`) + `S3BlobStore` (`BLOB_BACKEND=s3`) + `RedisEventBus` (`BUS_BACKEND=redis`)** are the defaults; `SQLiteStore`/`SQLiteJobQueue`/`LocalBlobStore`/`EventBus` remain strictly as opt-in test adapters.
+
+| Store | Backend | Holds |
 | :--- | :--- | :--- |
-| `SQLiteStore` | `data/omni.db` (WAL) | Documents + `documents_fts` (FTS5) + `document_chunks_vec` (`sqlite-vec`), dataset metadata (incl. `active_snapshot_path`), projects (incl. `last_active_thread_id`, `last_stage_mode`), entities/edges, threads, runs, `run_events`, views, decisions, approvals, `semantic_entries`, `pipeline_runs`, `sync_schedules`, `dlq_records`, `worker_jobs`, `watches`, `project_memberships`, `encrypted_secrets`, `living_reports`, `report_versions`, `ontology_nodes`, `ontology_edges`, `thread_memory`, `research_packs`, `audit_events`, `usage_telemetry`, and `meta`. |
-| `DuckDBAnalyticsStore` | `data/silver/<dataset_id>/<snapshot_id>.parquet` | Immutable Silver Parquet snapshots written exclusively by `vernier-worker` / pipeline code. `vernier-api` executes queries in ephemeral `:memory:` DuckDB connections with `allowed_paths`, `enable_external_access=false`, `lock_configuration=true`, `sql_guard` validation, row caps, and timeouts — zero DuckDB write locks. |
-| `LocalBlobStore` | `data/blobs/<sha256>` | Immutable content-addressed Bronze raw payloads (saved before any parsing or transformation). |
+| `PostgresStore` | PostgreSQL 17 + `pgvector` | All metadata, `document_chunks` (`vector`), GIN `tsvector` indexes (incl. `idx_project_memory_fts_gin` covering `title`, `rule_text`, `trigger_keywords_json`), `plugins`, `skills`, `agent_memory`, `run_checkpoints`, `batch_jobs`, `batch_job_items`, and `meta`. |
+| `PostgresJobQueue` | PostgreSQL `worker_jobs` | Multi-pod durable background queue (`FOR UPDATE SKIP LOCKED`, `idempotency_key` dedupe, exponential backoff, stale-lock reclaim); shares `PostgresStore.pool`. |
+| `S3BlobStore` | S3 / MinIO (`s3://<bucket>/`) | Immutable Bronze raw payloads (`bronze/<sha256>`) and Silver Parquet snapshots (`silver/<dataset_id>/<snapshot_id>.parquet`), with local read-through cache for DuckDB. |
+| `RedisEventBus` | Redis Streams + Pub/Sub | Multi-replica SSE fan-out (`vernier:events:run:<run_id>`), plugin hot-reload control channel, and durable Streams (`vernier:jobs:*`, `vernier:learning:completed`, `vernier:jobs:dlq`). |
+| `SQLiteStore` / `SQLiteJobQueue` | `data/omni.db` (test-only) | Retained exclusively for offline unit-test fixtures (`store_backend="sqlite"`). |
+| `DuckDBAnalyticsStore` | Silver Parquet (S3-cached or local) | Ephemeral `:memory:` read-only DuckDB connections with `allowed_paths`, `enable_external_access=false`, `lock_configuration=true`, `sql_guard` validation, row caps, and timeouts. |
 | exports | `data/exports/` | Briefs written by `export_report`. |
 
-Schema changes use Alembic migrations under `alembic/versions/` (`0001_v0_3_baseline` through `0008_v1_2_session_and_governance`, matching `SCHEMA_VERSION = 10` in `sqlite_base.py`); `compose.yaml` runs `alembic upgrade head` in the `migrate` service before starting `vernier-worker` and `vernier-api`.
+Shared cross-service Pydantic v2 schemas live in `src/vernier_contracts/` (`principal.py`, `jobs.py`, `rpc.py`, `skills.py`, `sandbox.py`) with zero imports from `omni_bi`, `duckdb`, or `pandera`.
+
+Schema changes use Alembic migrations under `alembic/versions/` (`0001_v0_3_baseline` through `0010_v2_0_harness_skills_and_checkpoints`, matching `SCHEMA_VERSION = 12`); `compose.yaml` runs `alembic upgrade head` in the `migrate` service before starting `vernier-worker` and `vernier-api`.
 
 All blocking I/O runs in `asyncio.to_thread`. A schema change requires:
 - bumping the version in `sqlite_base.py`, with an idempotent migration;
@@ -632,6 +642,21 @@ curl -s $B/runs/$R | jq '{status, final_answer}'
 ```
 
 If `OMNI_API_KEY` is set, add `-H "X-API-Key: $KEY"` to every call.
+
+### Internal Core RPC (`/internal/v1/*`)
+
+Mounted on port `8000` (never exposed through Ingress; optional dedicated port `8081` in Phase 6 Helm). Every route enforces `require_principal_context` (HS256 `X-Vernier-Principal` JWT signed with `INTERNAL_JWT_SECRET >= 32` chars, default TTL `900s`, optional `X-Vernier-Service-Auth`). Fails closed with `503` if unset or disabled.
+
+| Method & Path | Capability | Behavior |
+| :--- | :--- | :--- |
+| `POST /internal/v1/tools/execute` | `research:run` | Executes non-action tools scoped to JWT `project_id`, server-computed `web_policy()`, and DB-verified `observed_ids`. |
+| `POST /internal/v1/actions/execute` | `research:run` | Verifies `status='approved'`, constant-time SHA-256 `args_digest`, project scope, and CAS `claim_approval_execution()` (`409` on replay). |
+| `POST /internal/v1/runs/{run_id}/commit` | `research:run` | Scrubs unverified IDs, persists views, patches `LivingReport`, upserts ontology triples, marks run `completed`, publishes events. |
+| `GET /internal/v1/projects/{project_id}/intel` | `intelligence:read` | Returns Tier-1 project intelligence snapshot (`403` on project mismatch). |
+| `POST /internal/v1/auth/refresh` | valid JWT | Re-mints a fresh principal JWT (checking project membership override). |
+| `POST /internal/v1/approvals` | `research:run` | Creates a `pending` `ApprovalRequest` with server-computed `args_digest`. |
+| `GET /internal/v1/approvals/{approval_id}` | `intelligence:read` | Reads approval state and digest scoped to JWT `project_id`. |
+| `POST /internal/v1/audit/events` | valid JWT | Appends sanitized `AuditEvent` forcing `actor_id`, `actor_role`, and `project_id` from JWT (`202`). |
 
 ## 12. Testing strategy
 

@@ -8,7 +8,7 @@ import logging
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ValidationError
@@ -42,7 +42,7 @@ from omni_bi.store.base import (
 from omni_bi.store.blob_store import LocalBlobStore
 from omni_bi.store.duckdb_store import DuckDBAnalyticsStore, ProjectAnalyticsStore
 from omni_bi.store.sqlite_store import SQLiteStore
-from omni_bi.worker.queue import SQLiteJobQueue
+from omni_bi.worker.queue import JobQueue, SQLiteJobQueue
 
 if TYPE_CHECKING:
     from omni_bi.store.postgres_store import PostgresStore
@@ -144,7 +144,7 @@ class Services:
     acquisition: AcquisitionPipeline
     search: SearchProvider | None
     registry: PluginRegistry
-    job_queue: SQLiteJobQueue
+    job_queue: JobQueue
     extras: dict[str, Any] = field(default_factory=dict[str, Any])
     search_providers: tuple[SearchProvider, ...] = ()
     bus: RunEventBus | None = None
@@ -473,6 +473,15 @@ async def build_services(
     else:
         bus = EventBus(store)
 
+    job_queue: JobQueue
+    if settings.store_backend == "postgres":
+        from omni_bi.worker.postgres_queue import PostgresJobQueue
+
+        pg_store = cast("PostgresStore", store)
+        job_queue = PostgresJobQueue(pg_store.pool, owns_pool=False)
+    else:
+        job_queue = SQLiteJobQueue(settings.sqlite_path)
+
     return Services(
         settings=settings,
         store=store,
@@ -490,6 +499,6 @@ async def build_services(
         search=search if search is not None else build_search(settings, acquisition),
         search_providers=search_providers,
         registry=registry,
-        job_queue=SQLiteJobQueue(settings.sqlite_path),
+        job_queue=job_queue,
         bus=bus,
     )

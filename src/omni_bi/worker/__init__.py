@@ -1,6 +1,7 @@
-"""Isolated background worker package: durable SQLite job queue, task registry, and loop."""
+"""Isolated background worker package: durable job queues (Postgres/SQLite), task registry, and loop."""
 
-from omni_bi.worker.queue import Job, JobStatus, SQLiteJobQueue
+from omni_bi.worker.postgres_queue import PostgresJobQueue
+from omni_bi.worker.queue import Job, JobQueue, JobStatus, SQLiteJobQueue
 from omni_bi.worker.runner import WorkerRunner
 from omni_bi.worker.tasks import (
     TaskHandler,
@@ -11,7 +12,9 @@ from omni_bi.worker.tasks import (
 
 __all__ = [
     "Job",
+    "JobQueue",
     "JobStatus",
+    "PostgresJobQueue",
     "SQLiteJobQueue",
     "TaskHandler",
     "TaskRegistry",

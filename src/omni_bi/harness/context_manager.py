@@ -140,6 +140,11 @@ class ContextManager:
             has_project_intelligence=has_intel,
         )
 
+    async def build_tier1(self, project_id: str) -> tuple[str, bool]:
+        """Build the bounded Tier-1 project intelligence snapshot text and availability flag."""
+        text, has_intel = await self._build_tier1(project_id)
+        return truncate_to_tokens(text, self.tier1_max_tokens), has_intel
+
     async def _build_tier1(self, project_id: str) -> tuple[str, bool]:
         report = await self.store.get_latest_report(project_id)
         nodes = await self.store.list_ontology_nodes(project_id)

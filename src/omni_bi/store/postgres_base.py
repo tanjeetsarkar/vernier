@@ -13,8 +13,16 @@ import asyncpg
 from pgvector.asyncpg import register_vector
 
 from omni_bi.project_models import ProjectSourceKind
-from omni_bi.store.base import ProjectConflictError, ProjectNotFoundError
-from omni_bi.store.sqlite_base import EmbeddingDimMismatchError
+from omni_bi.store.base import (
+    EmbeddingDimMismatchError,
+    ProjectConflictError,
+    ProjectNotFoundError,
+)
+
+_PROJECT_MEMORY_GIN_EXPR = (
+    "to_tsvector('english', coalesce(title, '') || ' ' || coalesce(rule_text, '') "
+    "|| ' ' || coalesce(trigger_keywords_json, ''))"
+)
 
 _STOPWORDS = frozenset(
     [
@@ -100,6 +108,11 @@ class PostgresBase:
         self._pool = pool
         self.embedding_dim = int(embedding_dim)
 
+    @property
+    def pool(self) -> asyncpg.Pool:
+        """Expose the underlying `asyncpg.Pool` so sibling Postgres adapters can share it."""
+        return self._pool
+
     @classmethod
     async def create(
         cls,
@@ -164,10 +177,15 @@ class PostgresBase:
                 "ON documents USING GIN "
                 "(to_tsvector('english', coalesce(title, '') || ' ' || coalesce(content_md, '')))"
             )
+            existing_pm_idx = await conn.fetchval(
+                "SELECT indexdef FROM pg_indexes "
+                "WHERE schemaname = current_schema() AND indexname = 'idx_project_memory_fts_gin'"
+            )
+            if existing_pm_idx is not None and "trigger_keywords_json" not in str(existing_pm_idx):
+                await conn.execute("DROP INDEX IF EXISTS idx_project_memory_fts_gin")
             await conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_project_memory_fts_gin "
-                "ON project_memory USING GIN "
-                "(to_tsvector('english', coalesce(title, '') || ' ' || coalesce(rule_text, '')))"
+                f"ON project_memory USING GIN ({_PROJECT_MEMORY_GIN_EXPR})"
             )
 
     @asynccontextmanager

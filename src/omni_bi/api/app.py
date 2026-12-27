@@ -23,6 +23,7 @@ from omni_bi.api.routes import (
     extensions,
     health,
     ingest,
+    internal_rpc,
     investigation,
     learning,
     ontology,
@@ -121,6 +122,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     async def project_conflict(_: Request, exc: Exception) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=409)
 
+    app.include_router(internal_rpc.router, prefix="/internal/v1")
     app.include_router(health.router)
 
     if WEB_DIST.is_dir():

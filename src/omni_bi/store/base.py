@@ -88,6 +88,10 @@ class SourceNotFoundError(LookupError):
     """No source exists with that ID."""
 
 
+class EmbeddingDimMismatchError(RuntimeError):
+    """The database was created with a different EMBEDDING_DIM than configured."""
+
+
 class SqlResult(BaseModel):
     columns: list[str]
     rows: list[list[Any]]
@@ -253,6 +257,7 @@ class MetadataStore(Protocol):
     async def resolve_approval(
         self, approval_id: str, status: Literal["approved", "rejected"], note: str
     ) -> bool: ...
+    async def claim_approval_execution(self, approval_id: str) -> bool: ...
     async def set_approval_execution(self, approval_id: str, status: ExecutionStatus) -> None: ...
 
     # Workspace policy

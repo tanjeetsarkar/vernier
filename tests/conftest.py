@@ -24,6 +24,9 @@ def settings(tmp_path: Path) -> Settings:
         omni_data_dir=tmp_path / "data",
         llm_provider="mock",
         embedding_dim=TEST_DIM,
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
     )
     s.ensure_dirs()
     return s

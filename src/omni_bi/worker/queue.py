@@ -9,7 +9,7 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -82,6 +82,28 @@ class Job(BaseModel):
     error: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class JobQueue(Protocol):
+    """Backend-agnostic durable worker queue implemented by Postgres and SQLite adapters."""
+
+    async def enqueue(
+        self,
+        task_type: str,
+        payload: dict[str, Any],
+        *,
+        idempotency_key: str,
+        max_retries: int = 3,
+        run_after: datetime | None = None,
+    ) -> Job: ...
+
+    async def claim_next(self, worker_id: str) -> Job | None: ...
+    async def complete(self, job_id: str, result: dict[str, Any] | None = None) -> Job: ...
+    async def fail_with_retry(self, job_id: str, error: str, *, retryable: bool = True) -> Job: ...
+    async def reclaim_stale_jobs(self, stale_after_seconds: float = 300.0) -> int: ...
+    async def get(self, job_id: str) -> Job | None: ...
+    async def count(self, status: JobStatus | None = None) -> int: ...
+    async def close(self) -> None: ...
 
 
 class SQLiteJobQueue:

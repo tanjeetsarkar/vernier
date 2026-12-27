@@ -30,8 +30,7 @@ from omni_bi.plugins.packs import ResearchPack
 from omni_bi.project_models import ProjectPatch
 from omni_bi.reports.models import BlockKind, LivingReport, ReportBlock
 from omni_bi.security.audit import AuditEvent
-from omni_bi.store.base import Chunk, DuplicateNameError, MetadataStore
-from omni_bi.store.sqlite_base import EmbeddingDimMismatchError
+from omni_bi.store.base import Chunk, DuplicateNameError, EmbeddingDimMismatchError, MetadataStore
 from omni_bi.store.sqlite_store import SQLiteStore
 from omni_bi.telemetry_usage import UsageEvent
 from omni_bi.watch_models import Watch
@@ -174,6 +173,12 @@ async def test_approval_resolves_exactly_once(parity_store: MetadataStore) -> No
         *(parity_store.resolve_approval(apr.id, "approved", "") for _ in range(5))
     )
     assert results.count(True) == 1
+
+    # CAS claim_approval_execution must let exactly one concurrent caller run the action.
+    claims = await asyncio.gather(
+        *(parity_store.claim_approval_execution(apr.id) for _ in range(5))
+    )
+    assert claims.count(True) == 1
 
 
 async def test_core_domain_mixins_roundtrip(parity_store: MetadataStore) -> None:
@@ -400,6 +405,63 @@ async def test_postgres_embedding_dim_mismatch() -> None:
         await first.close()
         with pytest.raises(EmbeddingDimMismatchError):
             await PostgresStore.create(target_dsn, embedding_dim=TEST_DIM * 2)
+    finally:
+        os.environ.pop("OMNI_DATABASE_URL", None)
+        admin = await asyncpg.connect(f"{base_dsn}/postgres")
+        try:
+            await admin.execute(f'DROP DATABASE IF EXISTS "{test_db}" WITH (FORCE)')
+        finally:
+            await admin.close()
+
+
+async def test_postgres_project_memory_gin_index_includes_trigger_keywords() -> None:
+    pg_url = os.environ.get("OMNI_TEST_POSTGRES_URL")
+    if not pg_url:
+        pytest.skip("OMNI_TEST_POSTGRES_URL not set")
+
+    import asyncpg
+
+    from omni_bi.store.postgres_base import normalize_asyncpg_dsn
+    from omni_bi.store.postgres_store import PostgresStore
+
+    dsn = normalize_asyncpg_dsn(pg_url)
+    base_dsn, _db = dsn.rsplit("/", 1)
+    test_db = "vernier_test_gin_idx"
+    admin = await asyncpg.connect(f"{base_dsn}/postgres")
+    try:
+        await admin.execute(f'DROP DATABASE IF EXISTS "{test_db}" WITH (FORCE)')
+        await admin.execute(f'CREATE DATABASE "{test_db}"')
+    finally:
+        await admin.close()
+
+    try:
+        target_dsn = f"{base_dsn}/{test_db}"
+        os.environ["OMNI_DATABASE_URL"] = target_dsn
+        cfg = Config(str(ROOT / "alembic.ini"))
+        cfg.set_main_option("script_location", str(ROOT / "alembic"))
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+
+        # Seed a stale index missing trigger_keywords_json and verify auto-recreation.
+        conn = await asyncpg.connect(target_dsn)
+        try:
+            await conn.execute(
+                "CREATE INDEX idx_project_memory_fts_gin ON project_memory USING GIN "
+                "(to_tsvector('english', coalesce(title, '') || ' ' || coalesce(rule_text, '')))"
+            )
+        finally:
+            await conn.close()
+
+        pg = await PostgresStore.create(target_dsn, embedding_dim=TEST_DIM)
+        try:
+            async with pg.pool.acquire() as raw_conn:
+                indexdef = await raw_conn.fetchval(
+                    "SELECT indexdef FROM pg_indexes "
+                    "WHERE schemaname = current_schema() AND indexname = 'idx_project_memory_fts_gin'"
+                )
+            assert indexdef is not None
+            assert "trigger_keywords_json" in str(indexdef)
+        finally:
+            await pg.close()
     finally:
         os.environ.pop("OMNI_DATABASE_URL", None)
         admin = await asyncpg.connect(f"{base_dsn}/postgres")

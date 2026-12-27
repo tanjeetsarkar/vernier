@@ -9,9 +9,14 @@ services:
     environment:
       OMNI_DATA_DIR: /data
       OMNI_CONFIG_DIR: /config
+      STORE_BACKEND: postgres
+      OMNI_DATABASE_URL: "postgresql+asyncpg://vernier:${POSTGRES_PASSWORD:-changeme}@postgres:5432/vernier"
     volumes:
       - vernier_data:/data
       - ./config:/config:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   vernier-worker:
     build: .
@@ -27,6 +32,15 @@ services:
     environment:
       OMNI_DATA_DIR: /data
       OMNI_CONFIG_DIR: /config
+      STORE_BACKEND: postgres
+      BLOB_BACKEND: s3
+      BUS_BACKEND: redis
+      OMNI_DATABASE_URL: "postgresql+asyncpg://vernier:${POSTGRES_PASSWORD:-changeme}@postgres:5432/vernier"
+      REDIS_URL: "redis://redis:6379/0"
+      S3_ENDPOINT_URL: "http://minio:9000"
+      S3_BUCKET: "${S3_BUCKET:-vernier}"
+      S3_ACCESS_KEY: "${S3_ACCESS_KEY:-minioadmin}"
+      S3_SECRET_KEY: "${S3_SECRET_KEY:-minioadmin}"
       WEB_SEARCH_URL: "${DOCKER_WEB_SEARCH_URL:-http://searxng:8080}"
       WEB_SEARCH_ALLOW_PRIVATE_HOSTS: "${DOCKER_WEB_SEARCH_ALLOW_PRIVATE_HOSTS:-true}"
       EMBEDDING_BASE_URL: "${DOCKER_EMBEDDING_BASE_URL:-${EMBEDDING_BASE_URL:-}}"
@@ -34,6 +48,12 @@ services:
       - vernier_data:/data
       - ./config:/config:ro
     depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
       migrate:
         condition: service_completed_successfully
     healthcheck:
@@ -42,7 +62,7 @@ services:
           "CMD",
           "python",
           "-c",
-          "import datetime as dt, sqlite3, sys; con = sqlite3.connect('/data/omni.db', timeout=5); row = con.execute(\"SELECT value FROM meta WHERE key='worker_heartbeat'\").fetchone(); con.close(); sys.exit(0 if row and (dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(row[0])).total_seconds() < 60 else 1)",
+          "import asyncio, asyncpg, datetime as dt, os, sys; from omni_bi.store.postgres_base import normalize_asyncpg_dsn;\nasync def main():\n  c = await asyncpg.connect(normalize_asyncpg_dsn(os.environ['OMNI_DATABASE_URL']), timeout=5)\n  try: val = await c.fetchval(\"SELECT value FROM meta WHERE key='worker_heartbeat'\")\n  finally: await c.close()\n  sys.exit(0 if val and (dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(str(val))).total_seconds() < 60 else 1)\nasyncio.run(main())",
         ]
       interval: 15s
       timeout: 5s
@@ -64,6 +84,19 @@ services:
     environment:
       OMNI_DATA_DIR: /data
       OMNI_CONFIG_DIR: /config
+      STORE_BACKEND: postgres
+      BLOB_BACKEND: s3
+      BUS_BACKEND: redis
+      OMNI_DATABASE_URL: "postgresql+asyncpg://vernier:${POSTGRES_PASSWORD:-changeme}@postgres:5432/vernier"
+      REDIS_URL: "redis://redis:6379/0"
+      S3_ENDPOINT_URL: "http://minio:9000"
+      S3_BUCKET: "${S3_BUCKET:-vernier}"
+      S3_ACCESS_KEY: "${S3_ACCESS_KEY:-minioadmin}"
+      S3_SECRET_KEY: "${S3_SECRET_KEY:-minioadmin}"
+      INTERNAL_JWT_SECRET: "${INTERNAL_JWT_SECRET:-}"
+      INTERNAL_JWT_TTL_SECONDS: "${INTERNAL_JWT_TTL_SECONDS:-900}"
+      INTERNAL_SERVICE_TOKEN: "${INTERNAL_SERVICE_TOKEN:-}"
+      INTERNAL_RPC_ENABLED: "${INTERNAL_RPC_ENABLED:-true}"
       OMNI_READYZ_REQUIRE_WORKER: "true"
       WEB_SEARCH_URL: "${DOCKER_WEB_SEARCH_URL:-http://searxng:8080}"
       WEB_SEARCH_ALLOW_PRIVATE_HOSTS: "${DOCKER_WEB_SEARCH_ALLOW_PRIVATE_HOSTS:-true}"
@@ -72,6 +105,12 @@ services:
       - vernier_data:/data
       - ./config:/config:ro
     depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
       migrate:
         condition: service_completed_successfully
       vernier-worker:
@@ -115,7 +154,6 @@ services:
       - n8n_data:/home/node/.n8n
 
   postgres:
-    profiles: ["team", "v2"]
     image: pgvector/pgvector:pg17
     restart: unless-stopped
     mem_limit: 512m
@@ -134,7 +172,6 @@ services:
       retries: 5
 
   redis:
-    profiles: ["team", "v2"]
     image: redis:7.4-alpine
     restart: unless-stopped
     mem_limit: 128m
@@ -150,7 +187,6 @@ services:
       retries: 5
 
   minio:
-    profiles: ["team", "v2"]
     image: cgr.dev/chainguard/minio:latest
     restart: unless-stopped
     mem_limit: 512m

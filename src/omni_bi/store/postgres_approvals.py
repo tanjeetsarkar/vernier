@@ -90,6 +90,16 @@ class PostgresApprovalMixin(PostgresBase):
             )
         return row_count(tag) == 1
 
+    async def claim_approval_execution(self, approval_id: str) -> bool:
+        """Compare-and-set execution_status not_started -> running for an approved request."""
+        async with self._acquire() as conn:
+            tag = await conn.execute(
+                "UPDATE approvals SET execution_status='running' "
+                "WHERE id=$1 AND status='approved' AND execution_status='not_started'",
+                approval_id,
+            )
+        return row_count(tag) == 1
+
     async def set_approval_execution(self, approval_id: str, status: ExecutionStatus) -> None:
         async with self._acquire() as conn:
             await conn.execute(

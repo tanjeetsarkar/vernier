@@ -9,7 +9,6 @@ persisted after each turn so a paused run resumes exactly where it stopped.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import logging
 import time
@@ -59,14 +58,13 @@ from omni_bi.telemetry_usage import (
     record_usage,
     usage_scope,
 )
+from vernier_contracts.principal import canonical_args_digest
 
 log = logging.getLogger(__name__)
 
 
 def args_digest(args: dict[str, Any]) -> str:
-    return hashlib.sha256(
-        json.dumps(args, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+    return canonical_args_digest(args)
 
 
 class RunEngine:

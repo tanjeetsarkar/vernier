@@ -47,6 +47,9 @@ async def test_docling_parser_uses_docling_when_configured_and_lands_bronze(tmp_
 
     settings = Settings(
         omni_data_dir=tmp_path / "data",
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
         llm_provider="mock",
         docling_url="http://docling:5001",
     )
@@ -70,7 +73,14 @@ async def test_docling_parser_docx_xml_fallback_without_docling_url(tmp_path: Pa
     docx_path = tmp_path / "brief.docx"
     docx_path.write_bytes(_make_docx_bytes("Quarterly capacity rose by 18 percent."))
 
-    settings = Settings(omni_data_dir=tmp_path / "data", llm_provider="mock", docling_url=None)
+    settings = Settings(
+        omni_data_dir=tmp_path / "data",
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
+        llm_provider="mock",
+        docling_url=None,
+    )
     services = await build_services(settings, llm=MockLLMClient())
     try:
         ingestor = DoclingParserIngestor()
@@ -89,7 +99,13 @@ async def test_watches_crud_and_worker_eval_and_pipeline_trigger(tmp_path: Path)
     from omni_bi.api.app import create_app
 
     csv_file = Path(__file__).parent / "fixtures" / "sample_sales.csv"
-    settings = Settings(omni_data_dir=tmp_path / "data", llm_provider="mock")
+    settings = Settings(
+        omni_data_dir=tmp_path / "data",
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
+        llm_provider="mock",
+    )
     services = await build_services(settings, llm=MockLLMClient())
     app = create_app(settings, services=services)
     try:

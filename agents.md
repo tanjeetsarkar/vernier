@@ -12,7 +12,7 @@ Read the companion specification documents in order before writing code:
 
 ## Non-Negotiable Simplicity Guardrails (v1 — amended for v2.0 Phase 1)
 
-> **v2.0 Phase 1 Amendment**: Opt-in dual-backend storage and bus implementations (`STORE_BACKEND=postgres`, `BLOB_BACKEND=s3`, `BUS_BACKEND=redis`) are now implemented alongside the default v1.2 single-node SQLite / local-disk / in-memory-bus stack (`compose.yaml` profile `v2` / `team`). Default `uv run omni-bi serve` must continue to require zero containers.
+> **v2.0 Runtime Amendment**: Vernier v2.0 runs via **Docker Compose / Kubernetes** with **PostgreSQL 17 (`pgvector`) + S3/MinIO + Redis** as the **default** runtime stack (`STORE_BACKEND=postgres`, `BLOB_BACKEND=s3`, `BUS_BACKEND=redis`; no local `uv run omni-bi serve` required). `SQLiteStore` / `SQLiteJobQueue` remain strictly as opt-in offline test adapters.
 
 Coding agents MUST NOT introduce enterprise infrastructure that violates v1 scope. Specifically:
 - **Zero required Docker containers for local development.** The entire backend must run via `uv run omni-bi serve` using embedded SQLite, embedded DuckDB, and local filesystem storage.

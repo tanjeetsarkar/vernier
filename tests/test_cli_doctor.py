@@ -115,6 +115,9 @@ async def test_doctor_checks_all_pass_when_healthy(tmp_path: Path) -> None:
     settings = Settings(
         _env_file=env_file,  # pyright: ignore[reportCallIssue]
         omni_data_dir=data_dir,
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
         llm_provider="openai",
         llm_base_url="http://llm.local/v1",
         web_search_provider="searxng",
@@ -147,6 +150,9 @@ async def test_doctor_detects_failures_and_security_warnings(
     settings = Settings(
         _env_file=None,  # pyright: ignore[reportCallIssue]
         omni_data_dir=tmp_path / "data",
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
         omni_host="0.0.0.0",
         omni_auth_required=False,
         omni_bi_master_key=SecretStr("not-a-valid-fernet-key"),

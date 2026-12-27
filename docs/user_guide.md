@@ -20,12 +20,13 @@
 
 ## 1. Quick start
 
-### Option A — Docker Compose (recommended)
-Runs database migrations, the isolated background worker (`vernier-worker`), and the API + UI (`vernier-api`) with zero local Python or Node setup:
+### Docker Compose (default v2.0 runtime)
+Vernier runs via **Docker Compose / Kubernetes** backed by **PostgreSQL 17 (`pgvector`)**, **Redis** (Streams + Pub/Sub), and **MinIO / S3**—no local `uv run omni-bi serve` or SQLite database is needed:
 
 ```bash
-cp .env.example .env                    # set LLM_* values (or keep local Ollama)
-docker compose up -d --build            # open http://127.0.0.1:8000
+cp .env.example .env                    # set LLM_* and INTERNAL_JWT_SECRET (>= 32 chars)
+docker compose up -d --build            # starts postgres, redis, minio, migrate, worker, api
+# open http://127.0.0.1:8000
 ```
 
 Enable optional services with Compose profiles:
@@ -34,25 +35,14 @@ Enable optional services with Compose profiles:
 docker compose --profile search up -d                        # SearXNG web search
 docker compose --profile docs up -d                          # Docling Serve PDF/DOCX parser
 docker compose --profile actions up -d                       # n8n workflow automation (:5678)
-docker compose --profile team up -d                          # PostgreSQL + pgvector
-docker compose --profile search --profile docs --profile actions --profile team up -d
+docker compose --profile search --profile docs --profile actions up -d
 ```
 
-### Option B — Local (`uv`)
-Requires Python 3.12+, [uv](https://docs.astral.sh/uv/), and Node 20+ (to build the UI):
+For PostgreSQL database backups in v2.0, use `pg_dump` (or managed cloud PITR snapshots) alongside S3/MinIO bucket versioning; `omni-bi backup` archives local artifacts and writes its audit event directly to PostgreSQL when `STORE_BACKEND=postgres`. All CLI commands (`omni-bi doctor`, `omni-bi worker`, `omni-bi admin *`) run inside the container against PostgreSQL:
 
 ```bash
-cp .env.example .env
-ollama pull qwen2.5:3b && ollama pull nomic-embed-text
-uv sync
-(cd web && npm install && npm run build)
-uv run omni-bi serve                    # http://127.0.0.1:8000
-```
-
-In a second terminal, run the background worker if you use async syncs (`/v1/pipelines/*/sync`), DLQ replay, or recurring watches:
-
-```bash
-uv run omni-bi worker
+docker compose exec vernier-api omni-bi doctor
+docker compose exec vernier-api omni-bi admin export-audit --out /data/audit.jsonl
 ```
 
 ### Use OpenRouter
@@ -581,7 +571,7 @@ Vernier uses a **3-layer modular configuration** (precedence: process env > `.en
 | `OMNI_OIDC_ISSUER` / `OMNI_OIDC_CLIENT_ID` | *(unset)* | OIDC issuer URL and client ID. |
 | `OMNI_OIDC_CLIENT_SECRET` / `OMNI_OIDC_REDIRECT_URI` | *(unset)* | Optional OIDC client secret and callback URL. |
 | `OMNI_OIDC_ADMIN_GROUPS` / `OMNI_OIDC_APPROVER_GROUPS` / `OMNI_OIDC_ANALYST_GROUPS` | *(empty)* | Comma-separated group-to-role mappings. |
-| `STORE_BACKEND` / `BLOB_BACKEND` / `BUS_BACKEND` | `sqlite` / `local` / `memory` | v2.0 backend selectors (`postgres`, `s3`, `redis` opt-in). |
+| `STORE_BACKEND` / `BLOB_BACKEND` / `BUS_BACKEND` | `postgres` / `s3` / `redis` | v2.0 Docker/K8s defaults (`sqlite` / `local` / `memory` retained for offline unit tests only). |
 | `OMNI_DATABASE_URL` | *(unset)* | PostgreSQL 17 + `pgvector` DSN (`DATABASE_URL` accepted as alias). |
 | `PG_POOL_MIN_SIZE` / `PG_POOL_MAX_SIZE` | `2` / `10` | `asyncpg` connection pool bounds. |
 | `REDIS_URL` | *(unset)* | Redis URL for Pub/Sub SSE fan-out and Streams queues. |
@@ -589,6 +579,18 @@ Vernier uses a **3-layer modular configuration** (precedence: process env > `.en
 | `S3_ENDPOINT_URL` / `S3_BUCKET` / `S3_REGION` | *(unset)* / `vernier` / `us-east-1` | S3 / MinIO endpoint, bucket, and region. |
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | *(unset)* | S3 / MinIO credentials. |
 | `S3_USE_PATH_STYLE` / `S3_AUTO_CREATE_BUCKET` | `true` / `true` | Path-style addressing (MinIO) and bucket auto-creation. |
+| `INTERNAL_JWT_SECRET` | *(unset)* | Required (`>= 32` chars) HS256 signing key for `X-Vernier-Principal` JWTs on `/internal/v1/*`. Fails closed (`503`) when unset. |
+| `INTERNAL_JWT_TTL_SECONDS` | `900` | Lifetime (seconds, 60–3600) of minted internal principal JWTs (refreshed via `POST /internal/v1/auth/refresh`). |
+| `INTERNAL_SERVICE_TOKEN` | *(unset)* | Optional shared token required in `X-Vernier-Service-Auth` alongside the JWT on `/internal/v1/*`. |
+| `INTERNAL_RPC_ENABLED` | `true` | Master toggle for Core's `/internal/v1/*` gateway (returns `503` when `false`). |
+
+### Internal Service RPC (`/internal/v1/*`) — Operator Notes
+
+In v2.0, `vernier-core` mounts the internal RPC gateway on port `8000` under `/internal/v1/*` (Phase 6 Helm templates can optionally isolate it onto a dedicated internal port `8081`). **Never expose `/internal/v1/*` through a public Ingress or reverse proxy.**
+
+- **Fail-closed auth**: All 8 routes require a valid HS256 `X-Vernier-Principal` JWT signed with `INTERNAL_JWT_SECRET` (`>= 32` chars) plus optional `X-Vernier-Service-Auth` (`INTERNAL_SERVICE_TOKEN`). If the secret is unset or `INTERNAL_RPC_ENABLED=false`, every route returns `503`.
+- **Routes (8 total)**: `POST /internal/v1/tools/execute`, `POST /internal/v1/actions/execute` (requires approved `approval_id`, constant-time SHA-256 `args_digest`, and atomic CAS replay guard), `POST /internal/v1/runs/{run_id}/commit`, `GET /internal/v1/projects/{project_id}/intel`, `POST /internal/v1/auth/refresh`, `POST /internal/v1/approvals`, `GET /internal/v1/approvals/{approval_id}`, and `POST /internal/v1/audit/events`.
+- **Zero-trust scoping**: `project_id`, `sub`, `role`, and `capabilities` are always derived from the verified JWT—never from request bodies—and `web_enabled` is recomputed server-side.
 
 ### Troubleshooting
 

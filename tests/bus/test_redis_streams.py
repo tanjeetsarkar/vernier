@@ -108,6 +108,7 @@ async def test_multi_replica_sse_fanout(tmp_path: Path, monkeypatch: pytest.Monk
                 llm_provider="mock",
                 embedding_dim=64,
                 store_backend="postgres",
+                blob_backend="local",
                 bus_backend="redis",
                 omni_database_url=target_dsn,
                 redis_url=redis_url,
