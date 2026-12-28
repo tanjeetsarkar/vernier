@@ -87,5 +87,8 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 filterwarnings = ["ignore::urllib3.exceptions.DependencyWarning"]
-markers = ["live: requires a configured live LLM provider (skipped by default)"]
-addopts = "-m 'not live'"
+markers = [
+    "live: requires a configured live LLM provider (skipped by default)",
+    "k8s: requires a running kind/Kubernetes cluster with Vernier deployed (skipped by default)",
+]
+addopts = "-m 'not live and not k8s'"

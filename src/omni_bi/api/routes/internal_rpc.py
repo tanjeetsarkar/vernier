@@ -760,7 +760,7 @@ async def reissue_principal_token(
         raise HTTPException(status_code=404, detail="run not found")
     if run.status not in {"queued", "running"}:
         raise HTTPException(status_code=409, detail=f"run is {run.status}, not active")
-    if ctx.run_id != run.id or ctx.project_id != run.project_id:
+    if ctx.project_id != run.project_id or (ctx.run_id is not None and ctx.run_id != run.id):
         raise HTTPException(status_code=403, detail="expired token does not match active run")
 
     effective_role: Role = ctx.role

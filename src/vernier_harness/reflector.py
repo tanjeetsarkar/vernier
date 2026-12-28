@@ -10,14 +10,20 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import re
 from typing import Any
 
+import yaml
+
 from vernier_contracts.batches import LearningCompletedEvent
 from vernier_contracts.streams import (
     GROUP_REFLECTOR_WORKERS,
+    STREAM_DLQ,
     STREAM_LEARNING_COMPLETED,
+    decode_stream_fields,
+    decode_stream_value,
 )
 from vernier_harness.pg_store import HarnessPgStore
 
@@ -96,16 +102,16 @@ def _is_same_sql_recovery(
 
 
 def _render_skill_md(title: str, description: str, body: str, allowed_tools: list[str]) -> str:
-    tools_line = " ".join(allowed_tools)
-    return (
-        f"---\n"
-        f"name: {_slug(title)}\n"
-        f"description: {description}\n"
-        f"allowed-tools: [{tools_line}]\n"
-        f"---\n\n"
-        f"# {title}\n\n"
-        f"{body}\n"
-    )
+    frontmatter = yaml.safe_dump(
+        {
+            "name": _slug(title),
+            "description": description,
+            "allowed-tools": list(allowed_tools),
+        },
+        sort_keys=False,
+        allow_unicode=False,
+    ).strip()
+    return f"---\n{frontmatter}\n---\n\n# {title}\n\n{body}\n"
 
 
 def _sha256(text: str) -> str:
@@ -155,10 +161,22 @@ def analyze_sql_recoveries(
 class ReflectorWorker:
     """Consumes `vernier:learning:completed` and drafts review-gated `SKILL.md` proposals."""
 
-    def __init__(self, *, pg: HarnessPgStore, redis_client: Any, consumer_name: str) -> None:
+    def __init__(
+        self,
+        *,
+        pg: HarnessPgStore,
+        redis_client: Any,
+        consumer_name: str,
+        claim_idle_ms: int = 120_000,
+        reap_interval_seconds: float = 30.0,
+        max_deliveries: int = 5,
+    ) -> None:
         self.pg = pg
         self.redis = redis_client
         self.consumer_name = consumer_name
+        self.claim_idle_ms = claim_idle_ms
+        self.reap_interval_seconds = reap_interval_seconds
+        self.max_deliveries = max_deliveries
 
     async def handle_event(self, event: LearningCompletedEvent) -> int:
         """Process one learning event. Returns count of drafted/updated skills."""
@@ -256,8 +274,97 @@ class ReflectorWorker:
                 drafted += 1
         return drafted
 
+    async def _delivery_count(self, entry_id: str) -> int:
+        try:
+            rows = await self.redis.xpending_range(
+                STREAM_LEARNING_COMPLETED,
+                GROUP_REFLECTOR_WORKERS,
+                min=entry_id,
+                max=entry_id,
+                count=1,
+            )
+            if rows:
+                return int(rows[0].get("times_delivered", 1))
+        except Exception:
+            pass
+        return 1
+
+    async def _send_dlq(self, entry_id: str, fields: dict[str, str], error: str) -> None:
+        await self.redis.xadd(
+            STREAM_DLQ,
+            {
+                "origin_stream": STREAM_LEARNING_COMPLETED,
+                "origin_entry_id": entry_id,
+                "payload": json.dumps(fields, separators=(",", ":")),
+                "error": error[:1000],
+            },
+            maxlen=10_000,
+            approximate=True,
+        )
+
+    async def _process_entry(self, eid: str, fields: dict[str, str]) -> str:
+        deliveries = await self._delivery_count(eid)
+        if deliveries > self.max_deliveries:
+            await self._send_dlq(eid, fields, f"exceeded max deliveries ({self.max_deliveries})")
+            await self.redis.xack(STREAM_LEARNING_COMPLETED, GROUP_REFLECTOR_WORKERS, eid)
+            return "dlq"
+        try:
+            payload = (
+                LearningCompletedEvent.model_validate_json(fields["event"])
+                if "event" in fields
+                else LearningCompletedEvent(
+                    run_id=fields["run_id"],
+                    project_id=fields["project_id"],
+                )
+            )
+            count = await self.handle_event(payload)
+            if count:
+                log.info(
+                    "reflector.drafted run_id=%s trigger=%s count=%d",
+                    payload.run_id,
+                    payload.trigger,
+                    count,
+                )
+            await self.redis.xack(STREAM_LEARNING_COMPLETED, GROUP_REFLECTOR_WORKERS, eid)
+            return "ok"
+        except Exception as exc:
+            log.exception("Reflector failed on entry %s", eid)
+            if deliveries >= self.max_deliveries:
+                await self._send_dlq(eid, fields, f"reflector error: {exc}")
+                await self.redis.xack(STREAM_LEARNING_COMPLETED, GROUP_REFLECTOR_WORKERS, eid)
+                return "dlq"
+            return "retrying"
+
+    async def reap_once(self, *, min_idle_ms: int | None = None) -> list[str]:
+        idle = min_idle_ms if min_idle_ms is not None else self.claim_idle_ms
+        res = await self.redis.xautoclaim(
+            STREAM_LEARNING_COMPLETED,
+            GROUP_REFLECTOR_WORKERS,
+            self.consumer_name,
+            min_idle_time=idle,
+            start_id="0-0",
+            count=10,
+        )
+        messages = res[1] if len(res) > 1 else []
+        outcomes: list[str] = []
+        for raw_id, raw_fields in messages:
+            if raw_fields is None:
+                continue
+            eid = decode_stream_value(raw_id)
+            fields = decode_stream_fields(raw_fields)
+            outcomes.append(await self._process_entry(eid, fields))
+        return outcomes
+
     async def run_loop(self, stop_event: asyncio.Event, *, block_ms: int = 1000) -> None:
+        loop = asyncio.get_running_loop()
+        next_reap = loop.time() + self.reap_interval_seconds
         while not stop_event.is_set():
+            if loop.time() >= next_reap:
+                next_reap = loop.time() + self.reap_interval_seconds
+                try:
+                    await self.reap_once()
+                except Exception as exc:
+                    log.warning("Reflector XAUTOCLAIM reap failed: %s", exc)
             resp = await self.redis.xreadgroup(
                 GROUP_REFLECTOR_WORKERS,
                 self.consumer_name,
@@ -269,33 +376,6 @@ class ReflectorWorker:
                 continue
             for _stream, messages in resp:
                 for raw_id, raw_fields in messages:
-                    eid = raw_id.decode("utf-8") if isinstance(raw_id, bytes) else str(raw_id)
-                    fields = {
-                        (k.decode("utf-8") if isinstance(k, bytes) else str(k)): (
-                            v.decode("utf-8") if isinstance(v, bytes) else str(v)
-                        )
-                        for k, v in raw_fields.items()
-                    }
-                    try:
-                        payload = (
-                            LearningCompletedEvent.model_validate_json(fields["event"])
-                            if "event" in fields
-                            else LearningCompletedEvent(
-                                run_id=fields["run_id"],
-                                project_id=fields["project_id"],
-                            )
-                        )
-                        count = await self.handle_event(payload)
-                        if count:
-                            log.info(
-                                "reflector.drafted run_id=%s trigger=%s count=%d",
-                                payload.run_id,
-                                payload.trigger,
-                                count,
-                            )
-                    except Exception:
-                        log.exception("Reflector failed on entry %s", eid)
-                    finally:
-                        await self.redis.xack(
-                            STREAM_LEARNING_COMPLETED, GROUP_REFLECTOR_WORKERS, eid
-                        )
+                    eid = decode_stream_value(raw_id)
+                    fields = decode_stream_fields(raw_fields)
+                    await self._process_entry(eid, fields)

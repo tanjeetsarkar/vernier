@@ -9,6 +9,8 @@ from typing import Any, cast
 
 import asyncpg
 
+from vernier_contracts.batches import compute_batch_rollup
+
 _SAFE_EVENT_TYPES = ("tool_call", "tool_result")
 
 
@@ -69,19 +71,7 @@ class HarnessPhase5PgMixin:
         )
         counts = {str(r["status"]): int(r["cnt"]) for r in rows}
         total = int(parent["total_items"])
-        completed = counts.get("completed", 0)
-        failed = counts.get("failed", 0) + counts.get("dlq", 0)
-        in_progress = counts.get("queued", 0) + counts.get("running", 0)
-        if str(parent["status"]) == "cancelled":
-            status = "cancelled"
-        elif in_progress > 0:
-            status = "running" if (counts.get("running", 0) > 0 or completed > 0 or failed > 0) else "queued"
-        elif total == 0 or completed == total:
-            status = "completed"
-        elif completed > 0 and failed > 0:
-            status = "partial_failed"
-        else:
-            status = "failed"
+        status, completed, failed = compute_batch_rollup(str(parent["status"]), total, counts)
         updated = await conn.fetchrow(
             "UPDATE batch_jobs SET status=$1, completed_items=$2, failed_items=$3, updated_at=$4 "
             "WHERE batch_id=$5 RETURNING *",

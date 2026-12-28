@@ -20,9 +20,6 @@ import type {
   ResearchPack,
 } from './reportTypes'
 import type {
-  BatchJob,
-  BatchJobDetail,
-  BatchJobType,
   PluginInstallResponse,
   PluginRecord,
   ScopeKind,
@@ -383,25 +380,6 @@ export const api = {
     request<SkillDiffResponse>(
       'GET',
       scoped(`/v1/plugins/installed/${encodeURIComponent(pluginId)}/diff`, projectId),
-    ),
-  batches: (projectId: string) =>
-    request<BatchJob[]>('GET', scoped('/v1/batches', projectId)),
-  createBatch: (
-    projectId: string,
-    body: {
-      job_type: BatchJobType
-      items: Record<string, unknown>[]
-      max_in_flight?: number
-      max_retries?: number
-      idempotency_key: string
-    },
-  ) => request<BatchJobDetail>('POST', scoped('/v1/batches', projectId), body),
-  batchDetail: (batchId: string, projectId: string) =>
-    request<BatchJobDetail>('GET', scoped(`/v1/batches/${encodeURIComponent(batchId)}`, projectId)),
-  cancelBatch: (batchId: string, projectId: string) =>
-    request<BatchJob>(
-      'POST',
-      scoped(`/v1/batches/${encodeURIComponent(batchId)}/cancel`, projectId),
     ),
   authMe: (projectId?: string) => request<AuthMe>('GET', scoped('/v1/auth/me', projectId)),
   projectUsage: (projectId: string, month?: string) => {

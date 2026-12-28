@@ -50,7 +50,7 @@ vernier/
 │       └── executor.py              # Resource-capped script/hook/bash runner
 ├── alembic/versions/
 │   └── 0010_v2_0_harness_skills_and_checkpoints.py
-├── Dockerfile.core                  # vernier-core + vernier-worker + web/dist
+├── Dockerfile                       # vernier-core + vernier-worker + web/dist
 ├── Dockerfile.harness               # vernier-harness (slim Python 3.12, no DuckDB/Pandera)
 ├── Dockerfile.sandbox               # vernier-sandbox (Python 3.12 + Node 22 + bash, non-root, no secrets)
 └── compose.yaml                     # Local Docker dev (core, harness, sandbox, worker, pg, minio, redis)

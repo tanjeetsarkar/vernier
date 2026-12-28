@@ -1,0 +1,90 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vernier-sandbox
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+    {{- include "vernier.componentLabels" (dict "root" . "component" "vernier-sandbox") | nindent 4 }}
+spec:
+  replicas: {{ .Values.sandbox.replicas }}
+  selector:
+    matchLabels:
+      app: vernier-sandbox
+  template:
+    metadata:
+      labels:
+        {{- include "vernier.componentLabels" (dict "root" . "component" "vernier-sandbox") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "vernier.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- if .Values.sandbox.runtimeClassName }}
+      runtimeClassName: {{ .Values.sandbox.runtimeClassName | quote }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.sandbox.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: sandbox
+          image: {{ include "vernier.image" .Values.images.sandbox }}
+          imagePullPolicy: {{ .Values.images.sandbox.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.sandbox.port }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          # Zero secrets injected into vernier-sandbox by design.
+          env:
+            - name: HOME
+              value: /workspace
+            - name: TMPDIR
+              value: /tmp
+            - name: SANDBOX_HOST
+              value: "0.0.0.0"
+            - name: SANDBOX_PORT
+              value: {{ .Values.sandbox.port | quote }}
+            - name: SANDBOX_PLUGINS_DIR
+              value: /plugins
+            - name: SANDBOX_WORKSPACE_DIR
+              value: /workspace
+            - name: SANDBOX_MAX_SLOTS
+              value: {{ .Values.sandbox.maxSlots | quote }}
+            - name: SANDBOX_MAX_MEMORY_MB
+              value: {{ .Values.sandbox.maxMemoryMb | quote }}
+            - name: SANDBOX_MAX_CACHE_MB
+              value: {{ .Values.sandbox.maxCacheMb | quote }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.sandbox.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: workspace
+              mountPath: /workspace
+            - name: plugins
+              mountPath: /plugins
+      volumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi
+        - name: workspace
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi
+        - name: plugins
+          emptyDir:
+            medium: Memory
+            sizeLimit: 512Mi

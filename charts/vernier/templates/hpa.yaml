@@ -1,0 +1,66 @@
+{{- if .Values.harness.hpa.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: vernier-harness
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: vernier-harness
+  minReplicas: {{ .Values.harness.hpa.minReplicas }}
+  maxReplicas: {{ .Values.harness.hpa.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.harness.hpa.targetCPUUtilizationPercentage }}
+{{- end }}
+{{- if .Values.harness.keda.enabled }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: vernier-harness-redis-lag
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: vernier-harness
+  minReplicaCount: {{ .Values.harness.keda.minReplicas }}
+  maxReplicaCount: {{ .Values.harness.keda.maxReplicas }}
+  triggers:
+    - type: redis-streams
+      metadata:
+        addressFromEnv: REDIS_URL
+        stream: vernier:jobs:harness:run
+        consumerGroup: harness-workers
+        pendingEntriesCount: {{ .Values.harness.keda.streamLagThreshold | quote }}
+{{- end }}
+{{- if .Values.sandbox.hpa.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: vernier-sandbox
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: vernier-sandbox
+  minReplicas: {{ .Values.sandbox.hpa.minReplicas }}
+  maxReplicas: {{ .Values.sandbox.hpa.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.sandbox.hpa.targetCPUUtilizationPercentage }}
+{{- end }}

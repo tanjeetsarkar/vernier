@@ -1,0 +1,75 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "vernier.fullname" . }}-migrate
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+    {{- include "vernier.componentLabels" (dict "root" . "component" "vernier-migrate") | nindent 4 }}
+  annotations:
+    # post-install avoids deadlocking against in-chart PostgreSQL on first install;
+    # pre-upgrade ensures migrations finish before new Core/Harness/Worker pods roll out.
+    "helm.sh/hook": post-install,pre-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ .Values.migrate.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.migrate.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "vernier.componentLabels" (dict "root" . "component" "vernier-migrate") | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: {{ include "vernier.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+        {{- include "vernier.waitForPostgres" . | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "vernier.image" .Values.images.core }}
+          imagePullPolicy: {{ .Values.images.core.pullPolicy }}
+          command: ["alembic", "upgrade", "head"]
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          env:
+            - name: HOME
+              value: /tmp
+            - name: TMPDIR
+              value: /tmp
+            - name: OMNI_DATA_DIR
+              value: /data
+            - name: OMNI_CONFIG_DIR
+              value: /config
+            - name: STORE_BACKEND
+              value: postgres
+            - name: OMNI_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.coreSecretName }}
+                  key: OMNI_DATABASE_URL
+          resources:
+            {{- toYaml .Values.migrate.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: prompts
+              mountPath: /config/prompts
+              readOnly: true
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: config
+          configMap:
+            name: {{ include "vernier.fullname" . }}-config
+        - name: prompts
+          configMap:
+            name: {{ include "vernier.fullname" . }}-prompts

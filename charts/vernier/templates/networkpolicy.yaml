@@ -1,0 +1,219 @@
+{{- if .Values.networkPolicy.enabled }}
+# 1. vernier-sandbox: default-deny ALL egress; allow ingress :8090 ONLY from vernier-harness.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vernier-sandbox-isolation
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: vernier-sandbox
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: vernier-harness
+      ports:
+        - protocol: TCP
+          port: {{ .Values.sandbox.port }}
+  egress: []
+---
+# 2. vernier-harness: reach DNS, Core :8000, Sandbox :8090, Postgres, Redis, and public HTTPS LLM.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vernier-harness-isolation
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: vernier-harness
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: {{ .Values.harness.port }}
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: vernier-core
+      ports:
+        - protocol: TCP
+          port: {{ .Values.core.port }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: vernier-sandbox
+      ports:
+        - protocol: TCP
+          port: {{ .Values.sandbox.port }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: vernier-pg
+      ports:
+        - protocol: TCP
+          port: {{ .Values.postgresql.port }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: vernier-redis
+      ports:
+        - protocol: TCP
+          port: {{ .Values.redis.port }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            {{- if not .Values.networkPolicy.allowPrivateEgressForHarness }}
+            except:
+              {{- toYaml .Values.networkPolicy.publicEgressExceptCidrs | nindent 14 }}
+            {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+        {{- if not .Values.postgresql.enabled }}
+        - protocol: TCP
+          port: {{ .Values.postgresql.port }}
+        {{- end }}
+        {{- if not .Values.redis.enabled }}
+        - protocol: TCP
+          port: {{ .Values.redis.port }}
+        {{- end }}
+---
+# 3. vernier-core: allow ingress from Ingress controller, Harness, and smoke tests; block metadata egress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vernier-core-isolation
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: vernier-core
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: {{ .Values.core.port }}
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: vernier-pg
+      ports:
+        - protocol: TCP
+          port: {{ .Values.postgresql.port }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: vernier-redis
+      ports:
+        - protocol: TCP
+          port: {{ .Values.redis.port }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: vernier-minio
+      ports:
+        - protocol: TCP
+          port: {{ .Values.minio.port }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            {{- if not .Values.networkPolicy.allowPrivateEgressForCore }}
+            except:
+              {{- toYaml .Values.networkPolicy.publicEgressExceptCidrs | nindent 14 }}
+            {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 80
+        {{- if not .Values.postgresql.enabled }}
+        - protocol: TCP
+          port: {{ .Values.postgresql.port }}
+        {{- end }}
+        {{- if not .Values.redis.enabled }}
+        - protocol: TCP
+          port: {{ .Values.redis.port }}
+        {{- end }}
+---
+# 4. vernier-worker: reach DNS, Postgres, Redis, MinIO, and public HTTPS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vernier-worker-isolation
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: vernier-worker
+  policyTypes:
+    - Egress
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: vernier-pg
+      ports:
+        - protocol: TCP
+          port: {{ .Values.postgresql.port }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: vernier-redis
+      ports:
+        - protocol: TCP
+          port: {{ .Values.redis.port }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: vernier-minio
+      ports:
+        - protocol: TCP
+          port: {{ .Values.minio.port }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml .Values.networkPolicy.publicEgressExceptCidrs | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 443
+        {{- if not .Values.postgresql.enabled }}
+        - protocol: TCP
+          port: {{ .Values.postgresql.port }}
+        {{- end }}
+        {{- if not .Values.redis.enabled }}
+        - protocol: TCP
+          port: {{ .Values.redis.port }}
+        {{- end }}
+{{- end }}

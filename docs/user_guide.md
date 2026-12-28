@@ -360,18 +360,6 @@ curl -sS "$VERNIER_URL/v1/skills/expense-reports:file-expense?project_id=prj_def
 - **Non-clobbering upgrades & diffs:** Uploading a new version of an already-`active` plugin stages it under `pending_upgrade` so the live version keeps serving until an approver/admin reviews `GET /v1/plugins/installed/<plugin_id>/diff` and calls `/approve`.
 - **Lifecycle hooks:** Active Tier B plugins may define `SessionStart`, `PreToolUse`, `PostToolUse`, and `Stop` hooks in `hooks/hooks.json`; all run inside `vernier-sandbox`.
 
-### Bulk Batches & Self-Learning Skills (v2.0 Phase 5)
-
-- **Unified Skills Catalog:** Open **Extensions → Skills & Plugins** to browse built-in domain skills (projected from Research Packs), manage installed plugins, install `.zip` or GitHub bundles, or switch to **Drafts & Learning** to inspect unified Markdown diffs and promote learned `SKILL.md` drafts (also surfaced inside **System Learning**).
-- **Bulk orchestration (`POST /v1/batches`):** Submit 1–500 `bulk_research`, `bulk_ingest`, or `bulk_transform` items with an `idempotency_key`, `max_in_flight`, and `max_retries`:
-  ```bash
-  curl -sS -X POST "$VERNIER_URL/v1/batches?project_id=prj_default" $AUTH_FLAG \
-    -H "Content-Type: application/json" \
-    -d '{"job_type":"bulk_research","idempotency_key":"sweep-q4","max_in_flight":5,"max_retries":3,"items":[{"prompt":"Summarize vendor A"},{"prompt":"Summarize vendor B"}]}' | jq .
-  ```
-  Monitor via `GET /v1/batches/{batch_id}?project_id=prj_default` or cancel queued items via `POST /v1/batches/{batch_id}/cancel`. Poison-pill items are quarantined to `vernier:jobs:dlq` (`status: "dlq"`) without aborting sibling items (`batch.status: "partial_failed"`).
-- **Self-learning governance:** The Hermes Reflector watches only structured run metadata (SQL error recoveries, 3x recurring tool sequences, and explicit reviewer feedback) — never raw web HTML or documents — and always saves proposals as `status: "draft"`. Nothing activates until an `approver` or `admin` approves it.
-
 #### 8. How skills behave during runs
 
 - **Progressive disclosure:** Active skills appear in the Level-0 catalog of `vernier-harness`. The agent loads full instructions with `load_skill`, reads `references/` or `assets/` (≤ 100 KB, symlinks blocked) with `read_skill_file`, runs Tier B scripts with `run_skill_script`, and calls `agents/*.md` templates with `delegate_subagent` (`max_depth=1`).
@@ -389,6 +377,18 @@ curl -sS "$VERNIER_URL/v1/skills/expense-reports:file-expense?project_id=prj_def
 | `403` on `/approve` or `/rollback` | Caller is not `admin` for `tier_b_sandbox`, `tier_c_mcp`, or `scope=global`. | Approve/roll back using an `admin` account or `OMNI_API_KEY`. |
 | Skill installed, not used by agent | Plugin is still in `draft` status, scoped to a different `project_id`, or `vernier-harness` is not running. | Confirm `status == "active"` via `GET /v1/plugins/installed`, verify `project_id`, and check `docker compose logs vernier-harness`. |
 | `script execution denied` | Tried to run a script from a `tier_a_declarative` or `draft` plugin. | Approve the Tier B plugin as `admin`; confirm `trust_tier == "tier_b_sandbox"` and `status == "active"`. |
+
+### Bulk Batches & Self-Learning Skills (v2.0 Phase 5)
+
+- **Unified Skills Catalog:** Open **Extensions → Skills & Plugins** to browse built-in domain skills (projected from Research Packs), manage installed plugins, install `.zip` or GitHub bundles, or switch to **Drafts & Learning** to inspect unified Markdown diffs and promote learned `SKILL.md` drafts (also surfaced inside **System Learning**, gated to `approver`/`admin`).
+- **Bulk orchestration (`POST /v1/batches`):** Requires `BUS_BACKEND=redis` (returns `503` otherwise). Submit 1–500 `bulk_research` or `bulk_ingest` items with an `idempotency_key`, `max_in_flight`, and `max_retries` (`bulk_transform` returns `501` until transform batch execution is implemented):
+  ```bash
+  curl -sS -X POST "$VERNIER_URL/v1/batches?project_id=prj_default" $AUTH_FLAG \
+    -H "Content-Type: application/json" \
+    -d '{"job_type":"bulk_research","idempotency_key":"sweep-q4","max_in_flight":5,"max_retries":3,"items":[{"prompt":"Summarize vendor A"},{"prompt":"Summarize vendor B"}]}' | jq .
+  ```
+  Monitor via `GET /v1/batches/{batch_id}?project_id=prj_default` or cancel queued/running items via `POST /v1/batches/{batch_id}/cancel` (`409` if already completed, failed, or cancelled). Poison-pill items (invalid payloads or exhausted retries) are quarantined to `vernier:jobs:dlq` (`status: "dlq"`) without aborting sibling items (`batch.status: "partial_failed"`).
+- **Self-learning governance:** The Hermes Reflector watches only structured run metadata (SQL error recoveries, 3x recurring tool sequences, and explicit reviewer feedback) — never raw web HTML or documents — and always saves proposals as `status: "draft"`. Nothing activates until an `approver` or `admin` approves it.
 
 ---
 

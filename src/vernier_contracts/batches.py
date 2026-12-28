@@ -2,13 +2,43 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from vernier_contracts.jobs import BatchJob, BatchJobType, SubJob
+from vernier_contracts.jobs import BatchJob, BatchJobStatus, BatchJobType, SubJob
 
 LearningTrigger = Literal["run_completed", "approval_rejected", "decision_outcome"]
+TERMINAL_BATCH_STATUSES: frozenset[BatchJobStatus] = frozenset(
+    {"completed", "partial_failed", "failed", "cancelled"}
+)
+
+
+def compute_batch_rollup(
+    current_status: str,
+    total_items: int,
+    counts: Mapping[str, int],
+) -> tuple[BatchJobStatus, int, int]:
+    """Compute `(next_status, completed_items, failed_items)` atomically without regressing terminals."""
+    completed = int(counts.get("completed", 0))
+    failed = int(counts.get("failed", 0)) + int(counts.get("dlq", 0))
+    running = int(counts.get("running", 0))
+    in_progress = int(counts.get("queued", 0)) + running
+
+    if current_status == "cancelled":
+        status: BatchJobStatus = "cancelled"
+    elif current_status in TERMINAL_BATCH_STATUSES:
+        status = current_status  # type: ignore[assignment]
+    elif in_progress > 0:
+        status = "running" if (running > 0 or completed > 0 or failed > 0) else "queued"
+    elif total_items == 0 or completed == total_items:
+        status = "completed"
+    elif completed > 0 and failed > 0:
+        status = "partial_failed"
+    else:
+        status = "failed"
+    return status, completed, failed
 
 
 class BatchCreateRequest(BaseModel):

@@ -1,0 +1,146 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vernier-worker
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+    {{- include "vernier.componentLabels" (dict "root" . "component" "vernier-worker") | nindent 4 }}
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  selector:
+    matchLabels:
+      app: vernier-worker
+  template:
+    metadata:
+      labels:
+        {{- include "vernier.componentLabels" (dict "root" . "component" "vernier-worker") | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap-config.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "vernier.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.worker.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+        {{- include "vernier.waitForSchema" (dict "root" . "image" .Values.images.core "secretName" .Values.secrets.coreSecretName) | nindent 8 }}
+      containers:
+        - name: worker
+          image: {{ include "vernier.image" .Values.images.core }}
+          imagePullPolicy: {{ .Values.images.core.pullPolicy }}
+          command: ["omni-bi", "worker"]
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          env:
+            - name: HOME
+              value: /tmp
+            - name: TMPDIR
+              value: /tmp
+            - name: OMNI_DATA_DIR
+              value: /data
+            - name: OMNI_CONFIG_DIR
+              value: /config
+            - name: STORE_BACKEND
+              value: {{ .Values.env.storeBackend | quote }}
+            - name: BLOB_BACKEND
+              value: {{ .Values.env.blobBackend | quote }}
+            - name: BUS_BACKEND
+              value: {{ .Values.env.busBackend | quote }}
+            - name: S3_ENDPOINT_URL
+              value: {{ include "vernier.s3EndpointUrl" . | quote }}
+            - name: S3_BUCKET
+              value: {{ .Values.env.s3Bucket | quote }}
+            - name: S3_REGION
+              value: {{ .Values.env.s3Region | quote }}
+            - name: S3_USE_PATH_STYLE
+              value: {{ .Values.env.s3UsePathStyle | quote }}
+            - name: S3_AUTO_CREATE_BUCKET
+              value: {{ .Values.env.s3AutoCreateBucket | quote }}
+            - name: LLM_PROVIDER
+              value: {{ .Values.env.llmProvider | quote }}
+            - name: LLM_BASE_URL
+              value: {{ .Values.env.llmBaseUrl | quote }}
+            - name: LLM_MODEL
+              value: {{ .Values.env.llmModel | quote }}
+            - name: EMBEDDING_MODEL
+              value: {{ .Values.env.embeddingModel | quote }}
+            - name: EMBEDDING_DIM
+              value: {{ .Values.env.embeddingDim | quote }}
+            - name: OMNI_BI_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.coreSecretName }}
+                  key: OMNI_BI_MASTER_KEY
+            - name: OMNI_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.coreSecretName }}
+                  key: OMNI_DATABASE_URL
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.coreSecretName }}
+                  key: REDIS_URL
+            - name: S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.coreSecretName }}
+                  key: S3_ACCESS_KEY
+            - name: S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.coreSecretName }}
+                  key: S3_SECRET_KEY
+            - name: LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.coreSecretName }}
+                  key: LLM_API_KEY
+                  optional: true
+            {{- with .Values.worker.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          livenessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - |
+                  import asyncio, asyncpg, datetime as dt, os, sys
+                  d = os.environ["OMNI_DATABASE_URL"]
+                  dsn = "postgresql://" + d.removeprefix("postgresql+asyncpg://") if d.startswith("postgresql+asyncpg://") else ("postgresql://" + d.removeprefix("postgres://") if d.startswith("postgres://") else d)
+                  async def main():
+                      c = await asyncpg.connect(dsn, timeout=5)
+                      try:
+                          val = await c.fetchval("SELECT value FROM meta WHERE key='worker_heartbeat'")
+                      finally:
+                          await c.close()
+                      sys.exit(0 if val and (dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(str(val))).total_seconds() < 60 else 1)
+                  asyncio.run(main())
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            timeoutSeconds: 10
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: prompts
+              mountPath: /config/prompts
+              readOnly: true
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: config
+          configMap:
+            name: {{ include "vernier.fullname" . }}-config
+        - name: prompts
+          configMap:
+            name: {{ include "vernier.fullname" . }}-prompts

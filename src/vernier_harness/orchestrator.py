@@ -16,11 +16,13 @@ from vernier_contracts.streams import (
     CHANNEL_PLUGINS_RELOADED,
     CHANNEL_RUN_EVENTS_PREFIX,
     GROUP_HARNESS_WORKERS,
-    GROUP_REFLECTOR_WORKERS,
+    STREAM_CONSUMER_GROUPS,
     STREAM_DLQ,
     STREAM_HARNESS_BATCH,
     STREAM_HARNESS_RUN,
     STREAM_LEARNING_COMPLETED,
+    decode_stream_fields,
+    decode_stream_value,
 )
 from vernier_harness.batch_runner import process_batch_entry
 from vernier_harness.config import HarnessSettings
@@ -34,16 +36,8 @@ from vernier_harness.tools import CoreRpcClient
 log = logging.getLogger(__name__)
 
 
-def _to_str(val: Any) -> str:
-    return val.decode("utf-8") if isinstance(val, bytes) else str(val)
-
-
 async def ensure_harness_stream(redis_client: Any) -> None:
-    for stream, group in (
-        (STREAM_HARNESS_RUN, GROUP_HARNESS_WORKERS),
-        (STREAM_HARNESS_BATCH, GROUP_HARNESS_WORKERS),
-        (STREAM_LEARNING_COMPLETED, GROUP_REFLECTOR_WORKERS),
-    ):
+    for stream, group in STREAM_CONSUMER_GROUPS:
         try:
             await redis_client.xgroup_create(stream, group, id="0", mkstream=True)
         except ResponseError as exc:
@@ -85,7 +79,12 @@ class HarnessOrchestrator:
             pg=pg, cache_dir=settings.plugin_cache_dir, sandbox=self.sandbox
         )
         self.reflector = ReflectorWorker(
-            pg=pg, redis_client=redis_client, consumer_name=settings.pod_name
+            pg=pg,
+            redis_client=redis_client,
+            consumer_name=settings.pod_name,
+            claim_idle_ms=settings.redis_claim_idle_ms,
+            reap_interval_seconds=settings.redis_reap_interval_seconds,
+            max_deliveries=settings.redis_max_deliveries,
         )
         self._stop = asyncio.Event()
         self._sem = asyncio.Semaphore(settings.harness_concurrency)
@@ -102,10 +101,10 @@ class HarnessOrchestrator:
     def request_stop(self) -> None:
         self._stop.set()
 
-    async def _delivery_count(self, entry_id: str) -> int:
+    async def _delivery_count(self, stream: str, entry_id: str) -> int:
         try:
             rows = await self.redis.xpending_range(
-                STREAM_HARNESS_RUN,
+                stream,
                 GROUP_HARNESS_WORKERS,
                 min=entry_id,
                 max=entry_id,
@@ -117,11 +116,13 @@ class HarnessOrchestrator:
             pass
         return 1
 
-    async def _send_dlq(self, entry_id: str, fields: dict[str, str], error: str) -> None:
+    async def _send_dlq(
+        self, stream: str, entry_id: str, fields: dict[str, str], error: str
+    ) -> None:
         await self.redis.xadd(
             STREAM_DLQ,
             {
-                "origin_stream": STREAM_HARNESS_RUN,
+                "origin_stream": stream,
                 "origin_entry_id": entry_id,
                 "payload": json.dumps(fields, separators=(",", ":")),
                 "error": error[:1000],
@@ -132,10 +133,10 @@ class HarnessOrchestrator:
 
     async def process_entry(self, entry_id: str, fields: dict[str, str]) -> str:
         """Process one `vernier:jobs:harness:run` stream entry."""
-        deliveries = await self._delivery_count(entry_id)
+        deliveries = await self._delivery_count(STREAM_HARNESS_RUN, entry_id)
         if deliveries > self.settings.redis_max_deliveries:
             err = f"exceeded max deliveries ({self.settings.redis_max_deliveries})"
-            await self._send_dlq(entry_id, fields, err)
+            await self._send_dlq(STREAM_HARNESS_RUN, entry_id, fields, err)
             try:
                 raw_job = json.loads(fields.get("job", "{}"))
                 run_id = str(raw_job.get("run_id") or "")
@@ -194,6 +195,12 @@ class HarnessOrchestrator:
         return outcome
 
     async def process_batch_entry(self, entry_id: str, fields: dict[str, str]) -> str:
+        deliveries = await self._delivery_count(STREAM_HARNESS_BATCH, entry_id)
+        if deliveries > self.settings.redis_max_deliveries:
+            err = f"exceeded max deliveries ({self.settings.redis_max_deliveries})"
+            await self._send_dlq(STREAM_HARNESS_BATCH, entry_id, fields, err)
+            await self.redis.xack(STREAM_HARNESS_BATCH, GROUP_HARNESS_WORKERS, entry_id)
+            return "dlq"
         return await process_batch_entry(
             settings=self.settings,
             pg=self.pg,
@@ -226,8 +233,8 @@ class HarnessOrchestrator:
             for raw_id, raw_fields in messages:
                 if raw_fields is None:
                     continue
-                eid = _to_str(raw_id)
-                fields = {_to_str(k): _to_str(v) for k, v in raw_fields.items()}
+                eid = decode_stream_value(raw_id)
+                fields = decode_stream_fields(raw_fields)
                 try:
                     if stream == STREAM_HARNESS_RUN:
                         outcomes.append(await self.process_entry(eid, fields))
@@ -236,6 +243,34 @@ class HarnessOrchestrator:
                 except Exception:
                     log.exception("Failed reclaiming %s entry %s; continuing", stream, eid)
         return outcomes
+
+    async def _reap_dispatch_once(self) -> None:
+        """Schedule reclaimed entries through `_sem` so one long run cannot block reaping."""
+        idle = self.settings.redis_claim_idle_ms
+        streams = [STREAM_HARNESS_RUN]
+        if self.settings.batch_enabled:
+            streams.append(STREAM_HARNESS_BATCH)
+        for stream in streams:
+            res = await self.redis.xautoclaim(
+                stream,
+                GROUP_HARNESS_WORKERS,
+                self.settings.pod_name,
+                min_idle_time=idle,
+                start_id="0-0",
+                count=10,
+            )
+            messages = res[1] if len(res) > 1 else []
+            for raw_id, raw_fields in messages:
+                if raw_fields is None:
+                    continue
+                eid = decode_stream_value(raw_id)
+                fields = decode_stream_fields(raw_fields)
+                task = asyncio.create_task(
+                    self._run_guarded(stream, eid, fields),
+                    name=f"harness-reap:{stream}:{eid}",
+                )
+                self._active.add(task)
+                task.add_done_callback(self._active.discard)
 
     async def _reap_loop(self) -> None:
         while not self._stop.is_set():
@@ -246,7 +281,7 @@ class HarnessOrchestrator:
                 return
             except TimeoutError:
                 try:
-                    await self.reap_once()
+                    await self._reap_dispatch_once()
                 except Exception as exc:
                     log.warning("XAUTOCLAIM reap failed: %s", exc)
 
@@ -318,10 +353,10 @@ class HarnessOrchestrator:
                 if not resp:
                     continue
                 for raw_stream, messages in resp:
-                    stream_name = _to_str(raw_stream)
+                    stream_name = decode_stream_value(raw_stream)
                     for raw_id, raw_fields in messages:
-                        eid = _to_str(raw_id)
-                        fields = {_to_str(k): _to_str(v) for k, v in raw_fields.items()}
+                        eid = decode_stream_value(raw_id)
+                        fields = decode_stream_fields(raw_fields)
                         task = asyncio.create_task(
                             self._run_guarded(stream_name, eid, fields),
                             name=f"harness:{stream_name}:{eid}",

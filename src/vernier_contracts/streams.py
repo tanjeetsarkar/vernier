@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 STREAM_HARNESS_RUN = "vernier:jobs:harness:run"
 STREAM_HARNESS_BATCH = "vernier:jobs:harness:batch"
 STREAM_CORE_WORKER = "vernier:jobs:worker"
@@ -21,6 +24,16 @@ STREAM_CONSUMER_GROUPS: tuple[tuple[str, str], ...] = (
     (STREAM_CORE_WORKER, GROUP_CORE_WORKERS),
     (STREAM_LEARNING_COMPLETED, GROUP_REFLECTOR_WORKERS),
 )
+
+
+def decode_stream_value(value: Any) -> str:
+    """Decode Redis byte strings to UTF-8 strings."""
+    return value.decode("utf-8") if isinstance(value, bytes) else str(value)
+
+
+def decode_stream_fields(raw_fields: Mapping[Any, Any]) -> dict[str, str]:
+    """Normalize a Redis Stream entry field mapping to `dict[str, str]`."""
+    return {decode_stream_value(k): decode_stream_value(v) for k, v in raw_fields.items()}
 
 
 def run_event_channel(run_id: str) -> str:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import uuid
@@ -41,6 +40,13 @@ async def _send_batch_dlq(
     )
 
 
+async def _requeue_batch_entry(redis_client: Any, raw_subjob: str) -> None:
+    """Append a retry entry *before* updating DB/ACKing so crashes never orphan queued items."""
+    await redis_client.xadd(
+        STREAM_HARNESS_BATCH, {"subjob": raw_subjob}, maxlen=100_000, approximate=True
+    )
+
+
 async def process_batch_entry(
     *,
     settings: HarnessSettings,
@@ -53,9 +59,8 @@ async def process_batch_entry(
     http_client: Any | None,
     entry_id: str,
     fields: dict[str, str],
-    retry_backoff_base: float = 0.25,
 ) -> str:
-    """Process one `vernier:jobs:harness:batch` entry with retry backoff and DLQ quarantine."""
+    """Process one `vernier:jobs:harness:batch` entry with non-blocking retry and DLQ quarantine."""
     raw = fields.get("subjob")
     if not raw:
         await _send_batch_dlq(redis_client, entry_id, fields, "missing subjob payload")
@@ -70,15 +75,14 @@ async def process_batch_entry(
 
     claimed, deferred = await pg.claim_batch_item(msg.item_id)
     if deferred:
-        # Leave un-ACKed for brief XAUTOCLAIM reclaim once an active slot frees.
+        # Leave un-ACKed for XAUTOCLAIM reclaim once an active slot frees.
         return "deferred"
     if claimed is None:
         await redis_client.xack(STREAM_HARNESS_BATCH, GROUP_HARNESS_WORKERS, entry_id)
         return "skipped"
 
-    if msg.payload_json.get("poison_pill") is True:
-        # Deterministic poison-pill quarantine without aborting sibling items.
-        err = str(msg.payload_json.get("error") or "poison_pill rejected")
+    if msg.job_type != "bulk_research":
+        err = f"unsupported Harness batch job_type: {msg.job_type}"
         await pg.fail_batch_item(msg.item_id, error=err, retryable=False)
         await _send_batch_dlq(redis_client, entry_id, fields, err)
         await redis_client.xack(STREAM_HARNESS_BATCH, GROUP_HARNESS_WORKERS, entry_id)
@@ -112,6 +116,8 @@ async def process_batch_entry(
             http_client=http_client,
         )
         try:
+            if svc_token:
+                await rpc.ensure_fresh_token()
             loop = HarnessLoop(
                 settings=settings,
                 pg=pg,
@@ -127,7 +133,7 @@ async def process_batch_entry(
                 project_id=msg.project_id,
                 user_id=msg.user_id,
                 prompt=prompt,
-                principal_token=msg.principal_token,
+                principal_token=rpc.token,
                 batch_id=msg.batch_id,
                 budget=RunBudget(),
                 idempotency_key=f"batch:{msg.batch_id}:{msg.item_id}",
@@ -154,10 +160,8 @@ async def process_batch_entry(
             await _send_batch_dlq(redis_client, entry_id, fields, err)
             await redis_client.xack(STREAM_HARNESS_BATCH, GROUP_HARNESS_WORKERS, entry_id)
             return "dlq"
-        attempts = int(updated.get("attempts", 1)) if updated is not None else 1
-        await asyncio.sleep(min(15.0, retry_backoff_base * (2 ** max(0, attempts - 1))))
-        await redis_client.xadd(
-            STREAM_HARNESS_BATCH, {"subjob": raw}, maxlen=100_000, approximate=True
-        )
+        # Re-enqueue without holding the worker semaphore slot; duplicate deliveries are safely
+        # ignored by `claim_batch_item()`.
+        await _requeue_batch_entry(redis_client, raw)
         await redis_client.xack(STREAM_HARNESS_BATCH, GROUP_HARNESS_WORKERS, entry_id)
         return "retrying"

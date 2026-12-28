@@ -1,0 +1,12 @@
+apiVersion: v2
+name: vernier
+description: Vernier v2.0 — Hybrid BI & 7-pillar agentic intelligence platform (Core, Harness, Sandbox, Worker)
+type: application
+version: 2.0.0
+appVersion: "2.0.0"
+keywords:
+  - vernier
+  - bi
+  - analytics
+  - agents
+  - kubernetes

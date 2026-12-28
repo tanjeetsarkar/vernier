@@ -105,7 +105,7 @@ class SandboxExecResponse(BaseModel):
 
 ## 2. Core Internal RPC Specification (`/internal/v1/*`)
 
-`vernier-core` exposes these routes on an internal ClusterIP port (`8081`, NOT exposed through Ingress). Every endpoint requires `X-Vernier-Principal` JWT + internal service token (`X-Vernier-Service-Auth`).
+`vernier-core` exposes these routes on port `8000` alongside the public API, **blocked at Ingress** and restricted by Kubernetes `NetworkPolicy` (an optional future split can move them onto a dedicated port `8081`). Every endpoint requires `X-Vernier-Principal` JWT (plus `X-Vernier-Service-Auth`, required for `/internal/v1/auth/reissue`).
 
 | Method & Path | Purpose | Request Body / Params | Response & Guarantees |
 | :--- | :--- | :--- | :--- |
@@ -154,7 +154,7 @@ Initialize all Redis Streams and consumer groups idempotently on startup (`XGROU
 | **`agentskills.io` / Hermes Skill** | `SKILL.md` at root or `skills/<name>/SKILL.md` | YAML frontmatter (`name`, `description`, `allowed-tools`, `license`, `metadata`) + Markdown instructions + optional `scripts/`, `references/`, `assets/` |
 
 ### 4.2 Variable Substitution & Path Hygiene
-- `${CLAUDE_PLUGIN_ROOT}` resolves to `/mnt/plugins/<plugin_id>/<bundle_sha256>` (mounted **read-only** inside `vernier-sandbox`).
+- `${CLAUDE_PLUGIN_ROOT}` resolves to `/plugins/<plugin_id>/<bundle_sha256>` (mounted **read-only** inside `vernier-sandbox`).
 - `${CLAUDE_SKILL_DIR}` resolves to `${CLAUDE_PLUGIN_ROOT}/skills/<skill_name>`.
 - **Reject on Install**: Any symlink escaping the archive root, path traversal (`..`), binary executables > 50 MB, or unparseable JSON/YAML frontmatter.
 
@@ -163,8 +163,8 @@ Initialize all Redis Streams and consumer groups idempotently on startup (`XGROU
 | Tier | Trigger Condition | Default Activation | Runtime Execution Target |
 | :--- | :--- | :--- | :--- |
 | **Tier A** | Only `.md`, `.txt`, `.json`, `.yaml` docs/prompts/skills (no `scripts/`, no `hooks/`, no `.mcp.json`). | `active` (if `analyst`+ and policy permits) | In-memory L0/L1/L2 progressive disclosure inside `vernier-harness`. |
-| **Tier B** | Contains `scripts/*` or `hooks/hooks.json` executable commands. | `pending_approval` (requires `admin` approval) | `vernier-sandbox` warm gVisor pool (`POST /exec`), zero secrets, deny-all egress. |
-| **Tier C** | Contains `.mcp.json` defining external/stdio MCP servers. | `pending_approval` (requires `admin` + egress allowlist) | Scoped MCP Gateway sidecar with explicit domain allowlist. |
+| **Tier B** | Contains `scripts/*` or `hooks/hooks.json` executable commands. | `draft` (requires `admin` approval) | `vernier-sandbox` warm gVisor pool (`POST /exec`), zero secrets, deny-all egress. |
+| **Tier C** | Contains `.mcp.json` defining external/stdio MCP servers. | `draft` (requires `admin` + egress allowlist) | Scoped MCP Gateway sidecar with explicit domain allowlist. |
 
 ### 4.4 Claude Code Tool Alias Mapper (`tool_router.py`)
 
@@ -184,26 +184,31 @@ When an imported Claude Code skill declares `allowed-tools` or instructs the mod
 
 ```text
 charts/vernier/
-├── Chart.yaml                     # AppVersion 2.0.0; optional subcharts: postgresql, redis, minio
+├── Chart.yaml                     # AppVersion 2.0.0 (self-contained; optional stateful templates toggled via values)
 ├── values.yaml                    # Production-safe defaults
-├── values-local.yaml              # kind overrides (in-cluster Postgres/Redis/MinIO, 1 replica, lower CPU/RAM)
-├── values-prod.yaml               # External RDS/CloudSQL, S3/GCS, Managed Redis/Sentinel, gVisor RuntimeClass, HPA/KEDA
+├── values-local.yaml              # kind overrides (in-cluster Postgres/Redis/MinIO, 1 replica, lower CPU/RAM, no gVisor)
+├── values-prod.yaml               # External RDS/CloudSQL, S3/GCS, Managed Redis/Sentinel, gVisor RuntimeClass, HPA/PDB
 └── templates/
     ├── _helpers.tpl
-    ├── configmap-core.yaml        # Non-secret config/*.yaml
-    ├── secret-external.yaml       # Reference to ExternalSecret or pre-created K8s Secret
-    ├── job-migrate.yaml           # helm.sh/hook: pre-install,pre-upgrade (alembic upgrade head)
-    ├── deployment-core.yaml       # vernier-core (ports 8080 public, 8081 internal)
-    ├── service-core.yaml          # ClusterIP exposing 8080 & 8081
-    ├── deployment-harness.yaml    # vernier-harness (stateless workers, terminationGracePeriodSeconds: 45)
-    ├── hpa-harness.yaml           # Scales 2..20 on CPU or KEDA Redis Streams lag
-    ├── deployment-sandbox.yaml    # vernier-sandbox warm pool (runtimeClassName: gvisor, readOnlyRootFilesystem: true)
-    ├── service-sandbox.yaml       # Internal ClusterIP
-    ├── ingress.yaml               # Routes / -> vernier-core:8080 ONLY (never 8081 or sandbox)
-    ├── networkpolicy.yaml         # Default-deny on sandbox; Core 8081 reachable ONLY from harness
+    ├── configmap-config.yaml      # Non-secret config/*.yaml + config/prompts/planner.yaml
+    ├── secret-refs.yaml           # Optional dev-only Secret (default create: false; prefer pre-created/ExternalSecrets)
+    ├── statefulset-postgres.yaml  # Optional local pgvector:pg17 StatefulSet + Service + PVC
+    ├── statefulset-redis.yaml     # Optional local redis:7.4-alpine (AOF) StatefulSet + Service + PVC
+    ├── statefulset-minio.yaml     # Optional local MinIO StatefulSet + Service + PVC
+    ├── job-migrate.yaml           # helm.sh/hook: post-install,pre-upgrade (alembic upgrade head)
+    ├── deployment-core.yaml       # vernier-core (:8000; wait-for-schema initContainer)
+    ├── service-core.yaml          # ClusterIP exposing 8000
+    ├── deployment-worker.yaml     # vernier-worker (`omni-bi worker` + core batch consumer)
+    ├── deployment-harness.yaml    # vernier-harness (:8082; terminationGracePeriodSeconds: 45)
+    ├── service-harness.yaml       # ClusterIP exposing 8082 for probes
+    ├── deployment-sandbox.yaml    # vernier-sandbox warm pool (:8090; readOnlyRootFilesystem: true, zero secrets)
+    ├── service-sandbox.yaml       # Internal ClusterIP exposing 8090
+    ├── hpa.yaml                   # HPAs for harness & sandbox (+ optional KEDA ScaledObject, default off)
+    ├── ingress.yaml               # Routes / -> vernier-core:8000 (blocks /internal, SSE buffering off)
+    ├── networkpolicy.yaml         # Default-deny egress on sandbox; least-privilege rules for core/harness/worker
     ├── pdb.yaml                   # PodDisruptionBudget (minAvailable: 1 for core & harness)
     └── tests/
-        └── test-smoke.yaml        # helm test pod checking /healthz, /readyz, and sandbox egress block
+        └── test-smoke.yaml        # helm test pod checking /healthz, /readyz, and /internal auth enforcement
 ```
 
 ---

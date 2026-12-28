@@ -1,4 +1,4 @@
-"""Redis Streams consumer for Core worker batch items (`bulk_ingest`, `bulk_transform`)."""
+"""Redis Streams consumer for Core worker batch items (`bulk_ingest`)."""
 
 from __future__ import annotations
 
@@ -15,12 +15,25 @@ from omni_bi.store.redis_setup import (
     ensure_redis_streams,
 )
 from vernier_contracts.batches import BatchSubJobMessage
+from vernier_contracts.streams import decode_stream_fields, decode_stream_value
 
 log = logging.getLogger(__name__)
 
 
-def _to_str(val: Any) -> str:
-    return val.decode("utf-8") if isinstance(val, bytes) else str(val)
+async def _delivery_count(redis_client: Any, entry_id: str) -> int:
+    try:
+        rows = await redis_client.xpending_range(
+            STREAM_CORE_WORKER,
+            GROUP_CORE_WORKERS,
+            min=entry_id,
+            max=entry_id,
+            count=1,
+        )
+        if rows:
+            return int(rows[0].get("times_delivered", 1))
+    except Exception:
+        pass
+    return 1
 
 
 async def _send_dlq(redis_client: Any, entry_id: str, fields: dict[str, str], error: str) -> None:
@@ -43,8 +56,16 @@ async def process_core_batch_entry(
     redis_client: Any,
     entry_id: str,
     fields: dict[str, str],
+    max_deliveries: int = 5,
 ) -> str:
-    """Process one `bulk_ingest` or `bulk_transform` stream entry with retry and DLQ isolation."""
+    """Process one `bulk_ingest` stream entry with bounded retry, defer reclaim, and DLQ."""
+    deliveries = await _delivery_count(redis_client, entry_id)
+    if deliveries > max_deliveries:
+        err = f"exceeded max deliveries ({max_deliveries})"
+        await _send_dlq(redis_client, entry_id, fields, err)
+        await redis_client.xack(STREAM_CORE_WORKER, GROUP_CORE_WORKERS, entry_id)
+        return "dlq"
+
     raw = fields.get("subjob")
     if not raw:
         await _send_dlq(redis_client, entry_id, fields, "missing subjob field")
@@ -59,6 +80,7 @@ async def process_core_batch_entry(
 
     claimed, deferred = await services.store.claim_batch_item(msg.item_id)
     if deferred:
+        # Leave un-ACKed for XAUTOCLAIM reclaim once an active slot frees.
         return "deferred"
     if claimed is None:
         await redis_client.xack(STREAM_CORE_WORKER, GROUP_CORE_WORKERS, entry_id)
@@ -75,18 +97,6 @@ async def process_core_batch_entry(
                 "datasets": [d.id for d in resp.datasets],
                 "documents": [d.id for d in resp.documents],
             }
-        elif msg.job_type == "bulk_transform":
-            transform_name = str(msg.payload_json.get("transform") or "")
-            seed = msg.payload_json.get("seed")
-            if not transform_name or not isinstance(seed, dict):
-                raise ValueError("bulk_transform item requires 'transform' and dict 'seed'")
-            if hasattr(services, "run_transform"):
-                t_res = await services.run_transform(
-                    transform_name, seed, project_id=msg.project_id
-                )
-                result = {"ok": True, "transform": transform_name, "result": t_res}
-            else:
-                result = {"ok": True, "transform": transform_name, "seed": seed, "queued": True}
         else:
             raise ValueError(f"unsupported Core worker job_type: {msg.job_type}")
     except ValueError as exc:
@@ -97,14 +107,14 @@ async def process_core_batch_entry(
         return "dlq"
     except Exception as exc:
         safe = redact_text(str(exc), 500)
-        updated, _batch = await services.store.fail_batch_item(msg.item_id, error=safe, retryable=True)
+        updated, _batch = await services.store.fail_batch_item(
+            msg.item_id, error=safe, retryable=True
+        )
         if updated is not None and updated.status == "dlq":
             await _send_dlq(redis_client, entry_id, fields, safe)
             await redis_client.xack(STREAM_CORE_WORKER, GROUP_CORE_WORKERS, entry_id)
             return "dlq"
-        # Retry with bounded exponential backoff on a fresh entry.
-        backoff = min(30.0, 0.5 * (2 ** max(0, (updated.attempts - 1) if updated else 0)))
-        await asyncio.sleep(backoff)
+        # Re-enqueue without blocking the consumer loop; duplicates are deduped by `claim_batch_item()`.
         await redis_client.xadd(STREAM_CORE_WORKER, {"subjob": raw}, maxlen=50_000, approximate=True)
         await redis_client.xack(STREAM_CORE_WORKER, GROUP_CORE_WORKERS, entry_id)
         return "retrying"
@@ -114,6 +124,45 @@ async def process_core_batch_entry(
     return "completed"
 
 
+async def reap_core_batch_once(
+    *,
+    services: Any,
+    redis_client: Any,
+    consumer_name: str,
+    min_idle_ms: int = 10_000,
+    max_deliveries: int = 5,
+) -> list[str]:
+    """Reclaim deferred or crashed `vernier:jobs:worker` entries via `XAUTOCLAIM`."""
+    res = await redis_client.xautoclaim(
+        STREAM_CORE_WORKER,
+        GROUP_CORE_WORKERS,
+        consumer_name,
+        min_idle_time=min_idle_ms,
+        start_id="0-0",
+        count=10,
+    )
+    messages = res[1] if len(res) > 1 else []
+    outcomes: list[str] = []
+    for raw_id, raw_fields in messages:
+        if raw_fields is None:
+            continue
+        eid = decode_stream_value(raw_id)
+        fields = decode_stream_fields(raw_fields)
+        try:
+            outcomes.append(
+                await process_core_batch_entry(
+                    services=services,
+                    redis_client=redis_client,
+                    entry_id=eid,
+                    fields=fields,
+                    max_deliveries=max_deliveries,
+                )
+            )
+        except Exception:
+            log.exception("Core batch reclaim failed on entry %s", eid)
+    return outcomes
+
+
 async def run_core_batch_loop(
     *,
     services: Any,
@@ -121,10 +170,27 @@ async def run_core_batch_loop(
     consumer_name: str,
     stop_event: asyncio.Event,
     block_ms: int = 1000,
+    claim_idle_ms: int = 10_000,
+    reap_interval_seconds: float = 5.0,
+    max_deliveries: int = 5,
 ) -> None:
-    """Continuously drain `vernier:jobs:worker` until `stop_event` is set."""
+    """Continuously drain and reap `vernier:jobs:worker` until `stop_event` is set."""
     await ensure_redis_streams(redis_client)
+    loop = asyncio.get_running_loop()
+    next_reap = loop.time() + reap_interval_seconds
     while not stop_event.is_set():
+        if loop.time() >= next_reap:
+            next_reap = loop.time() + reap_interval_seconds
+            try:
+                await reap_core_batch_once(
+                    services=services,
+                    redis_client=redis_client,
+                    consumer_name=consumer_name,
+                    min_idle_ms=claim_idle_ms,
+                    max_deliveries=max_deliveries,
+                )
+            except Exception as exc:
+                log.warning("Core batch XAUTOCLAIM reap failed: %s", exc)
         resp = await redis_client.xreadgroup(
             GROUP_CORE_WORKERS,
             consumer_name,
@@ -136,14 +202,15 @@ async def run_core_batch_loop(
             continue
         for _stream, messages in resp:
             for raw_id, raw_fields in messages:
-                eid = _to_str(raw_id)
-                fields = {_to_str(k): _to_str(v) for k, v in raw_fields.items()}
+                eid = decode_stream_value(raw_id)
+                fields = decode_stream_fields(raw_fields)
                 try:
                     await process_core_batch_entry(
                         services=services,
                         redis_client=redis_client,
                         entry_id=eid,
                         fields=fields,
+                        max_deliveries=max_deliveries,
                     )
                 except Exception:
                     log.exception("Core batch entry %s failed unexpectedly", eid)

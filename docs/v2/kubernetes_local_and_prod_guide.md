@@ -77,7 +77,7 @@ kubectl wait --namespace ingress-nginx --for=condition=ready pod --selector=app.
 ### Step 2 — Build Docker Images & Load Into `kind`
 
 ```bash
-docker build -f Dockerfile.core    -t vernier/core:dev .
+docker build -f Dockerfile         -t vernier/core:dev .
 docker build -f Dockerfile.harness -t vernier/harness:dev .
 docker build -f Dockerfile.sandbox -t vernier/sandbox:dev .
 
