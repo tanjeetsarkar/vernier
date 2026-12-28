@@ -33,7 +33,16 @@ from vernier_harness.memory import (
     MemoryUpdateInput,
 )
 from vernier_harness.permission import PermissionGate
-from vernier_harness.pg_store import HarnessPgStore
+from vernier_harness.pg_store import HarnessPgStore, SkillIndexEntry
+from vernier_harness.skills_runtime import (
+    DELEGATE_SUBAGENT_TOOL_SCHEMA,
+    LOAD_SKILL_TOOL_SCHEMA,
+    READ_SKILL_FILE_TOOL_SCHEMA,
+    RUN_SKILL_SCRIPT_TOOL_SCHEMA,
+    SandboxClient,
+    SkillRegistryCache,
+)
+from vernier_harness.subagents import run_plugin_subagent
 from vernier_harness.tools import CoreRpcClient, CoreRpcError, map_tool_alias, peek_jwt_claims
 from vernier_harness.verifier import EVIDENCE_ID_RE, verify_before_commit
 
@@ -50,6 +59,10 @@ _TOOL_LABELS: dict[str, str] = {
     "create_view": "Creating visual",
     "record_decision": "Recording decision",
     "memory_update": "Updating memory",
+    "load_skill": "Loading skill instructions",
+    "read_skill_file": "Reading skill reference",
+    "run_skill_script": "Running sandboxed script",
+    "delegate_subagent": "Running plugin subagent",
     "export_report": "Exporting report",
 }
 
@@ -115,6 +128,10 @@ class HarnessLoop:
         rpc: CoreRpcClient,
         publish_event: EventPublisher,
         on_after_checkpoint: CheckpointHook | None = None,
+        skill_cache: SkillRegistryCache | None = None,
+        sandbox: SandboxClient | None = None,
+        depth: int = 0,
+        parent_allowed_tools: set[str] | None = None,
     ) -> None:
         self.settings = settings
         self.pg = pg
@@ -122,6 +139,14 @@ class HarnessLoop:
         self.rpc = rpc
         self.publish_event = publish_event
         self.on_after_checkpoint = on_after_checkpoint
+        self.skill_cache = skill_cache or SkillRegistryCache(
+            pg=pg, cache_dir=settings.plugin_cache_dir, sandbox=sandbox
+        )
+        self.sandbox = sandbox or self.skill_cache.sandbox
+        self.depth = depth
+        self.parent_allowed_tools = (
+            set(parent_allowed_tools) if parent_allowed_tools is not None else None
+        )
         self.memory = BoundedMemoryManager(
             pg,
             project_char_limit=settings.project_memory_char_limit,
@@ -204,13 +229,41 @@ class HarnessLoop:
     async def _is_cancelled(self, run_id: str) -> bool:
         return (await self.pg.get_run_status(run_id)) == "cancelled"
 
-    async def _fail(self, run_id: str, started: float, active_ms: int, error: str) -> LoopOutcome:
+    async def _fail(
+        self,
+        run_id: str,
+        started: float,
+        active_ms: int,
+        error: str,
+        *,
+        steps_used: int | None = None,
+        tokens_used: int | None = None,
+    ) -> LoopOutcome:
         total_ms = active_ms + int((time.monotonic() - started) * 1000)
         await self.pg.update_run_state(
-            run_id, status="failed", active_ms=total_ms, error=error[:500]
+            run_id,
+            status="failed",
+            steps_used=steps_used,
+            tokens_used=tokens_used,
+            active_ms=total_ms,
+            error=error[:500],
         )
         await self.publish_event(run_id, "run_failed", {"error": error[:500]})
         return "failed"
+
+    async def _run_stop_hook(
+        self, job: RunJob, outcome: LoopOutcome, bundle_pins: dict[str, str]
+    ) -> None:
+        if outcome in ("completed", "failed", "cancelled"):
+            await self.skill_cache.run_hooks(
+                "Stop",
+                "session",
+                {"run_id": job.run_id, "outcome": outcome},
+                project_id=job.project_id,
+                bundle_pins=bundle_pins,
+                run_id=job.run_id,
+                rpc=self.rpc,
+            )
 
     async def execute(self, job: RunJob) -> LoopOutcome:
         started = time.monotonic()
@@ -232,13 +285,34 @@ class HarnessLoop:
         claims = peek_jwt_claims(self.rpc.token)
         capabilities = [str(c) for c in claims.get("capabilities", [])]
 
+        active_skills: list[SkillIndexEntry] = await self.skill_cache.get_active_skills(
+            job.project_id
+        )
+        subagent_map = self.skill_cache.available_subagents(active_skills)
         tool_specs = await self.rpc.list_tools()
         action_specs = {s.name: s for s in tool_specs if s.category == "action"}
         offered_schemas = [_to_openai_schema(s) for s in tool_specs] + [MEMORY_UPDATE_TOOL_SCHEMA]
+        if active_skills:
+            offered_schemas.extend(
+                [
+                    LOAD_SKILL_TOOL_SCHEMA,
+                    READ_SKILL_FILE_TOOL_SCHEMA,
+                    RUN_SKILL_SCRIPT_TOOL_SCHEMA,
+                ]
+            )
+        if self.depth == 0 and subagent_map:
+            offered_schemas.append(DELEGATE_SUBAGENT_TOOL_SCHEMA)
+        if self.parent_allowed_tools is not None:
+            offered_schemas = [
+                s
+                for s in offered_schemas
+                if s.get("function", {}).get("name") in self.parent_allowed_tools
+            ]
         gate = PermissionGate(
             capabilities=capabilities,
             action_names=set(action_specs),
             require_hitl_for_actions=limits.require_hitl_for_actions,
+            active_skill_allowed_tools=self.parent_allowed_tools,
         )
 
         # INIT / Crash-Resume from latest `run_checkpoints` row.
@@ -253,11 +327,12 @@ class HarnessLoop:
                 job.run_id, "routing", "Preparing workspace context"
             )
             frozen_mem = await self.memory.snapshot(job.project_id, job.user_id)
-            skills = await self.pg.list_active_skills(job.project_id)
+            skills = active_skills
             bundle_pins = {
                 **{s.plugin_id: s.bundle_sha256 for s in skills},
                 **job.bundle_pins,
             }
+            loaded_skill_ids: list[str] = []
             intel = await self.rpc.get_project_intel(job.project_id)
             summary, recent_turns = await self.pg.get_thread_memory_and_recent_turns(
                 job.thread_id, job.run_id, limit=3
@@ -307,9 +382,29 @@ class HarnessLoop:
                 tokens_used=tokens_used,
                 active_ms=active_ms,
             )
+            await self.skill_cache.run_hooks(
+                "SessionStart",
+                "session",
+                {"run_id": job.run_id, "project_id": job.project_id},
+                project_id=job.project_id,
+                bundle_pins=bundle_pins,
+                run_id=job.run_id,
+                rpc=self.rpc,
+            )
         else:
             bundle_pins = dict(latest.bundle_pins_json)
             frozen_mem_dict = dict(latest.frozen_memory_json)
+            raw_loaded = frozen_mem_dict.get("_loaded_skills", "[]")
+            try:
+                loaded_skill_ids = [str(x) for x in json.loads(raw_loaded)]
+            except (json.JSONDecodeError, TypeError):
+                loaded_skill_ids = []
+            for lsid in loaded_skill_ids:
+                _res, pinned_tools = await self.skill_cache.load_skill(
+                    lsid, project_id=job.project_id, bundle_pins=bundle_pins, rpc=self.rpc
+                )
+                if pinned_tools is not None:
+                    gate.restrict_to_skill_tools(pinned_tools)
             messages = [dict(m) for m in latest.messages_json]
             observed_ids = set(latest.observed_ids_json)
             observed_urls = set(latest.observed_urls_json)
@@ -330,9 +425,12 @@ class HarnessLoop:
 
         # Resume after HITL approval decision.
         if job.resume_approval_id:
-            call_id = f"resume_{job.resume_approval_id}"
-            if not any(m.get("tool_call_id") == call_id for m in messages):
-                approval = await self.rpc.get_approval(job.resume_approval_id)
+            approval = await self.rpc.get_approval(job.resume_approval_id)
+            call_id = approval.tool_call_id or f"resume_{job.resume_approval_id}"
+            if not any(
+                m.get("role") == "tool" and m.get("tool_call_id") == call_id
+                for m in messages
+            ):
                 if approval.status != "approved":
                     note = f": {approval.note}" if approval.note else ""
                     messages.append(
@@ -343,7 +441,9 @@ class HarnessLoop:
                         )
                     )
                 else:
-                    stored_args = _find_call_args(messages, approval.action_plugin)
+                    stored_args = _find_call_args(
+                        messages, approval.action_plugin, approval.tool_call_id
+                    )
                     try:
                         act_res = await self.rpc.execute_action(
                             InternalActionRequest(
@@ -398,11 +498,21 @@ class HarnessLoop:
             elapsed_ms = active_ms + int((time.monotonic() - started) * 1000)
             if steps_used >= max_steps:
                 return await self._fail(
-                    job.run_id, started, active_ms, f"budget_exceeded: max_steps ({max_steps})"
+                    job.run_id,
+                    started,
+                    active_ms,
+                    f"budget_exceeded: max_steps ({max_steps})",
+                    steps_used=steps_used,
+                    tokens_used=tokens_used,
                 )
             if tokens_used >= max_tokens:
                 return await self._fail(
-                    job.run_id, started, active_ms, f"budget_exceeded: max_tokens ({max_tokens})"
+                    job.run_id,
+                    started,
+                    active_ms,
+                    f"budget_exceeded: per-run max_tokens reached ({tokens_used:,} / {max_tokens:,} tokens; adjust research.max_tokens in config/agents.yaml)",
+                    steps_used=steps_used,
+                    tokens_used=tokens_used,
                 )
             if elapsed_ms >= timeout_ms:
                 return await self._fail(
@@ -410,6 +520,8 @@ class HarnessLoop:
                     started,
                     active_ms,
                     f"timeout: exceeded active time limit ({timeout_ms // 1000}s)",
+                    steps_used=steps_used,
+                    tokens_used=tokens_used,
                 )
 
             # Ensure token stays valid across long loops.
@@ -500,9 +612,9 @@ class HarnessLoop:
                     )
                 if await self._is_cancelled(job.run_id):
                     return "cancelled"
-                # VERIFY -> COMMIT
-                commit_step_id, commit_started = await self._step_start(
-                    job.run_id, "synthesis", "Verifying evidence and finalizing answer"
+                # VERIFY (complete step BEFORE commit_run publishes SSE-closing `run_completed`)
+                verify_step_id, verify_started = await self._step_start(
+                    job.run_id, "synthesis", "Verifying evidence and citations"
                 )
                 verified = await verify_before_commit(
                     prompt=job.prompt,
@@ -510,6 +622,13 @@ class HarnessLoop:
                     messages=messages,
                     observed_ids=observed_ids,
                     llm=self.llm,
+                )
+                await self._step_end(
+                    job.run_id,
+                    verify_step_id,
+                    verify_started,
+                    status="ok",
+                    summary=f"Verified {len(observed_ids)} source(s)",
                 )
                 try:
                     await self.rpc.commit_run(
@@ -527,59 +646,26 @@ class HarnessLoop:
                 except httpx.TimeoutException:
                     db_status = await self.pg.get_run_status(job.run_id)
                     if db_status == "completed":
-                        await self._step_end(
-                            job.run_id,
-                            commit_step_id,
-                            commit_started,
-                            status="ok",
-                            summary="Commit finalized (confirmed after HTTP timeout)",
-                        )
                         return "completed"
                     if db_status == "cancelled":
-                        await self._step_end(
-                            job.run_id,
-                            commit_step_id,
-                            commit_started,
-                            status="cancelled",
-                            summary="Cancelled",
-                        )
                         return "cancelled"
                     raise
                 except CoreRpcError as exc:
-                    db_status = await self.pg.get_run_status(job.run_id) if exc.status_code == 409 else None
+                    db_status = (
+                        await self.pg.get_run_status(job.run_id) if exc.status_code == 409 else None
+                    )
                     if db_status == "cancelled":
-                        await self._step_end(
-                            job.run_id,
-                            commit_step_id,
-                            commit_started,
-                            status="cancelled",
-                            summary="Cancelled",
-                        )
                         return "cancelled"
                     if db_status == "completed":
-                        await self._step_end(
-                            job.run_id,
-                            commit_step_id,
-                            commit_started,
-                            status="ok",
-                            summary="Commit already finalized",
-                        )
                         return "completed"
-                    await self._step_end(
+                    return await self._fail(
                         job.run_id,
-                        commit_step_id,
-                        commit_started,
-                        status="error",
-                        summary=str(exc),
+                        started,
+                        active_ms,
+                        str(exc),
+                        steps_used=steps_used,
+                        tokens_used=tokens_used,
                     )
-                    return await self._fail(job.run_id, started, active_ms, str(exc))
-                await self._step_end(
-                    job.run_id,
-                    commit_step_id,
-                    commit_started,
-                    status="ok",
-                    summary=f"Committed answer with {len(observed_ids)} verified source(s)",
-                )
 
                 step_index += 1
                 total_ms = active_ms + int((time.monotonic() - started) * 1000)
@@ -597,6 +683,7 @@ class HarnessLoop:
                     tokens_used=tokens_used,
                     active_ms=total_ms,
                 )
+                await self._run_stop_hook(job, "completed", bundle_pins)
                 return "completed"
 
             # GATE -> ACT
@@ -630,24 +717,6 @@ class HarnessLoop:
 
                 resolved_name, is_sandbox = map_tool_alias(tc.name)
                 label = _tool_label(resolved_name)
-                if is_sandbox:
-                    err = "sandbox execution is not available until Phase 4 (vernier-sandbox)"
-                    t_step_id, t_started = await self._step_start(job.run_id, "tool", label)
-                    await self.publish_event(
-                        job.run_id,
-                        "tool_call",
-                        {"step_id": t_step_id, "tool": resolved_name, "label": label, "details": []},
-                    )
-                    await self.publish_event(
-                        job.run_id,
-                        "tool_result",
-                        {"step_id": t_step_id, "tool": resolved_name, "ok": False, "summary": err},
-                    )
-                    await self._step_end(
-                        job.run_id, t_step_id, t_started, status="error", summary=err
-                    )
-                    messages.append(_tool_msg(tc.id, tc.name, {"ok": False, "error": err}))
-                    continue
                 try:
                     raw_args = json.loads(tc.arguments or "{}")
                     if not isinstance(raw_args, dict):
@@ -669,6 +738,58 @@ class HarnessLoop:
                         job.run_id, t_step_id, t_started, status="error", summary=err
                     )
                     messages.append(_tool_msg(tc.id, resolved_name, {"ok": False, "error": err}))
+                    continue
+
+                if is_sandbox:
+                    t_step_id, t_started = await self._step_start(job.run_id, "tool", label)
+                    await self.publish_event(
+                        job.run_id,
+                        "tool_call",
+                        {
+                            "step_id": t_step_id,
+                            "tool": resolved_name,
+                            "label": label,
+                            "details": _summarize_call_args(raw_args),
+                        },
+                    )
+                    sbx_decision = gate.evaluate(resolved_name, raw_args)
+                    if sbx_decision.decision == "DENY":
+                        sbx_res: dict[str, Any] = {
+                            "ok": False,
+                            "error": f"denied: {sbx_decision.reason}",
+                        }
+                    else:
+                        sbx_res = await self.skill_cache.run_sandbox_alias(
+                            resolved_name,
+                            raw_args,
+                            project_id=job.project_id,
+                            bundle_pins=bundle_pins,
+                            loaded_skill_ids=loaded_skill_ids,
+                            run_id=job.run_id,
+                            rpc=self.rpc,
+                        )
+                    sbx_ok = bool(sbx_res.get("ok"))
+                    sbx_summary = str(sbx_res.get("summary") or sbx_res.get("error") or label)
+                    await self.publish_event(
+                        job.run_id,
+                        "tool_result",
+                        {
+                            "step_id": t_step_id,
+                            "tool": resolved_name,
+                            "ok": sbx_ok,
+                            "summary": sbx_summary[:300],
+                            "details": [],
+                            "citations": [],
+                        },
+                    )
+                    await self._step_end(
+                        job.run_id,
+                        t_step_id,
+                        t_started,
+                        status="ok" if sbx_ok else "error",
+                        summary=sbx_summary[:300],
+                    )
+                    messages.append(_tool_msg(tc.id, tc.name, sbx_res))
                     continue
 
                 decision = gate.evaluate(resolved_name, raw_args)
@@ -721,7 +842,32 @@ class HarnessLoop:
                         "reason": action_spec.description if action_spec else decision.reason,
                         "label": resolved_name,
                         "args_digest": approval.args_digest,
+                        "initiated_by": job.user_id,
+                        "initiated_role": str(claims.get("role") or "analyst"),
                     }
+                    continue
+
+                # PreToolUse hooks for active Tier B plugins
+                hook_ok, hook_reason = await self.skill_cache.run_hooks(
+                    "PreToolUse",
+                    resolved_name,
+                    raw_args,
+                    project_id=job.project_id,
+                    bundle_pins=bundle_pins,
+                    run_id=job.run_id,
+                    rpc=self.rpc,
+                )
+                if not hook_ok:
+                    err = hook_reason or "blocked by PreToolUse hook"
+                    await self.publish_event(
+                        job.run_id,
+                        "tool_result",
+                        {"step_id": t_step_id, "tool": resolved_name, "ok": False, "summary": err[:300]},
+                    )
+                    await self._step_end(
+                        job.run_id, t_step_id, t_started, status="error", summary=err[:300]
+                    )
+                    messages.append(_tool_msg(tc.id, resolved_name, {"ok": False, "error": err}))
                     continue
 
                 # Local Harness-owned tool: `memory_update`
@@ -777,6 +923,47 @@ class HarnessLoop:
                             summary=mem_summary[:300],
                         )
                         messages.append(_tool_msg(tc.id, resolved_name, mem_res))
+                    continue
+
+                # Phase 4 progressive disclosure & subagent tools
+                if resolved_name in ("load_skill", "read_skill_file", "run_skill_script", "delegate_subagent"):
+                    local_res, extra_calls, extra_tokens = await self._run_skill_tool(
+                        resolved_name,
+                        raw_args,
+                        job=job,
+                        bundle_pins=bundle_pins,
+                        loaded_skill_ids=loaded_skill_ids,
+                        frozen_mem_dict=frozen_mem_dict,
+                        gate=gate,
+                        subagent_map=subagent_map,
+                        remaining_steps=max(1, max_steps - steps_used),
+                        remaining_tool_calls=max(0, max_tool_calls - tool_calls_used),
+                        remaining_tokens=max(0, max_tokens - tokens_used),
+                    )
+                    tool_calls_used += extra_calls
+                    tokens_used += extra_tokens
+                    l_ok = bool(local_res.get("ok"))
+                    l_summary = str(local_res.get("summary") or local_res.get("error") or label)
+                    await self.publish_event(
+                        job.run_id,
+                        "tool_result",
+                        {
+                            "step_id": t_step_id,
+                            "tool": resolved_name,
+                            "ok": l_ok,
+                            "summary": l_summary[:300],
+                            "details": [],
+                            "citations": [],
+                        },
+                    )
+                    await self._step_end(
+                        job.run_id,
+                        t_step_id,
+                        t_started,
+                        status="ok" if l_ok else "error",
+                        summary=l_summary[:300],
+                    )
+                    messages.append(_tool_msg(tc.id, resolved_name, local_res))
                     continue
 
                 # Core RPC tool call
@@ -842,6 +1029,15 @@ class HarnessLoop:
                     summary=tool_res.summary or tool_res.error or label,
                     details=tool_res.details,
                 )
+                await self.skill_cache.run_hooks(
+                    "PostToolUse",
+                    resolved_name,
+                    {"ok": tool_res.ok, "summary": tool_res.summary},
+                    project_id=job.project_id,
+                    bundle_pins=bundle_pins,
+                    run_id=job.run_id,
+                    rpc=self.rpc,
+                )
 
             step_index += 1
             if paused_payload is not None:
@@ -879,9 +1075,99 @@ class HarnessLoop:
                 active_ms=active_ms + int((time.monotonic() - started) * 1000),
             )
 
+    async def _run_skill_tool(
+        self,
+        tool_name: str,
+        raw_args: dict[str, Any],
+        *,
+        job: RunJob,
+        bundle_pins: dict[str, str],
+        loaded_skill_ids: list[str],
+        frozen_mem_dict: dict[str, str],
+        gate: PermissionGate,
+        subagent_map: dict[str, tuple[SkillIndexEntry, Any]],
+        remaining_steps: int,
+        remaining_tool_calls: int,
+        remaining_tokens: int,
+    ) -> tuple[dict[str, Any], int, int]:
+        if tool_name == "load_skill":
+            skill_id = str(raw_args.get("skill_id") or "").strip()
+            res, allowed_tools = await self.skill_cache.load_skill(
+                skill_id, project_id=job.project_id, bundle_pins=bundle_pins, rpc=self.rpc
+            )
+            if allowed_tools is not None:
+                if skill_id not in loaded_skill_ids:
+                    loaded_skill_ids.append(skill_id)
+                    frozen_mem_dict["_loaded_skills"] = json.dumps(loaded_skill_ids)
+                gate.restrict_to_skill_tools(allowed_tools)
+            return res, 0, 0
+        if tool_name == "read_skill_file":
+            res = await self.skill_cache.read_skill_file(
+                str(raw_args.get("skill_id") or "").strip(),
+                str(raw_args.get("rel_path") or "").strip(),
+                project_id=job.project_id,
+                bundle_pins=bundle_pins,
+                rpc=self.rpc,
+            )
+            return res, 0, 0
+        if tool_name == "run_skill_script":
+            raw_script_args = raw_args.get("args") or []
+            script_args = [str(a) for a in raw_script_args] if isinstance(raw_script_args, list) else []
+            res = await self.skill_cache.run_skill_script(
+                str(raw_args.get("skill_id") or "").strip(),
+                str(raw_args.get("script_path") or "").strip(),
+                script_args,
+                timeout_seconds=int(raw_args.get("timeout_seconds") or 30),
+                project_id=job.project_id,
+                bundle_pins=bundle_pins,
+                run_id=job.run_id,
+                rpc=self.rpc,
+                gate=gate,
+            )
+            return res, 0, 0
+        if tool_name == "delegate_subagent":
+            agent_name = str(raw_args.get("agent_name") or "").strip()
+            task = str(raw_args.get("task") or "").strip()
+            found = subagent_map.get(agent_name)
+            if found is None or not task:
+                return {"ok": False, "error": f"unknown subagent {agent_name!r} or empty task"}, 0, 0
+            _parent_skill, spec = found
+            return await run_plugin_subagent(
+                spec=spec,
+                task=task,
+                job=job,
+                depth=self.depth,
+                gate=gate,
+                llm=self.llm,
+                pg=self.pg,
+                rpc=self.rpc,
+                remaining_steps=remaining_steps,
+                remaining_tool_calls=remaining_tool_calls,
+                remaining_tokens=remaining_tokens,
+            )
+        return {"ok": False, "error": f"unsupported skill tool: {tool_name}"}, 0, 0
 
-def _find_call_args(messages: list[dict[str, Any]], action_name: str) -> dict[str, Any]:
-    """Retrieve the original arguments proposed for `action_name` from the checkpointed transcript."""
+
+def _find_call_args(
+    messages: list[dict[str, Any]],
+    action_name: str,
+    tool_call_id: str | None = None,
+) -> dict[str, Any]:
+    """Retrieve the original arguments proposed for `action_name` (preferring `tool_call_id`)."""
+    if tool_call_id:
+        for msg in reversed(messages):
+            if msg.get("role") != "assistant":
+                continue
+            for tc in msg.get("tool_calls") or []:
+                if tc.get("id") != tool_call_id:
+                    continue
+                fn = tc.get("function") or {}
+                try:
+                    parsed = json.loads(fn.get("arguments") or "{}")
+                    if isinstance(parsed, dict):
+                        return parsed
+                except json.JSONDecodeError:
+                    return {}
     for msg in reversed(messages):
         if msg.get("role") != "assistant":
             continue

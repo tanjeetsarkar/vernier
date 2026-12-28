@@ -109,6 +109,7 @@ def _to_approval_response(approval: ApprovalRequest) -> InternalApprovalResponse
         run_id=approval.run_id,
         action_plugin=approval.action_plugin,
         args_digest=approval.args_digest,
+        tool_call_id=approval.tool_call_id,
         status=approval.status,
         execution_status=approval.execution_status,
         note=approval.note,
@@ -451,6 +452,14 @@ async def commit_run(
     bus = _bus(services)
     report_version: int | None = None
     if body.update_living_report:
+        rpt_step_id = new_id("stp")
+        rpt_started = time.monotonic()
+        await bus.publish(
+            run_id,
+            "step_started",
+            {"step_id": rpt_step_id, "kind": "synthesis", "label": "Updating living report"},
+        )
+        rpt_summary = "Living report unchanged"
         existing_report = await services.store.get_latest_report(principal.project_id)
         if existing_report is None:
             report = build_initial_report(
@@ -471,6 +480,7 @@ async def commit_run(
                 run_id=run_id,
             )
             report_version = report.version
+            rpt_summary = f"Created report v{report.version} ({len(changed)} block(s))"
             await bus.publish(
                 run_id,
                 "report_patched",
@@ -496,6 +506,7 @@ async def commit_run(
                     run_id=run_id,
                 )
                 report_version = patch_res.report.version
+                rpt_summary = f"Updated report v{patch_res.report.version} ({len(patch_res.changed_block_ids)} block(s))"
                 await bus.publish(
                     run_id,
                     "report_patched",
@@ -506,15 +517,46 @@ async def commit_run(
                 )
             else:
                 report_version = existing_report.version
+        await bus.publish(
+            run_id,
+            "step_completed",
+            {
+                "step_id": rpt_step_id,
+                "status": "ok",
+                "summary": rpt_summary,
+                "details": [],
+                "duration_ms": int((time.monotonic() - rpt_started) * 1000),
+            },
+        )
 
     nodes_added = 0
     edges_added = 0
     parsed_triples: list[ExtractedTriple] = []
+    onto_step_id = new_id("stp")
+    onto_started = time.monotonic()
+    await bus.publish(
+        run_id,
+        "step_started",
+        {"step_id": onto_step_id, "kind": "synthesis", "label": "Extracting ontology graph"},
+    )
+    onto_status = "ok"
+    onto_summary = "No new ontology triples"
     if body.ontology_triples:
         for raw_triple in body.ontology_triples:
             try:
                 parsed_triples.append(ExtractedTriple.model_validate(raw_triple))
             except ValidationError as exc:
+                await bus.publish(
+                    run_id,
+                    "step_completed",
+                    {
+                        "step_id": onto_step_id,
+                        "status": "error",
+                        "summary": "Invalid ontology triple payload",
+                        "details": [],
+                        "duration_ms": int((time.monotonic() - onto_started) * 1000),
+                    },
+                )
                 raise HTTPException(status_code=422, detail=redact_text(str(exc), 400)) from exc
     else:
         snippet_text = "\n".join(
@@ -538,10 +580,12 @@ async def commit_run(
                             pack=pack,
                             max_triples=max_triples,
                         ),
-                        timeout=30.0,
+                        timeout=45.0,
                     )
                 except TimeoutError:
-                    log.warning("ontology extraction timed out for %s after 30s", run_id)
+                    log.warning("ontology extraction timed out for %s after 45s", run_id)
+                    onto_status = "skipped"
+                    onto_summary = "Ontology extraction timed out (45s)"
                     parsed_triples = []
 
     if parsed_triples:
@@ -553,6 +597,7 @@ async def commit_run(
             nodes_added, edges_added, total_nodes = await services.store.upsert_ontology_graph(
                 principal.project_id, nodes, edges
             )
+            onto_summary = f"Added {nodes_added} node(s), {edges_added} edge(s)"
             if nodes_added or edges_added:
                 await bus.publish(
                     run_id,
@@ -563,6 +608,17 @@ async def commit_run(
                         "total_nodes": total_nodes,
                     },
                 )
+    await bus.publish(
+        run_id,
+        "step_completed",
+        {
+            "step_id": onto_step_id,
+            "status": onto_status,
+            "summary": onto_summary,
+            "details": [],
+            "duration_ms": int((time.monotonic() - onto_started) * 1000),
+        },
+    )
 
     await services.store.update_run(
         run_id, status="completed", final_answer=answer, provenance=provenance

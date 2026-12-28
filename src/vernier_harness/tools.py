@@ -207,3 +207,11 @@ class CoreRpcClient:
         await self._request(
             "POST", "/internal/v1/audit/events", json_body=req.model_dump(mode="json")
         )
+
+    async def fetch_plugin_bundle(self, plugin_id: str, bundle_sha256: str) -> bytes:
+        resp = await self._request(
+            "GET",
+            f"/internal/v1/plugins/{plugin_id}/bundles/{bundle_sha256}",
+            timeout_seconds=60.0,
+        )
+        return resp.content

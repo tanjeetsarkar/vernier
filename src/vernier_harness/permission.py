@@ -35,6 +35,34 @@ class PermissionGate:
             set(active_skill_allowed_tools) if active_skill_allowed_tools is not None else None
         )
 
+    def restrict_to_skill_tools(self, allowed_tools: list[str] | set[str]) -> None:
+        """Strictly intersect active skill `allowed-tools` (never widens permissions)."""
+        if not allowed_tools:
+            return
+        incoming = {str(t).strip() for t in allowed_tools if str(t).strip()}
+        # Always retain progressive disclosure tools so the agent can inspect the active skill.
+        incoming |= {"load_skill", "read_skill_file", "run_skill_script", "memory_update"}
+        if self.active_skill_allowed_tools is None:
+            self.active_skill_allowed_tools = incoming
+        else:
+            self.active_skill_allowed_tools &= incoming
+
+    def can_run_sandbox_script(self, *, trust_tier: str, plugin_status: str) -> PermissionResult:
+        if "research:run" not in self.capabilities:
+            return PermissionResult(
+                decision="DENY", reason="missing required capability: research:run"
+            )
+        if plugin_status != "active":
+            return PermissionResult(
+                decision="DENY", reason=f"plugin is {plugin_status}, not active"
+            )
+        if trust_tier != "tier_b_sandbox":
+            return PermissionResult(
+                decision="DENY",
+                reason=f"script execution forbidden for trust tier {trust_tier}",
+            )
+        return PermissionResult(decision="ALLOW", reason="active Tier B sandbox script permitted")
+
     def evaluate(self, tool_name: str, args: dict[str, Any]) -> PermissionResult:
         if "research:run" not in self.capabilities:
             return PermissionResult(

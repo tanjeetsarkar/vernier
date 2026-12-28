@@ -143,6 +143,13 @@ class Settings(BaseSettings):
     # --- v2.0 Harness Service Cutover ------------------------------------------
     harness_mode: Literal["inprocess", "remote"] = "inprocess"
 
+    # --- v2.0 Universal Plugins, Skills & Warm Sandbox Pool --------------------
+    plugin_max_bundle_bytes: int = Field(default=50_000_000, ge=10_000, le=200_000_000)
+    plugin_max_extracted_bytes: int = Field(default=150_000_000, ge=10_000, le=500_000_000)
+    plugin_allow_auto_activate_tier_a: bool = False
+    plugin_github_allowlist: str = "github.com"
+    sandbox_url: str | None = None
+
     omni_readyz_require_worker: bool = False
     omni_readyz_check_llm: bool = False
     worker_poll_interval_seconds: float = 1.0

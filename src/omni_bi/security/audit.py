@@ -27,6 +27,11 @@ AuditAction = Literal[
     "action.executed",
     "mcp.registered",
     "backup.created",
+    "plugin.installed",
+    "plugin.approved",
+    "plugin.disabled",
+    "plugin.rolled_back",
+    "plugin.deleted",
 ]
 AuditOutcome = Literal["ok", "denied", "error"]
 

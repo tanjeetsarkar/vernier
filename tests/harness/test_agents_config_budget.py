@@ -46,6 +46,24 @@ def test_max_tool_calls_loaded_from_agents_yaml(tmp_path: Path) -> None:
     budget = RunManager(fake_services)._run_budget()
     assert budget.max_steps == 20
     assert budget.max_tool_calls == 42
+    assert budget.max_tokens == 500_000
+
+    clamped = RunManager(fake_services)._run_budget(remaining_monthly_tokens=75_000)
+    assert clamped.max_tokens == 75_000
+
+
+def test_max_tokens_configured_in_agents_yaml_not_clamped_to_120k(tmp_path: Path) -> None:
+    (tmp_path / "agents.yaml").write_text(
+        "research:\n  max_steps: 20\n  max_tokens: 750000\n", encoding="utf-8"
+    )
+    modular = load_modular_config(tmp_path)
+    assert modular.agents.research.max_tokens == 750_000
+    assert (
+        HarnessSettings(_env_file=None, omni_config_dir=tmp_path)  # pyright: ignore[reportCallIssue]
+        .load_agents_yaml()
+        .max_tokens
+        == 750_000
+    )
 
 
 def test_max_tool_calls_defaults_to_24_when_omitted(tmp_path: Path) -> None:

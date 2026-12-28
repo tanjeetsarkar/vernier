@@ -19,8 +19,11 @@ from omni_bi.redact import redact_text
 from omni_bi.security.audit import record_audit_event
 from omni_bi.security.auth import AuthPrincipal, Role
 from omni_bi.security.principal_jwt import sign_principal_token
+from omni_bi.security.rbac import ROLE_RANK
 from omni_bi.services import Services
-from omni_bi.store.redis_setup import STREAM_HARNESS_RUN
+from omni_bi.store.redis_setup import STREAM_HARNESS_RUN, STREAM_LEARNING_COMPLETED
+from omni_bi.telemetry_usage import check_project_budget
+from vernier_contracts.batches import LearningCompletedEvent
 from vernier_contracts.jobs import RunBudget, RunJob
 
 log = logging.getLogger(__name__)
@@ -43,17 +46,56 @@ class RunManager:
         self.engine = RunEngine(services, self.bus, self.reflector)
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._user_ids: dict[str, str] = {}
+        self._user_roles: dict[str, Role] = {}
 
     def _is_remote(self) -> bool:
         return self.services.settings.harness_mode == "remote"
 
-    def _run_budget(self) -> RunBudget:
+    def _run_budget(self, *, remaining_monthly_tokens: int | None = None) -> RunBudget:
         research_cfg = self.services.settings.modular.agents.research
+        max_tokens = max(100, int(research_cfg.max_tokens))
+        if remaining_monthly_tokens is not None:
+            max_tokens = max(100, min(max_tokens, int(remaining_monthly_tokens)))
         return RunBudget(
             max_steps=research_cfg.max_steps,
             max_tool_calls=research_cfg.max_tool_calls,
+            max_tokens=max_tokens,
             default_timeout_seconds=self.services.settings.default_timeout_seconds,
         )
+
+    async def _remote_budget_for_project(self, project_id: str) -> RunBudget:
+        remaining: int | None = None
+        try:
+            status = await check_project_budget(self.store, self.services.settings, project_id)
+            if status.monthly_token_budget > 0:
+                remaining = max(100, status.monthly_token_budget - status.tokens_used)
+        except Exception:
+            log.debug("Could not compute remaining monthly token budget for %s", project_id)
+        return self._run_budget(remaining_monthly_tokens=remaining)
+
+    async def _resolve_run_initiator(
+        self, run_id: str, project_id: str
+    ) -> tuple[str, Role]:
+        """Recover the run owner's identity across Core replicas/restarts without elevating to approver."""
+        user_id = self._user_ids.get(run_id)
+        role: Role | None = self._user_roles.get(run_id)
+        if user_id is None or role is None:
+            for ev in reversed(await self.store.list_events(run_id)):
+                raw_uid = ev.payload.get("initiated_by")
+                raw_role = ev.payload.get("initiated_role")
+                if user_id is None and isinstance(raw_uid, str) and raw_uid.strip():
+                    user_id = raw_uid.strip()
+                if role is None and isinstance(raw_role, str) and raw_role in ROLE_RANK:
+                    role = cast(Role, raw_role)
+                if user_id is not None and role is not None:
+                    break
+        resolved_user = user_id or "local"
+        resolved_role: Role = role or "analyst"
+        if resolved_role != "admin":
+            override = await self.store.get_project_membership(project_id, resolved_user)
+            if override in ROLE_RANK:
+                resolved_role = cast(Role, override)
+        return resolved_user, resolved_role
 
     async def _enqueue_remote(self, job: RunJob) -> None:
         enqueue = getattr(self.bus, "enqueue_stream", None)
@@ -86,6 +128,7 @@ class RunManager:
         await self.services.maybe_auto_name_project(thread.project_id, seed=prompt, run_id=run.id)
         actor = user_id or "local"
         self._user_ids[run.id] = actor
+        self._user_roles[run.id] = user_role
         if self._is_remote():
             token = sign_principal_token(
                 AuthPrincipal(subject=actor, role=user_role),
@@ -100,7 +143,7 @@ class RunManager:
                 user_id=actor,
                 prompt=prompt,
                 principal_token=token,
-                budget=self._run_budget(),
+                budget=await self._remote_budget_for_project(thread.project_id),
                 idempotency_key=f"run:{run.id}:init",
             )
             await self._enqueue_remote(job)
@@ -203,15 +246,12 @@ class RunManager:
                 else "Continuing without the action",
             },
         )
-        resume_user = self._user_ids.get(approval.run_id, actor_id or "local")
+        resume_user, resume_role = await self._resolve_run_initiator(
+            approval.run_id, run.project_id
+        )
         if self._is_remote():
-            safe_role: Role = (
-                cast(Role, actor_role)
-                if actor_role in {"viewer", "analyst", "approver", "admin"}
-                else "approver"
-            )
             token = sign_principal_token(
-                AuthPrincipal(subject=resume_user, role=safe_role),
+                AuthPrincipal(subject=resume_user, role=resume_role),
                 self.services.settings,
                 project_id=run.project_id,
                 run_id=approval.run_id,
@@ -224,7 +264,7 @@ class RunManager:
                 prompt=run.prompt,
                 principal_token=token,
                 resume_approval_id=approval_id,
-                budget=self._run_budget(),
+                budget=await self._remote_budget_for_project(run.project_id),
                 idempotency_key=f"run:{approval.run_id}:resume:{approval_id}",
             )
             await self._enqueue_remote(job)
@@ -234,6 +274,24 @@ class RunManager:
         assert resolved is not None
         if status == "rejected":
             self.reflector.submit(self.reflector.on_rejection(run, resolved))
+            if self._is_remote():
+                enqueue = getattr(self.bus, "enqueue_stream", None)
+                if callable(enqueue):
+                    ev = LearningCompletedEvent(
+                        run_id=run.id,
+                        project_id=run.project_id,
+                        trigger="approval_rejected",
+                        source_id=resolved.id,
+                        feedback_note=resolved.note or None,
+                    )
+                    await enqueue(
+                        STREAM_LEARNING_COMPLETED,
+                        {
+                            "run_id": run.id,
+                            "project_id": run.project_id,
+                            "event": ev.model_dump_json(),
+                        },
+                    )  # type: ignore[misc]
         return resolved
 
     async def recover(self) -> list[str]:

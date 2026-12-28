@@ -120,6 +120,7 @@ class ResearchConfig(BaseModel):
 
     max_steps: int = Field(default=12, ge=1, le=100)
     max_tool_calls: int = Field(default=24, ge=1, le=1000)
+    max_tokens: int = Field(default=500_000, ge=100)
     max_facets: int = Field(default=5, ge=1, le=25)
     urls_per_facet: int = Field(default=3, ge=1, le=10)
     web_search_policy: Literal["always", "when_missing", "disabled"] = "when_missing"

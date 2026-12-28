@@ -2,6 +2,7 @@
 research:
   max_steps: 100                  # Impact: Hard cap on tool-loop iterations per turn
   max_tool_calls: 1000              # Impact: Hard cap on tool calls per turn
+  max_tokens: 500000              # Impact: Per-run token cap (separate from monthly budget in llm.yaml)
   max_facets: 25                  # Impact: Breadth of parallel web angles planned per broad query
   urls_per_facet: 5              # Impact: Max pages fetched per research angle
   web_search_policy: "when_missing"  # Options: "always" | "when_missing" | "disabled"

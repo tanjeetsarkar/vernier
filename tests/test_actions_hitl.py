@@ -38,10 +38,12 @@ async def test_trigger_workflow_hmac_and_hitl_approval_pause(tmp_path: Path) -> 
 
     secret = "whsec_test_signing_key"
     settings = Settings(
+        _env_file=None,  # pyright: ignore[reportCallIssue]
         omni_data_dir=tmp_path,
         store_backend="sqlite",
         blob_backend="local",
         bus_backend="memory",
+        harness_mode="inprocess",
         llm_provider="mock",
         workflow_webhook_url="https://hooks.example.com/n8n/vernier",
         workflow_webhook_secret=SecretStr(secret),
@@ -105,10 +107,12 @@ async def test_trigger_workflow_hmac_and_hitl_approval_pause(tmp_path: Path) -> 
 
 async def test_trigger_workflow_blocks_private_host_by_default(tmp_path: Path) -> None:
     settings = Settings(
+        _env_file=None,  # pyright: ignore[reportCallIssue]
         omni_data_dir=tmp_path,
         store_backend="sqlite",
         blob_backend="local",
         bus_backend="memory",
+        harness_mode="inprocess",
         llm_provider="mock",
         workflow_webhook_url="http://127.0.0.1:5678/webhook/test",
         workflow_allow_private_hosts=False,
@@ -135,10 +139,12 @@ async def test_trigger_workflow_rejects_tampered_args_digest(tmp_path: Path) -> 
         return httpx.Response(200)
 
     settings = Settings(
+        _env_file=None,  # pyright: ignore[reportCallIssue]
         omni_data_dir=tmp_path,
         store_backend="sqlite",
         blob_backend="local",
         bus_backend="memory",
+        harness_mode="inprocess",
         llm_provider="mock",
         workflow_webhook_url="https://hooks.example.com/n8n",
     )
@@ -188,10 +194,12 @@ async def test_trigger_workflow_rejects_tampered_args_digest(tmp_path: Path) -> 
 
 async def test_notify_action_dispatches_via_apprise_and_requires_approval(tmp_path: Path) -> None:
     settings = Settings(
+        _env_file=None,  # pyright: ignore[reportCallIssue]
         omni_data_dir=tmp_path,
         store_backend="sqlite",
         blob_backend="local",
         bus_backend="memory",
+        harness_mode="inprocess",
         llm_provider="mock",
         apprise_urls=SecretStr("json://hooks.example.com/alert"),
     )

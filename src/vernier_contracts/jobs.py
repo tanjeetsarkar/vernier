@@ -35,7 +35,7 @@ class RunBudget(BaseModel):
 
     max_steps: int = Field(default=12, ge=1, le=100)
     max_tool_calls: int = Field(default=24, ge=1, le=1000)
-    max_tokens: int = Field(default=120_000, ge=100)
+    max_tokens: int = Field(default=500_000, ge=100)
     default_timeout_seconds: int = Field(default=180, ge=5, le=3600)
 
 

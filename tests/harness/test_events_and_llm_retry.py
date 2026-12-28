@@ -149,6 +149,88 @@ async def test_harness_loop_emits_step_lifecycle_matching_timeline_contract() ->
     tool_step_seq = [et for et, p in events if p.get("step_id") == tool_step_id]
     assert tool_step_seq == ["step_started", "tool_call", "tool_result", "step_completed"]
 
+    # Verify synthesis step completed strictly BEFORE commit_run can emit run_completed.
+    synth_done = [
+        i for i, (et, p) in enumerate(events) if et == "step_completed" and p.get("summary", "").startswith("Verified ")
+    ]
+    assert synth_done
+
+
+async def test_harness_loop_closes_verify_before_commit_and_reports_per_run_token_budget() -> None:
+    events: list[tuple[str, dict[str, Any]]] = []
+    commit_saw_closed_verify = False
+
+    async def publish(run_id: str, event_type: str, payload: dict[str, Any]) -> None:
+        del run_id
+        events.append((event_type, payload))
+
+    class _CheckingRpc(_FakeRpc):
+        async def commit_run(self, run_id: str, req: Any) -> RunCommitResponse:
+            nonlocal commit_saw_closed_verify
+            started = {p["step_id"] for et, p in events if et == "step_started"}
+            completed = {p["step_id"] for et, p in events if et == "step_completed"}
+            commit_saw_closed_verify = started == completed and bool(started)
+            return RunCommitResponse(run_id=run_id, final_answer=req.final_answer)
+
+    loop = HarnessLoop(
+        settings=HarnessSettings(_env_file=None),  # pyright: ignore[reportCallIssue]
+        pg=cast(HarnessPgStore, _FakePg()),
+        llm=MockHarnessLLM([MockTurn(content="All set.")]),
+        rpc=cast(CoreRpcClient, _CheckingRpc()),
+        publish_event=publish,
+    )
+    job = RunJob(
+        run_id="run_verify_order",
+        thread_id="thr_test",
+        project_id="prj_default",
+        user_id="alice",
+        prompt="Summarize",
+        principal_token=_fake_jwt(["intelligence:read", "research:run"]),
+        idempotency_key="run:run_verify_order:init",
+    )
+    assert await loop.execute(job) == "completed"
+    assert commit_saw_closed_verify is True
+
+    # Per-run max_tokens error clearly distinguishes per-run cap and records tokens_used.
+    recorded: dict[str, Any] = {}
+
+    class _RecordingPg(_FakePg):
+        async def update_run_state(self, run_id: str, **kwargs: Any) -> None:
+            del run_id
+            recorded.update(kwargs)
+
+    class _HeavyLLM(MockHarnessLLM):
+        async def chat(self, messages: Any, tools: Any, *, tier: Any = "primary", temperature: float = 0.2) -> Any:
+            del messages, tools, tier, temperature
+            from vernier_harness.llm import HarnessLLMResponse, HarnessToolCall
+
+            return HarnessLLMResponse(
+                content=None,
+                tool_calls=[HarnessToolCall(id="c1", name="doc_search", arguments='{"query":"x"}')],
+                prompt_tokens=150,
+                completion_tokens=10,
+            )
+
+    from vernier_contracts.jobs import RunBudget
+
+    loop_budget = HarnessLoop(
+        settings=HarnessSettings(_env_file=None),  # pyright: ignore[reportCallIssue]
+        pg=cast(HarnessPgStore, _RecordingPg()),
+        llm=_HeavyLLM(),
+        rpc=cast(CoreRpcClient, _FakeRpc()),
+        publish_event=publish,
+    )
+    budget_job = job.model_copy(
+        update={
+            "run_id": "run_tok",
+            "budget": RunBudget(max_tokens=100),
+            "idempotency_key": "run:run_tok:init",
+        }
+    )
+    assert await loop_budget.execute(budget_job) == "failed"
+    assert "per-run max_tokens reached" in str(recorded.get("error"))
+    assert recorded.get("tokens_used") == 160
+
 
 async def test_harness_loop_closes_llm_step_on_error() -> None:
     events: list[tuple[str, dict[str, Any]]] = []

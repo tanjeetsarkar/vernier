@@ -226,20 +226,34 @@ def _unsupported_optional_params(exc: Exception, kwargs: dict[str, Any]) -> list
     """Return optional decoding params rejected by a provider error message."""
     msg, param = _error_details(exc)
     if param is not None:
-        if param in ("response_format", "temperature") and param in kwargs:
+        if param in ("response_format", "temperature", "max_tokens") and param in kwargs:
             return [param]
+        if param in ("reasoning", "extra_body") and "extra_body" in kwargs:
+            return [k for k in ("extra_body", "max_tokens") if k in kwargs]
         return []
     drop: list[str] = []
     if any(hint in msg for hint in _REJECTION_HINTS):
+        if "extra_body" in kwargs and ("reasoning" in msg or "extra_body" in msg):
+            drop.append("extra_body")
+            if "max_tokens" in kwargs:
+                drop.append("max_tokens")
+        if "max_tokens" in kwargs and "max_tokens" in msg and "max_tokens" not in drop:
+            drop.append("max_tokens")
         if "response_format" in kwargs and any(term in msg for term in _RESPONSE_FORMAT_TERMS):
             drop.append("response_format")
         if "temperature" in kwargs and "temperature" in msg:
             drop.append("temperature")
     if not drop and _GENERIC_PARAM_ENDPOINT_RE.search(msg):
-        if "response_format" in kwargs:
+        if "extra_body" in kwargs:
+            drop.append("extra_body")
+            if "max_tokens" in kwargs:
+                drop.append("max_tokens")
+        elif "response_format" in kwargs:
             drop.append("response_format")
         elif "temperature" in kwargs:
             drop.append("temperature")
+        elif "max_tokens" in kwargs:
+            drop.append("max_tokens")
     return drop
 
 
@@ -346,6 +360,8 @@ class OpenAILLMClient:
         temperature: float | None = None,
         response_format: dict[str, Any] | None = None,
         tier: ModelTier = "primary",
+        max_tokens: int | None = None,
+        extra_body: dict[str, Any] | None = None,
     ) -> ChatResponse:
         import openai
 
@@ -355,6 +371,10 @@ class OpenAILLMClient:
             kwargs["temperature"] = temp
         if response_format is not None:
             kwargs["response_format"] = response_format
+        if max_tokens is not None:
+            kwargs["max_tokens"] = max_tokens
+        if extra_body is not None:
+            kwargs["extra_body"] = dict(extra_body)
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = "auto"
@@ -413,14 +433,18 @@ class OpenAILLMClient:
         return vectors
 
 
-def _accepts_tier(fn: Any) -> bool:
+def _accepts_kwarg(fn: Any, name: str) -> bool:
     try:
         params = inspect.signature(fn).parameters
     except (TypeError, ValueError):
         return False
-    return "tier" in params or any(
+    return name in params or any(
         p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
     )
+
+
+def _accepts_tier(fn: Any) -> bool:
+    return _accepts_kwarg(fn, "tier")
 
 
 async def chat_with_options(
@@ -431,23 +455,22 @@ async def chat_with_options(
     temperature: float | None = None,
     response_format: dict[str, Any] | None = None,
     tier: ModelTier = "primary",
+    max_tokens: int | None = None,
+    extra_body: dict[str, Any] | None = None,
 ) -> ChatResponse:
     """Call `llm.chat`, forwarding optional decoding hints and model tier when supported."""
     if isinstance(llm, OpenAILLMClient):
+        call_kwargs: dict[str, Any] = {
+            "temperature": temperature,
+            "response_format": response_format,
+        }
         if _accepts_tier(llm.chat):
-            return await llm.chat(
-                messages,
-                tools,
-                temperature=temperature,
-                response_format=response_format,
-                tier=tier,
-            )
-        return await llm.chat(
-            messages,
-            tools,
-            temperature=temperature,
-            response_format=response_format,
-        )
+            call_kwargs["tier"] = tier
+        if max_tokens is not None and _accepts_kwarg(llm.chat, "max_tokens"):
+            call_kwargs["max_tokens"] = max_tokens
+        if extra_body is not None and _accepts_kwarg(llm.chat, "extra_body"):
+            call_kwargs["extra_body"] = extra_body
+        return await llm.chat(messages, tools, **call_kwargs)
     if isinstance(llm, MockLLMClient) and _accepts_tier(llm.chat):
         return await llm.chat(messages, tools, tier=tier)
     return await llm.chat(messages, tools)

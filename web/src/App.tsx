@@ -26,14 +26,22 @@ interface SubscriptionProps {
   projectId: string
   onUpdate: (runId: string, session: RunSession) => void
   onCompleted: () => void
+  onTerminal?: () => void
 }
 
-function RunSubscription({ runId, projectId, onUpdate, onCompleted }: SubscriptionProps) {
+function RunSubscription({ runId, projectId, onUpdate, onCompleted, onTerminal }: SubscriptionProps) {
   const { state, decide, cancel } = useRun(runId, projectId)
   useEffect(() => onUpdate(runId, { state, decide, cancel }), [runId, state, decide, cancel, onUpdate])
   useEffect(() => {
     if (state.status === 'completed') onCompleted()
-  }, [state.status, onCompleted])
+    if (
+      state.status === 'completed' ||
+      state.status === 'failed' ||
+      state.status === 'cancelled'
+    ) {
+      onTerminal?.()
+    }
+  }, [state.status, onCompleted, onTerminal])
   return null
 }
 
@@ -47,6 +55,7 @@ interface SessionProps {
   keyRevision: number
   webEnabled: boolean
   onProjectsChanged: () => void
+  onRunTerminal: () => void
   extensionsRequest: { projectId: string; seq: number } | null
   onOpenExtensions: () => void
   principal: AuthMe | null
@@ -63,6 +72,7 @@ function ProjectSession({
   keyRevision,
   webEnabled,
   onProjectsChanged,
+  onRunTerminal,
   extensionsRequest,
   onOpenExtensions,
   principal,
@@ -198,8 +208,11 @@ function ProjectSession({
   useEffect(() => {
     if (!active || !extensionsRequest || extensionsRequest === handledExtensions.current) return
     handledExtensions.current = extensionsRequest
-    open('Extensions & Research Packs', <ExtensionsCatalog principal={principal} />)
-  }, [active, extensionsRequest, open, principal])
+    open(
+      'Extensions & Skills Catalog',
+      <ExtensionsCatalog principal={principal} projectId={projectId} />,
+    )
+  }, [active, extensionsRequest, open, principal, projectId])
 
   const onOntologyRunStarted = useCallback(
     (res: OntologyExpandResponse) => {
@@ -301,6 +314,7 @@ function ProjectSession({
           projectId={projectId}
           onUpdate={onUpdate}
           onCompleted={onProjectsChanged}
+          onTerminal={onRunTerminal}
         />
       ))}
       {active && (
@@ -401,6 +415,7 @@ export default function App() {
   const [workspaceError, setWorkspaceError] = useState<string | null>(null)
   const [webBusy, setWebBusy] = useState(false)
   const [keyRevision, setKeyRevision] = useState(0)
+  const [budgetRevision, setBudgetRevision] = useState(0)
   const [destination, setDestination] = useState<Destination>('workspace')
   const [pendingByProject, setPendingByProject] = useState<Record<string, number>>({})
   const [extensionsRequest, setExtensionsRequest] = useState<{ projectId: string; seq: number } | null>(null)
@@ -449,7 +464,9 @@ export default function App() {
     return () => {
       live = false
     }
-  }, [projects.id, keyRevision, destination])
+  }, [projects.id, keyRevision, budgetRevision, destination])
+
+  const onRunTerminal = useCallback(() => setBudgetRevision((n) => n + 1), [])
 
   useEffect(close, [close, projects.id])
 
@@ -505,6 +522,7 @@ export default function App() {
           keyRevision={keyRevision}
           webEnabled={status?.settings.web_search_enabled ?? false}
           onProjectsChanged={projects.refresh}
+          onRunTerminal={onRunTerminal}
           extensionsRequest={extensionsRequest?.projectId === id ? extensionsRequest : null}
           onOpenExtensions={() =>
             setExtensionsRequest((prev) => ({ projectId: projects.id, seq: (prev?.seq ?? 0) + 1 }))

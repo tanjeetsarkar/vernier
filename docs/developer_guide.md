@@ -150,6 +150,8 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/store/sqlite_reports.py` | `ReportsMixin`: versioned `living_reports` and `report_versions` persistence (tables from Alembic `0007`). |
 | `omni_bi/store/sqlite_ontology.py` | `OntologyMixin`: typed `ontology_nodes`, `ontology_edges`, cross-project links, and `thread_memory` persistence (tables from Alembic `0007`). |
 | `omni_bi/store/sqlite_packs.py` | `PacksMixin`: persisted `enabled` toggles and custom `ResearchPack` blueprints (table from Alembic `0007`). |
+| `omni_bi/store/sqlite_skills.py` | `SkillsMixin`: CRUD and atomic skill replacement for `plugins` and `skills` (tables from Alembic `0010`). |
+| `omni_bi/store/sqlite_batches.py` | `BatchJobsMixin`: CRUD, `max_in_flight` claiming, retries, DLQ, and rollups for `batch_jobs` / `batch_job_items`. |
 | `omni_bi/store/duckdb_store.py` | Lock-free `:memory:` read-only DuckDB query runner over immutable Silver Parquet snapshots. |
 | `omni_bi/store/duckdb_entities.py` | Parameterized candidate name and country blocking. |
 | `omni_bi/store/sql_guard.py` | Static SQL validator (single `SELECT`/`WITH`; no DDL/DML/`COPY`/`ATTACH`/…). |
@@ -178,6 +180,8 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/store/postgres_reports.py` | Versioned `living_reports` and `report_versions` on PostgreSQL. |
 | `omni_bi/store/postgres_ontology.py` | `ontology_nodes`, `ontology_edges`, cross-project links, and `thread_memory` on PostgreSQL. |
 | `omni_bi/store/postgres_packs.py` | Built-in overrides and custom `ResearchPack` blueprints on PostgreSQL. |
+| `omni_bi/store/postgres_skills.py` | Runtime-installed `plugins` and `skills` persistence on PostgreSQL. |
+| `omni_bi/store/postgres_batches.py` | Transactional `batch_jobs` and `batch_job_items` persistence with rollups on PostgreSQL. |
 | `omni_bi/harness/__init__.py` | Harness package. |
 | `omni_bi/harness/llm.py` | `LLMClient` protocol, OpenAI-compatible client (also used for OpenRouter), `MockLLMClient`, hashing embedder. |
 | `omni_bi/harness/events.py` | `EventBus` (persist then fan out), SSE serialization, `StepRecorder`. |
@@ -197,6 +201,12 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/plugins/__init__.py` | Plugin package. |
 | `omni_bi/plugins/protocols.py` | `Ingestor`, `Tool`, `Visualizer`, `Action`, `Transform`, and shared context and results. |
 | `omni_bi/plugins/packs.py` | `ResearchPack`, `BUILTIN_PACKS` (`general`, `pharma_medicine`, `software_tech`, `finance_market`), and deterministic `select_pack_for_query()`. |
+| `omni_bi/plugins/skill_models.py` | Core domain models (`PluginRecord`, `PluginBundleResult`, `PluginRollbackRequest`, `BundleValidationError`) wrapping `vernier_contracts.skills`. |
+| `omni_bi/plugins/bundle_importer.py` | Facade for universal plugin importing and SSRF-safe remote archive fetching. |
+| `omni_bi/plugins/bundle_archive.py` | Archive hygiene guards (zip-bomb/symlink/traversal), deterministic `.tar.gz` packer, and blob persistence. |
+| `omni_bi/plugins/bundle_parser.py` | Manifest, YAML frontmatter, `hooks/hooks.json`, `.mcp.json`, and Tier A/B/C trust classifier. |
+| `omni_bi/plugins/lifecycle.py` | Plugin version history, non-clobbering `pending_upgrade` staging/promotion, Redis reload broadcast, and unified diffs. |
+| `omni_bi/plugins/builtin_skills.py` | Virtual read-only `SkillSpec` projection bridging built-in/custom `ResearchPack`s into the Skills Catalog. |
 | `omni_bi/plugins/registry.py` | Discovery (built-ins, `OMNI_PLUGIN_DIRS`, entry points), validation and OpenAI tool schemas. |
 | `omni_bi/plugins/mcp_adapter.py` | Read-only MCP bridge (§8). |
 | `omni_bi/plugins/ingestors/__init__.py` | Built-in ingestors package. |
@@ -241,6 +251,9 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/api/routes/health.py` | Unauthenticated `/healthz` liveness and `/readyz` readiness probes. |
 | `omni_bi/api/routes/ingest.py` | `POST /v1/ingest` (URL plugins) and `POST /v1/ingest/upload` (files). |
 | `omni_bi/api/routes/internal_rpc.py` | Fail-closed `/internal/v1/*` Core Data & Egress RPC gateway (10 routes) for `vernier-harness`. |
+| `omni_bi/api/routes/internal_plugins.py` | Internal `/internal/v1/plugins/{plugin_id}/bundles/{bundle_sha256}` SHA-256 tarball streaming for `vernier-harness`. |
+| `omni_bi/api/routes/skills.py` | Runtime plugin install/approve/disable/rollback/delete/diff and `/v1/skills*` catalog routes (Phases 4–5). |
+| `omni_bi/api/routes/batches.py` | Bulk orchestration routes (`POST /v1/batches`, list, detail, cancel) fanning out to Redis Streams (Phase 5). |
 | `omni_bi/api/routes/documents.py` | List, search and get documents. |
 | `omni_bi/api/routes/datasets.py` | List, get, and read-only preview datasets (`/v1/datasets/{id}/preview`). |
 | `omni_bi/api/routes/threads.py` | Threads, and starting runs. |
@@ -293,6 +306,41 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/worker/postgres_queue.py` | `PostgresJobQueue`: multi-pod-safe PostgreSQL queue over `worker_jobs` using `FOR UPDATE SKIP LOCKED`. |
 | `omni_bi/worker/tasks.py` | Worker `TaskRegistry` (`noop`, `pipeline_sync`, `dlq_replay`). |
 | `omni_bi/worker/runner.py` | `WorkerRunner` loop with periodic heartbeats and graceful `SIGTERM`/`SIGINT` drain. |
+| `omni_bi/worker/batch_consumer.py` | Redis Streams consumer for `bulk_ingest` and `bulk_transform` batch items with retry backoff and DLQ. |
+
+### Shared v2 Contracts, Harness & Sandbox (`src/vernier_*`)
+
+| File | Responsibility |
+| :--- | :--- |
+| `vernier_contracts/__init__.py` | Public exports for shared Pydantic v2 wire contracts (no `omni_bi` imports). |
+| `vernier_contracts/principal.py` | Signed `PrincipalContext` JWT claims and canonical SHA-256 `args_digest` helper. |
+| `vernier_contracts/jobs.py` | `RunJob`, `RunBudget`, `CheckpointState`, `BatchJob`, and `SubJob` schemas. |
+| `vernier_contracts/batches.py` | `BatchCreateRequest`, `BatchSubJobMessage`, `BatchJobCounts`, `BatchJobDetail`, and `LearningCompletedEvent`. |
+| `vernier_contracts/rpc.py` | Internal Core RPC request/response models and token refresh/reissue schemas. |
+| `vernier_contracts/sandbox.py` | `SandboxExecRequest`, `SandboxInlineFile`, `SandboxOutputFile`, `SandboxExecResponse`, and health/bundle models. |
+| `vernier_contracts/skills.py` | `PluginManifest`, `SkillSpec`, `SkillVersion`, `SkillCommandSpec`, `SubagentSpec`, `HookSpec`, and reload events. |
+| `vernier_contracts/streams.py` | Canonical Redis Streams, consumer groups, and Pub/Sub channel constants. |
+| `vernier_harness/__init__.py` | Standalone 7-pillar Harness package version. |
+| `vernier_harness/app.py` | FastAPI `/healthz` + `/readyz` entrypoint owning `HarnessOrchestrator` lifespan. |
+| `vernier_harness/config.py` | Environment and YAML config loader for `vernier-harness`. |
+| `vernier_harness/llm.py` | OpenAI/OpenRouter/Mock async LLM client with transient `404` retry and error metadata formatting. |
+| `vernier_harness/pg_store.py` | Direct `asyncpg` persistence for checkpoints, bounded memory, skill index, events, and usage telemetry. |
+| `vernier_harness/pg_phase5.py` | `HarnessPhase5PgMixin`: batch item claiming/rollups, structured Reflector event queries, and draft skill writes. |
+| `vernier_harness/memory.py` | Pillar 4: Hermes-style bounded memory with optimistic CAS versioning and frozen `INIT` snapshots. |
+| `vernier_harness/context.py` | Pillar 2: Frozen-prefix 6-slot context manager and message pruning. |
+| `vernier_harness/tools.py` | Pillar 3: `CoreRpcClient` with JWT refresh/reissue and Claude Code tool alias mapper. |
+| `vernier_harness/permission.py` | Pillar 5: Zero-trust `PermissionGate` (`ALLOW`/`ASK`/`DENY`), `allowed-tools` intersection, and Tier B script guard. |
+| `vernier_harness/verifier.py` | Pillar 6: Pre-commit citation grounding and numeric consistency verifier. |
+| `vernier_harness/sandbox_client.py` | `SandboxClient` HTTP wrapper and path-jailed Claude Code alias command builder. |
+| `vernier_harness/skills_runtime.py` | Hot-reloading `SkillRegistryCache`, pinned `SKILL.md` frontmatter/resources loader, and hook runner. |
+| `vernier_harness/subagents.py` | Bounded plugin subagent executor (`max_depth=1`) enforcing `PermissionGate` and shared budgets. |
+| `vernier_harness/loop.py` | Pillar 1: Checkpointed state-machine agent loop (`SessionStart`/`Stop` hooks, `PreToolUse`/`PostToolUse`). |
+| `vernier_harness/batch_runner.py` | `bulk_research` fan-out consumer for `vernier:jobs:harness:batch` with backoff retries and DLQ. |
+| `vernier_harness/reflector.py` | Pillar 7: Prompt-injection-safe `ReflectorWorker` drafting `origin='learned'`, `status='draft'` `SKILL.md`s. |
+| `vernier_harness/orchestrator.py` | Redis Streams consumer group orchestrator (`XAUTOCLAIM`, DLQ, hot-reload Pub/Sub, batch & Reflector tasks). |
+| `vernier_sandbox/__init__.py` | Zero-secret sandbox package version. |
+| `vernier_sandbox/server.py` | Warm Sandbox Pool FastAPI server with startup disk scan and refcounted LRU bundle cache. |
+| `vernier_sandbox/executor.py` | Resource-capped subprocess executor (`0o700` slots, exact `/workspace` substitution, `rlimit`s, task/group cleanup). |
 
 ### Frontend (`web/src/`)
 
@@ -305,7 +353,10 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `web/src/components/views/ProsConsCard.tsx` | Balanced 2-column Strengths vs. Risks/Cons card using semantic ok/danger tokens. |
 | `web/src/components/investigation/OntologyNodeCard.tsx` | Compact 2-line type-coded ontology node card for `@xyflow/react`. |
 | `web/src/components/investigation/OntologyCanvas.tsx` | Focal radial ontology graph (max 25 nodes, filter pills, Cross-Topic links, node inspector + deep-expand trigger). |
-| `web/src/components/ExtensionsCatalog.tsx` | 4-section plain-English Extensions Catalog slide-over (Research Packs, Connectors, MCP Test, Actions) with RBAC lockouts. |
+| `web/src/components/ExtensionsCatalog.tsx` | Tabbed Extensions & Skills Catalog slide-over (Research Packs, Connectors, MCP Test, Actions, plus `SkillsCatalog`). |
+| `web/src/api/skillTypes.ts` | TypeScript mirrors for runtime plugins, skills, diffs, commands, and `BatchJob` orchestration APIs. |
+| `web/src/components/SkillsCatalog.tsx` | Unified Skills Catalog UI: built-in packs, installed plugins, runtime installer, and draft review tab. |
+| `web/src/components/SkillDraftDiff.tsx` | Unified Markdown diff, trigger metadata, evidence runs, and version history viewer for skill drafts. |
 | `web/src/components/AdminPanel.tsx` | Admin-only governance console sheet (Usage & Budgets, Audit Log + JSONL/CSV export, Models & Policy). |
 | `web/src/api/types.ts` | TypeScript mirrors of the backend models and event payloads. |
 | `web/src/api/client.ts` | `api.*` REST calls, `apiKey`, `parseSseChunk` and `followRun` (fetch-based SSE with resume and back-off). |
@@ -652,7 +703,7 @@ Mounted on port `8000` (never exposed through Ingress; optional dedicated port `
 | `GET /internal/v1/tools` | `research:run` | Lists offered Core tool/action JSON schemas filtered by `web_policy()`. |
 | `POST /internal/v1/tools/execute` | `research:run` | Executes non-action tools scoped to JWT `project_id`, server-computed `web_policy()`, DB-verified `observed_ids`, and records decision source yield. |
 | `POST /internal/v1/actions/execute` | `research:run` | Verifies `status='approved'`, constant-time SHA-256 `args_digest`, project scope, and CAS `claim_approval_execution()` (`409` on replay). |
-| `POST /internal/v1/runs/{run_id}/commit` | `research:run` | Scrubs unverified IDs, persists views (running `ensure_mandatory_view()` if empty), patches `LivingReport`, upserts ontology triples (running Core `extract_triples_from_text()` with a `30s` timeout inside `usage_scope` when `ontology_triples` is empty), marks run `completed`, publishes events. |
+| `POST /internal/v1/runs/{run_id}/commit` | `research:run` | Scrubs unverified IDs, persists views (running `ensure_mandatory_view()` if empty), patches `LivingReport`, upserts ontology triples (running Core `extract_triples_from_text()` with a `45s` timeout inside `usage_scope` when `ontology_triples` is empty), marks run `completed`, publishes events. |
 | `GET /internal/v1/projects/{project_id}/intel` | `intelligence:read` | Returns Tier-1 project intelligence snapshot (`403` on project mismatch). |
 | `POST /internal/v1/auth/refresh` | valid JWT | Re-mints a fresh principal JWT (checking project membership override). |
 | `POST /internal/v1/auth/reissue` | `X-Vernier-Service-Auth` | Reissues a fresh `900s` JWT for an active (`queued`/`running`) run whose token expired during crash/PEL delay (`verify_exp=False`, HS256 sig + `<= 24h` age). |
@@ -660,12 +711,25 @@ Mounted on port `8000` (never exposed through Ingress; optional dedicated port `
 | `GET /internal/v1/approvals/{approval_id}` | `intelligence:read` | Reads approval state and digest scoped to JWT `project_id`. |
 | `POST /internal/v1/audit/events` | valid JWT | Appends sanitized `AuditEvent` forcing `actor_id`, `actor_role`, and `project_id` from JWT (`202`). |
 
-Standalone **7-pillar Harness** lives in `src/vernier_harness/` (`config.py`, `llm.py`, `pg_store.py`, `memory.py`, `context.py`, `tools.py`, `permission.py`, `verifier.py`, `loop.py`, `orchestrator.py`, `app.py`) and ships in `Dockerfile.harness` (zero `omni_bi`, `duckdb`, `pandera`, or `pyarrow` imports; zero Core secrets). Set `HARNESS_MODE=remote` (default in `compose.yaml`) to dispatch runs and HITL resumes over Redis Stream `vernier:jobs:harness:run`.
+Standalone **7-pillar Harness** lives in `src/vernier_harness/` (`config.py`, `llm.py`, `pg_store.py`, `memory.py`, `context.py`, `tools.py`, `permission.py`, `verifier.py`, `skills_runtime.py`, `loop.py`, `orchestrator.py`, `app.py`) and ships in `Dockerfile.harness` (zero `omni_bi`, `duckdb`, `pandera`, or `pyarrow` imports; zero Core secrets). Set `HARNESS_MODE=remote` (default in `compose.yaml`) to dispatch runs and HITL resumes over Redis Stream `vernier:jobs:harness:run`.
+
+**Warm Sandbox Pool** lives in `src/vernier_sandbox/` (`server.py`, `executor.py`) and ships in `Dockerfile.sandbox` (Python 3.12 + Node 22 + bash, zero `omni_bi`/DB/Redis/S3 imports or secrets). In `compose.yaml`, `vernier-sandbox` joins only the `internal: true` `sandbox_net` network with `read_only: true`, `cap_drop: [ALL]`, and non-root UID 1000. `vernier-harness` brokers SHA-256-verified plugin tarballs from Core (`/internal/v1/plugins/{id}/bundles/{sha}`) to Sandbox (`HEAD/PUT /bundles/{id}/{sha}`) and listens on Redis Pub/Sub `vernier:control:plugins:reloaded` for zero-restart hot-reload.
+
+### Runtime plugins & skills lifecycle (v2.0 Phase 4)
+
+End-to-end flow for Claude Code (`.claude-plugin/plugin.json`) and `agentskills.io` (`SKILL.md`) packages (user-facing `curl` recipes live in [user_guide.md §6](user_guide.md#install-and-enable-claude-code-or-agentskillsio-skills)):
+
+1. **Ingest & validate (`omni_bi/plugins/bundle_importer.py`, `api/routes/skills.py`):** `POST /v1/plugins/install` accepts multipart uploads or JSON `PluginInstallRequest` (SSRF-hardened archive download via `SafeFetcher` + `PLUGIN_GITHUB_ALLOWLIST`). Rejects symlinks, `..` traversal, bad YAML/JSON, and zip bombs; repacks into a deterministic `.tar.gz` (`mtime=0`, sorted entries) hashed with SHA-256; assigns `tier_a_declarative`, `tier_b_sandbox`, or `tier_c_mcp`.
+2. **Persist & broadcast (`store/{sqlite,postgres}_skills.py`):** Tarballs land in `S3BlobStore` (`plugins/<plugin_id>/<bundle_sha256>.tar.gz`) or local `data/plugin_bundles/`; metadata lands in `plugins` and `skills` (migration `0010`). When a plugin activates, updates, disables, or rolls back, Core writes an `audit_events` row and publishes `PluginReloadEvent` to Redis Pub/Sub `vernier:control:plugins:reloaded`.
+3. **Hot-reload & pin (`vernier_harness/skills_runtime.py`, `orchestrator.py`):** Every Harness replica refreshes `SkillRegistryCache` on Pub/Sub without restarting. New runs capture `{plugin_id: bundle_sha256}` in `run_checkpoints.bundle_pins_json` at `INIT`; in-flight runs load `SKILL.md`, `references/`, and `scripts/` strictly for their pinned hash (fetching missing tarballs from Core `GET /internal/v1/plugins/{plugin_id}/bundles/{bundle_sha256}`).
+4. **Sandboxed execution (`vernier_sandbox/{server,executor}.py`):** `run_skill_script`, Claude Code tool aliases (`Bash`/`Read`/`Write`/`Edit`/`Grep`/`Glob`), and active Tier B `PreToolUse`/`PostToolUse` hooks ensure the pinned tarball is staged via `HEAD/PUT /bundles/{plugin_id}/{bundle_sha256}` and execute via `POST /exec` with clean zero-secret env (`WORKSPACE_DIR`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_SKILL_DIR`), POSIX `rlimit`s, process-group timeout kills, and bounded output truncation.
+
+Reference tests: `tests/plugins/test_claude_code_importer.py`, `tests/plugins/test_agentskills_importer.py`, `tests/plugins/test_hot_reload_e2e.py`, and `tests/sandbox/test_isolation.py`.
 
 Operational invariants for remote Harness runs:
 - **Timeline parity (`loop.py`):** Emits paired `step_started` / `step_completed` events (unique `stp_*` IDs) around workspace preparation (`routing`), each LLM turn (`llm`), every tool/action call (`tool_call` → `tool_result` → `step_completed`), and commit verification (`synthesis`) so `web/src/lib/timeline.ts` renders live progress and closes errored steps before `run_failed`.
 - **LLM resilience (`llm.py`):** `OpenAIHarnessLLM.chat()` formats `error.message`, `metadata.provider_name`, and `metadata.raw`, strips rejected `temperature`, and retries transient upstream `404`s (e.g., `openrouter/free` router drops) up to 2 times with exponential backoff without retrying permanent `404` errors.
-- **Commit timeout & reclaim idempotency (`tools.py`, `loop.py`):** `commit_run()` uses a `90s` HTTP timeout (`45s` for other Core RPCs) above Core's `30s` fallback ontology extraction bound; `execute()` short-circuits runs already in `completed`/`cancelled`/`failed`, and `commit_run()` timeout/`409` checks Postgres status before deciding whether to return `completed`/`cancelled` or re-raise.
+- **Commit timeout & reclaim idempotency (`tools.py`, `loop.py`):** `commit_run()` uses a `90s` HTTP timeout (`45s` for other Core RPCs) above Core's `45s` fallback ontology extraction bound; `execute()` short-circuits runs already in `completed`/`cancelled`/`failed`, and `commit_run()` timeout/`409` checks Postgres status before deciding whether to return `completed`/`cancelled` or re-raise.
 - **Configurable budgets (`config/agents.yaml`):** `ResearchConfig` (`omni_bi/config_loader.py`), `RunBudget` (`vernier_contracts/jobs.py`), and `HarnessResearchLimits` (`vernier_harness/config.py`) share `research.max_steps` (`1–100`, default `12`), `research.max_tool_calls` (`1–1000`, default `24`), and `research.max_facets` (`1–25`, default `5`). `RunManager._run_budget()` forwards `research.max_tool_calls` instead of hardcoding `24`.
 
 ## 12. Testing strategy

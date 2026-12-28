@@ -17,7 +17,7 @@ class HarnessResearchLimits(BaseModel):
 
     max_steps: int = Field(default=12, ge=1, le=100)
     max_tool_calls: int = Field(default=24, ge=1, le=1000)
-    max_tokens: int = Field(default=120_000, ge=100)
+    max_tokens: int = Field(default=500_000, ge=100)
     default_timeout_seconds: int = Field(default=180, ge=5, le=3600)
     require_hitl_for_actions: bool = True
     mandatory_visual_fallback: bool = True
@@ -44,6 +44,13 @@ class HarnessSettings(BaseSettings):
     core_internal_url: str = "http://127.0.0.1:8000"
     internal_service_token: SecretStr | None = None
     core_rpc_timeout_seconds: float = 45.0
+
+    sandbox_url: str = "http://vernier-sandbox:8090"
+    sandbox_timeout_seconds: float = 35.0
+    plugin_cache_dir: Path = Path("/tmp/vernier_plugins")
+    plugin_reload_enabled: bool = True
+    reflector_enabled: bool = True
+    batch_enabled: bool = True
 
     llm_provider: Literal["openai", "openrouter", "mock"] = "openai"
     llm_base_url: str = "http://localhost:11434/v1"
@@ -83,7 +90,7 @@ class HarnessSettings(BaseSettings):
         return HarnessResearchLimits(
             max_steps=int(research.get("max_steps", 12)),
             max_tool_calls=int(research.get("max_tool_calls", 24)),
-            max_tokens=int(research.get("max_tokens", 120_000)),
+            max_tokens=int(research.get("max_tokens", 500_000)),
             default_timeout_seconds=int(
                 research.get("default_timeout_seconds", self.default_timeout_seconds)
             ),

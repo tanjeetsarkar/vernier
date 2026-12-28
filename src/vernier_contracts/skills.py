@@ -62,3 +62,69 @@ class SkillVersion(BaseModel):
     bundle_sha256: str
     status: SkillStatus
     updated_at: datetime
+
+
+class SkillCommandSpec(BaseModel):
+    """Slash-command template loaded from `commands/<name>.md`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    command_id: str = Field(min_length=1, max_length=130)
+    plugin_id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=64)
+    description: str = ""
+    argument_hint: str = ""
+    template_md: str = ""
+
+
+class SubagentSpec(BaseModel):
+    """Bounded subagent template loaded from `agents/<name>.md`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: str = Field(min_length=1, max_length=130)
+    plugin_id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=64)
+    description: str = ""
+    allowed_tools: list[str] = Field(default_factory=list)
+    system_prompt_md: str = ""
+
+
+class HookSpec(BaseModel):
+    """Lifecycle hook parsed from `hooks/hooks.json` (Tier B sandbox execution only)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    event: Literal["PreToolUse", "PostToolUse", "Stop", "SessionStart"]
+    matcher: str = "*"
+    command: str = Field(min_length=1, max_length=500)
+    timeout_seconds: int = Field(default=15, ge=1, le=60)
+
+
+ReloadAction = Literal["activated", "updated", "disabled", "rolled_back", "deleted"]
+
+
+class PluginReloadEvent(BaseModel):
+    """Broadcast message published on Redis Pub/Sub `vernier:control:plugins:reloaded`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    plugin_id: str = Field(min_length=1, max_length=64)
+    bundle_sha256: str = Field(default="", max_length=64)
+    version: str = ""
+    status: PluginStatus
+    action: ReloadAction
+    ts: datetime
+
+
+class PluginInstallRequest(BaseModel):
+    """JSON body accepted by `POST /v1/plugins/install` for remote/hub sources."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_type: Literal["zip", "git", "hub", "agentskills"] = "git"
+    url_or_slug: str = Field(min_length=1, max_length=1000)
+    ref: str = Field(default="main", min_length=1, max_length=128)
+    scope: ScopeKind = "project"
+    project_id: str | None = None
+    auto_enable: bool = False

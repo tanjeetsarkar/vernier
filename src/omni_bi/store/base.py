@@ -40,6 +40,13 @@ from omni_bi.models import (
 from omni_bi.ontology.schema import CrossProjectLink, OntologyEdge, OntologyNode
 from omni_bi.pipeline.models import DlqRecord, PipelineRun, SyncSchedule
 from omni_bi.plugins.packs import ResearchPack
+from omni_bi.plugins.skill_models import (
+    PluginRecord,
+    PluginStatus,
+    ScopeKind,
+    SkillSpec,
+    SkillStatus,
+)
 from omni_bi.project_models import (
     DEFAULT_PROJECT_ID,
     AdaptationRecord,
@@ -54,6 +61,8 @@ from omni_bi.project_models import (
 )
 from omni_bi.reports.models import LivingReport, ReportVersionSummary
 from omni_bi.watch_models import Watch
+from vernier_contracts.batches import BatchJobCounts
+from vernier_contracts.jobs import BatchJob, BatchJobStatus, SubJob, SubJobStatus
 
 
 class SqlSecurityError(ValueError):
@@ -400,6 +409,64 @@ class MetadataStore(Protocol):
     async def list_research_packs(self) -> list[ResearchPack]: ...
     async def get_research_pack(self, pack_id: str) -> ResearchPack | None: ...
     async def upsert_research_pack(self, pack: ResearchPack) -> ResearchPack: ...
+
+    # Universal plugins & runtime skills (v2.0 Phase 4)
+    async def upsert_plugin(
+        self, record: PluginRecord, skills: list[SkillSpec] | None = None
+    ) -> PluginRecord: ...
+    async def get_plugin(self, plugin_id: str) -> PluginRecord | None: ...
+    async def list_plugins(
+        self,
+        *,
+        scope: ScopeKind | None = None,
+        project_id: str | None = None,
+        status: PluginStatus | None = None,
+    ) -> list[PluginRecord]: ...
+    async def update_plugin_status(
+        self,
+        plugin_id: str,
+        status: PluginStatus,
+        *,
+        skill_status: SkillStatus | None = None,
+        approved_by: str | None = None,
+        approved_at: datetime | None = None,
+    ) -> PluginRecord | None: ...
+    async def delete_plugin(self, plugin_id: str) -> bool: ...
+    async def list_skills(
+        self,
+        *,
+        project_id: str | None = None,
+        status: SkillStatus | None = None,
+        plugin_id: str | None = None,
+    ) -> list[SkillSpec]: ...
+    async def get_skill(
+        self, skill_id: str, *, project_id: str | None = None
+    ) -> SkillSpec | None: ...
+
+    # Bulk orchestration batches (v2.0 Phase 5)
+    async def create_batch_job(
+        self, job: BatchJob, items: list[SubJob]
+    ) -> tuple[BatchJob, list[SubJob], bool]: ...
+    async def get_batch_job(self, batch_id: str, project_id: str) -> BatchJob | None: ...
+    async def list_batch_jobs(
+        self, project_id: str, *, status: BatchJobStatus | None = None
+    ) -> list[BatchJob]: ...
+    async def list_batch_items(
+        self, batch_id: str, *, status: SubJobStatus | None = None, limit: int = 500
+    ) -> list[SubJob]: ...
+    async def get_batch_counts(self, batch_id: str) -> BatchJobCounts: ...
+    async def claim_batch_item(self, item_id: str) -> tuple[SubJob | None, bool]: ...
+    async def complete_batch_item(
+        self,
+        item_id: str,
+        *,
+        run_id: str | None = None,
+        result_json: dict[str, Any] | None = None,
+    ) -> BatchJob | None: ...
+    async def fail_batch_item(
+        self, item_id: str, *, error: str, retryable: bool = True
+    ) -> tuple[SubJob | None, BatchJob | None]: ...
+    async def cancel_batch_job(self, batch_id: str, project_id: str) -> BatchJob | None: ...
 
     # Governance: local users, project token budgets, audit log, and usage telemetry (M14)
     async def create_local_user(

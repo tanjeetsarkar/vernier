@@ -1,4 +1,4 @@
-"""Redis Streams & Pub/Sub topology constants and idempotent consumer-group bootstrap."""
+"""Redis Streams & Pub/Sub topology re-exports and idempotent consumer-group bootstrap."""
 
 from __future__ import annotations
 
@@ -6,30 +6,36 @@ from typing import Any
 
 from redis.exceptions import ResponseError
 
-STREAM_HARNESS_RUN = "vernier:jobs:harness:run"
-STREAM_HARNESS_BATCH = "vernier:jobs:harness:batch"
-STREAM_CORE_WORKER = "vernier:jobs:worker"
-STREAM_LEARNING_COMPLETED = "vernier:learning:completed"
-STREAM_DLQ = "vernier:jobs:dlq"
-
-GROUP_HARNESS_WORKERS = "harness-workers"
-GROUP_CORE_WORKERS = "core-workers"
-GROUP_REFLECTOR_WORKERS = "reflector-workers"
-
-CHANNEL_RUN_EVENTS_PREFIX = "vernier:events:run:"
-CHANNEL_PLUGINS_RELOADED = "vernier:control:plugins:reloaded"
-
-STREAM_CONSUMER_GROUPS: tuple[tuple[str, str], ...] = (
-    (STREAM_HARNESS_RUN, GROUP_HARNESS_WORKERS),
-    (STREAM_HARNESS_BATCH, GROUP_HARNESS_WORKERS),
-    (STREAM_CORE_WORKER, GROUP_CORE_WORKERS),
-    (STREAM_LEARNING_COMPLETED, GROUP_REFLECTOR_WORKERS),
+from vernier_contracts.streams import (
+    CHANNEL_PLUGINS_RELOADED,
+    CHANNEL_RUN_EVENTS_PREFIX,
+    GROUP_CORE_WORKERS,
+    GROUP_HARNESS_WORKERS,
+    GROUP_REFLECTOR_WORKERS,
+    STREAM_CONSUMER_GROUPS,
+    STREAM_CORE_WORKER,
+    STREAM_DLQ,
+    STREAM_HARNESS_BATCH,
+    STREAM_HARNESS_RUN,
+    STREAM_LEARNING_COMPLETED,
+    run_event_channel,
 )
 
-
-def run_event_channel(run_id: str) -> str:
-    """Pub/Sub channel carrying live `RunEvent` JSON frames for `run_id`."""
-    return f"{CHANNEL_RUN_EVENTS_PREFIX}{run_id}"
+__all__ = [
+    "CHANNEL_PLUGINS_RELOADED",
+    "CHANNEL_RUN_EVENTS_PREFIX",
+    "GROUP_CORE_WORKERS",
+    "GROUP_HARNESS_WORKERS",
+    "GROUP_REFLECTOR_WORKERS",
+    "STREAM_CONSUMER_GROUPS",
+    "STREAM_CORE_WORKER",
+    "STREAM_DLQ",
+    "STREAM_HARNESS_BATCH",
+    "STREAM_HARNESS_RUN",
+    "STREAM_LEARNING_COMPLETED",
+    "ensure_redis_streams",
+    "run_event_channel",
+]
 
 
 async def ensure_redis_streams(client: Any) -> None:

@@ -98,6 +98,11 @@ services:
       INTERNAL_SERVICE_TOKEN: "${INTERNAL_SERVICE_TOKEN:-}"
       INTERNAL_RPC_ENABLED: "${INTERNAL_RPC_ENABLED:-true}"
       HARNESS_MODE: "${HARNESS_MODE:-remote}"
+      PLUGIN_MAX_BUNDLE_BYTES: "${PLUGIN_MAX_BUNDLE_BYTES:-50000000}"
+      PLUGIN_MAX_EXTRACTED_BYTES: "${PLUGIN_MAX_EXTRACTED_BYTES:-150000000}"
+      PLUGIN_ALLOW_AUTO_ACTIVATE_TIER_A: "${PLUGIN_ALLOW_AUTO_ACTIVATE_TIER_A:-false}"
+      PLUGIN_GITHUB_ALLOWLIST: "${PLUGIN_GITHUB_ALLOWLIST:-github.com}"
+      SANDBOX_URL: "http://vernier-sandbox:8090"
       OMNI_READYZ_REQUIRE_WORKER: "true"
       WEB_SEARCH_URL: "${DOCKER_WEB_SEARCH_URL:-http://searxng:8080}"
       WEB_SEARCH_ALLOW_PRIVATE_HOSTS: "${DOCKER_WEB_SEARCH_ALLOW_PRIVATE_HOSTS:-true}"
@@ -147,6 +152,7 @@ services:
       REDIS_URL: "redis://redis:6379/0"
       CORE_INTERNAL_URL: "http://vernier-api:8000"
       INTERNAL_SERVICE_TOKEN: "${INTERNAL_SERVICE_TOKEN:-}"
+      SANDBOX_URL: "http://vernier-sandbox:8090"
       HARNESS_HEALTH_HOST: "0.0.0.0"
       HARNESS_HEALTH_PORT: "8082"
       HARNESS_CONCURRENCY: "${HARNESS_CONCURRENCY:-4}"
@@ -157,6 +163,9 @@ services:
       S3_SECRET_KEY: ""
     volumes:
       - ./config:/config:ro
+    networks:
+      - default
+      - sandbox_net
     depends_on:
       postgres:
         condition: service_healthy
@@ -165,6 +174,8 @@ services:
       migrate:
         condition: service_completed_successfully
       vernier-api:
+        condition: service_healthy
+      vernier-sandbox:
         condition: service_healthy
     healthcheck:
       test:
@@ -178,6 +189,46 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+
+  vernier-sandbox:
+    build:
+      context: .
+      dockerfile: Dockerfile.sandbox
+    restart: unless-stopped
+    read_only: true
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 64
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev,uid=1000,gid=1000
+      - /workspace:size=256m,nosuid,nodev,uid=1000,gid=1000
+      - /plugins:size=512m,nosuid,nodev,uid=1000,gid=1000
+    environment:
+      SANDBOX_HOST: "0.0.0.0"
+      SANDBOX_PORT: "8090"
+      SANDBOX_PLUGINS_DIR: "/plugins"
+      SANDBOX_WORKSPACE_DIR: "/workspace"
+      SANDBOX_MAX_SLOTS: "${SANDBOX_MAX_SLOTS:-4}"
+      SANDBOX_MAX_MEMORY_MB: "${SANDBOX_MAX_MEMORY_MB:-384}"
+      SANDBOX_MAX_CACHE_MB: "${SANDBOX_MAX_CACHE_MB:-384}"
+    networks:
+      - sandbox_net
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=4)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   searxng:
     profiles: ["search"]
@@ -263,3 +314,7 @@ volumes:
   pg_data:
   redis_data:
   minio_data:
+
+networks:
+  sandbox_net:
+    internal: true

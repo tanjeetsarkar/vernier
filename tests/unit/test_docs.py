@@ -120,7 +120,11 @@ def test_user_guide_documents_step_vocabulary() -> None:
 
 
 def test_developer_guide_maps_every_module() -> None:
-    py = [f"{p.relative_to(ROOT / 'src')}" for p in (ROOT / "src" / "omni_bi").rglob("*.py")]
+    py = [
+        f"{p.relative_to(ROOT / 'src')}"
+        for pkg in ("omni_bi", "vernier_contracts", "vernier_harness", "vernier_sandbox")
+        for p in (ROOT / "src" / pkg).rglob("*.py")
+    ]
     web = [
         f"{p.relative_to(ROOT)}"
         for p in (ROOT / "web" / "src").rglob("*.ts*")

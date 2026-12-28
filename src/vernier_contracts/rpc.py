@@ -152,6 +152,7 @@ class InternalApprovalResponse(BaseModel):
     run_id: str
     action_plugin: str
     args_digest: str
+    tool_call_id: str | None = None
     status: Literal["pending", "approved", "rejected"]
     execution_status: Literal["not_started", "running", "succeeded", "failed", "uncertain"]
     note: str | None = None

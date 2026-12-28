@@ -14,6 +14,7 @@ from typing import Any, Self, cast
 import asyncpg
 
 from vernier_contracts.jobs import CheckpointState
+from vernier_harness.pg_phase5 import HarnessPhase5PgMixin
 
 
 def normalize_asyncpg_dsn(dsn: str) -> str:
@@ -55,9 +56,23 @@ class SkillIndexEntry:
     description: str
     bundle_sha256: str
     allowed_tools: list[str]
+    version: str = "1.0.0"
+    skill_md: str = ""
+    resources: list[str] = ()  # type: ignore[assignment]
+    has_scripts: bool = False
+    has_hooks: bool = False
+    trust_tier: str = "tier_a_declarative"
+    plugin_status: str = "active"
+    manifest_json: dict[str, Any] = None  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        if self.resources == ():
+            object.__setattr__(self, "resources", [])
+        if self.manifest_json is None:
+            object.__setattr__(self, "manifest_json", {})
 
 
-class HarnessPgStore:
+class HarnessPgStore(HarnessPhase5PgMixin):
     """Owns an `asyncpg.Pool` for Harness state tables (`run_checkpoints`, `agent_memory`, ...)."""
 
     def __init__(self, pool: asyncpg.Pool) -> None:
@@ -221,14 +236,16 @@ class HarnessPgStore:
             updated_at=row["updated_at"],
         )
 
-    # --- Level-0 Skill index (ready for Phase 4 runtime plugins) ----------------
+    # --- Level-0/1/2 Skill index (runtime hot-reload plugins) -------------------
 
     async def list_active_skills(self, project_id: str) -> list[SkillIndexEntry]:
         async with self._pool.acquire() as raw_conn:
             conn = cast(asyncpg.Connection, raw_conn)
             rows = await conn.fetch(
-                """SELECT s.skill_id, s.plugin_id, s.name, s.description,
-                          s.bundle_sha256, s.allowed_tools_json
+                """SELECT s.skill_id, s.plugin_id, s.name, s.description, s.version,
+                          s.bundle_sha256, s.allowed_tools_json, s.skill_md,
+                          s.resources_json, s.has_scripts, s.has_hooks,
+                          p.trust_tier, p.status AS plugin_status, p.manifest_json
                    FROM skills s
                    JOIN plugins p ON p.plugin_id = s.plugin_id
                    WHERE s.status = 'active' AND p.status = 'active'
@@ -242,8 +259,16 @@ class HarnessPgStore:
                 plugin_id=str(r["plugin_id"]),
                 name=str(r["name"]),
                 description=str(r["description"]),
+                version=str(r["version"]),
                 bundle_sha256=str(r["bundle_sha256"]),
                 allowed_tools=[str(t) for t in _parse_json(r["allowed_tools_json"], [])],
+                skill_md=str(r["skill_md"]),
+                resources=[str(x) for x in _parse_json(r["resources_json"], [])],
+                has_scripts=bool(r["has_scripts"]),
+                has_hooks=bool(r["has_hooks"]),
+                trust_tier=str(r["trust_tier"]),
+                plugin_status=str(r["plugin_status"]),
+                manifest_json=dict(_parse_json(r["manifest_json"], {})),
             )
             for r in rows
         ]

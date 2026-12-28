@@ -3,6 +3,8 @@
 **Audience:** Coding Agents (Helium / Hydrogen) & Platform Engineers  
 **Purpose:** Machine-actionable schemas, RPC contracts, Redis Streams & Pub/Sub topology, Claude Code / `agentskills.io` parser rules, Helm chart blueprint, and verification gates to implement Vernier v2.0 without ambiguity.
 
+> **As-Built Reconciliation Note (Phases 1–5):** The implemented codebase uses `status="draft"` (not `"pending_approval"`) per migration `0010`, root `Dockerfile` (not `Dockerfile.core`) for Core/Worker, `/plugins/<plugin_id>/<bundle_sha256>` (not `/mnt/plugins/...`) inside `vernier-sandbox`, and `SandboxInlineFile` (zero S3 credentials in Sandbox) rather than `WorkspaceFileRef`.
+
 ---
 
 ## 1. Shared Contracts Package (`packages/vernier_contracts/`)

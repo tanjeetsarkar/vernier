@@ -7,6 +7,7 @@ import type {
   ResearchPack,
 } from '../api/reportTypes'
 import type { AuthMe } from '../api/types'
+import { SkillsCatalog } from './SkillsCatalog'
 
 const STATUS_DOT: Record<string, string> = {
   ready: 'bg-ok',
@@ -24,10 +25,13 @@ const STATUS_DOT: Record<string, string> = {
 export function ExtensionsCatalog({
   onPacksChanged,
   principal: principalProp,
+  projectId = 'prj_default',
 }: {
   onPacksChanged?: (packs: ResearchPack[]) => void
   principal?: AuthMe | null
+  projectId?: string
 }) {
+  const [tab, setTab] = useState<'extensions' | 'skills'>('extensions')
   const [catalog, setCatalog] = useState<ExtensionsCatalogResponse | null>(null)
   const [fetchedPrincipal, setFetchedPrincipal] = useState<AuthMe | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -154,6 +158,31 @@ export function ExtensionsCatalog({
 
   return (
     <div className="space-y-6 text-sm" data-testid="extensions-catalog">
+      <div className="flex flex-wrap gap-2 border-b border-border pb-2 text-xs">
+        <button
+          type="button"
+          onClick={() => setTab('extensions')}
+          className={`rounded-full px-3 py-1 font-medium ${
+            tab === 'extensions' ? 'bg-brand text-white' : 'border border-border bg-surface text-ink-muted'
+          }`}
+        >
+          Extensions &amp; Packs
+        </button>
+        <button
+          type="button"
+          data-testid="extensions-tab-skills"
+          onClick={() => setTab('skills')}
+          className={`rounded-full px-3 py-1 font-medium ${
+            tab === 'skills' ? 'bg-brand text-white' : 'border border-border bg-surface text-ink-muted'
+          }`}
+        >
+          Skills &amp; Plugins
+        </button>
+      </div>
+      {tab === 'skills' ? (
+        <SkillsCatalog projectId={projectId} principal={principal} />
+      ) : (
+        <>
       {error && (
         <p role="alert" className="rounded-[var(--radius-control)] bg-danger-soft px-3 py-2 text-xs text-danger">
           {error}
@@ -481,6 +510,8 @@ export function ExtensionsCatalog({
           })}
         </div>
       </section>
+        </>
+      )}
     </div>
   )
 }
