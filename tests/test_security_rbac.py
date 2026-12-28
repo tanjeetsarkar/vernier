@@ -44,6 +44,9 @@ async def test_local_auth_argon2_login_cookie_and_session(tmp_path: Path) -> Non
     pw_hash = hash_password("correct horse battery staple")
     settings = Settings(
         omni_data_dir=tmp_path,
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
         llm_provider="mock",
         omni_bi_auth_mode="local",
         omni_admin_username="owner",
@@ -94,6 +97,9 @@ async def test_forward_auth_rbac_matrix_and_fernet_schedule_decryption(tmp_path:
     cipher = SecretsCipher(master_key)
     settings = Settings(
         omni_data_dir=tmp_path,
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
         llm_provider="mock",
         omni_bi_auth_mode="forward_auth",
         omni_bi_master_key=SecretStr(master_key),
@@ -196,8 +202,10 @@ async def test_forward_auth_rbac_matrix_and_fernet_schedule_decryption(tmp_path:
 
 
 async def test_oidc_pkce_and_jwks_flow(tmp_path: Path) -> None:
+    from jwt.algorithms import RSAAlgorithm
+
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    public_jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(private_key.public_key()))
+    public_jwk = json.loads(RSAAlgorithm.to_jwk(private_key.public_key()))
     public_jwk["kid"] = "k1"
     public_jwk["alg"] = "RS256"
     public_jwk["use"] = "sig"
@@ -241,6 +249,9 @@ async def test_oidc_pkce_and_jwks_flow(tmp_path: Path) -> None:
 
     settings = Settings(
         omni_data_dir=tmp_path,
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
         llm_provider="mock",
         omni_bi_auth_mode="oidc",
         omni_oidc_issuer=issuer,

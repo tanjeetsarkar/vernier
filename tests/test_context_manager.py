@@ -188,8 +188,11 @@ async def test_llm_compression_path_used_for_non_mock_client(services: Services)
             *,
             temperature: float | None = None,
             response_format: dict[str, Any] | None = None,
+            tier: str = "primary",
+            max_tokens: int | None = None,
+            extra_body: dict[str, Any] | None = None,
         ) -> ChatResponse:
-            _ = (messages, tools, temperature, response_format)
+            _ = (messages, tools, temperature, response_format, tier, max_tokens, extra_body)
             self.called = True
             return ChatResponse(content="Concise LLM summary capturing Turn 1 key metrics.")
 

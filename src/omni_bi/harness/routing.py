@@ -23,7 +23,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from omni_bi.harness.events import EventBus, StepRecorder
+from omni_bi.harness.events import RunEventBus, StepRecorder
 from omni_bi.harness.intents import URL_RE, detect_intents, terms
 from omni_bi.harness.probes import DatasetMatch, probe_datasets, probe_documents, probe_web
 from omni_bi.models import (
@@ -78,7 +78,7 @@ class RoutingPlan:
 
 
 class SourceRouter:
-    def __init__(self, registry: PluginRegistry, bus: EventBus) -> None:
+    def __init__(self, registry: PluginRegistry, bus: RunEventBus) -> None:
         self.registry = registry
         self.bus = bus
 

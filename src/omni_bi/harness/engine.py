@@ -9,7 +9,6 @@ persisted after each turn so a paused run resumes exactly where it stopped.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import logging
 import time
@@ -22,7 +21,7 @@ from omni_bi.harness.auto_visualizer import (
 )
 from omni_bi.harness.context_manager import ContextManager
 from omni_bi.harness.dispatch import EVIDENCE_ID_RE, CallError, ToolDispatcher, rebuild_observed
-from omni_bi.harness.events import EventBus, StepRecorder
+from omni_bi.harness.events import RunEventBus, StepRecorder
 from omni_bi.harness.llm import LLMError, MockLLMClient, ToolCall
 from omni_bi.harness.prompts import (
     assistant_message,
@@ -59,18 +58,17 @@ from omni_bi.telemetry_usage import (
     record_usage,
     usage_scope,
 )
+from vernier_contracts.principal import canonical_args_digest
 
 log = logging.getLogger(__name__)
 
 
 def args_digest(args: dict[str, Any]) -> str:
-    return hashlib.sha256(
-        json.dumps(args, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+    return canonical_args_digest(args)
 
 
 class RunEngine:
-    def __init__(self, services: Services, bus: EventBus, reflector: Reflector) -> None:
+    def __init__(self, services: Services, bus: RunEventBus, reflector: Reflector) -> None:
         self.services = services
         self.store = services.store
         self.bus = bus

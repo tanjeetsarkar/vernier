@@ -8,13 +8,14 @@ import logging
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ValidationError
 
 from omni_bi.config import Settings
 from omni_bi.digest import with_document_comparison
+from omni_bi.harness.events import EventBus, RunEventBus
 from omni_bi.harness.llm import (
     STRUCTURED_TEMPERATURE,
     LLMClient,
@@ -33,11 +34,18 @@ from omni_bi.plugins.protocols import PluginContext
 from omni_bi.plugins.registry import PluginRegistry
 from omni_bi.project_models import DEFAULT_PROJECT_ID, ProjectNameDraft, ProjectSummary
 from omni_bi.starters import build_digests, enrich_digests
-from omni_bi.store.base import ProjectConflictError, ProjectNotFoundError
+from omni_bi.store.base import (
+    BlobStore,
+    ProjectConflictError,
+    ProjectNotFoundError,
+)
 from omni_bi.store.blob_store import LocalBlobStore
 from omni_bi.store.duckdb_store import DuckDBAnalyticsStore, ProjectAnalyticsStore
 from omni_bi.store.sqlite_store import SQLiteStore
-from omni_bi.worker.queue import SQLiteJobQueue
+from omni_bi.worker.queue import JobQueue, SQLiteJobQueue
+
+if TYPE_CHECKING:
+    from omni_bi.store.postgres_store import PostgresStore
 
 log = logging.getLogger(__name__)
 _NAME_STOPWORDS = frozenset(
@@ -128,17 +136,18 @@ class WebPolicy:
 @dataclass
 class Services:
     settings: Settings
-    store: SQLiteStore
+    store: SQLiteStore | PostgresStore
     analytics: DuckDBAnalyticsStore
-    blobs: LocalBlobStore
+    blobs: BlobStore
     llm: LLMClient
     fetcher: SafeFetcher
     acquisition: AcquisitionPipeline
     search: SearchProvider | None
     registry: PluginRegistry
-    job_queue: SQLiteJobQueue
+    job_queue: JobQueue
     extras: dict[str, Any] = field(default_factory=dict[str, Any])
     search_providers: tuple[SearchProvider, ...] = ()
+    bus: RunEventBus | None = None
     _dataset_ingest_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
 
     def context(
@@ -300,6 +309,8 @@ class Services:
         return response
 
     async def close(self) -> None:
+        if self.bus is not None and hasattr(self.bus, "close"):
+            await self.bus.close()  # pyright: ignore[reportAttributeAccessIssue]
         await self.acquisition.close()
         await self.job_queue.close()
         await self.store.close()
@@ -403,19 +414,91 @@ async def build_services(
         settings.omni_contact_user_agent,
         browser_enabled=settings.omni_playwright_fallback,
     )
-    store = SQLiteStore(settings.sqlite_path, embedding_dim=settings.embedding_dim)
+    store: SQLiteStore | PostgresStore
+    if settings.store_backend == "postgres":
+        if settings.omni_database_url is None:
+            raise ValueError("STORE_BACKEND=postgres requires OMNI_DATABASE_URL")
+        from omni_bi.store.postgres_store import PostgresStore
+
+        store = await PostgresStore.create(
+            settings.omni_database_url.get_secret_value(),
+            embedding_dim=settings.embedding_dim,
+            min_size=settings.pg_pool_min_size,
+            max_size=settings.pg_pool_max_size,
+        )
+    else:
+        store = SQLiteStore(settings.sqlite_path, embedding_dim=settings.embedding_dim)
+
+    blobs: BlobStore
+    s3_store: Any = None
+    if settings.blob_backend == "s3":
+        from omni_bi.store.s3_blob_store import S3BlobStore
+
+        s3_store = S3BlobStore(
+            bucket=settings.s3_bucket,
+            cache_dir=settings.data_dir / "s3_cache",
+            endpoint_url=settings.s3_endpoint_url,
+            access_key=(
+                settings.s3_access_key.get_secret_value()
+                if settings.s3_access_key is not None
+                else None
+            ),
+            secret_key=(
+                settings.s3_secret_key.get_secret_value()
+                if settings.s3_secret_key is not None
+                else None
+            ),
+            region=settings.s3_region,
+            use_path_style=settings.s3_use_path_style,
+            auto_create_bucket=settings.s3_auto_create_bucket,
+        )
+        blobs = s3_store
+    else:
+        blobs = LocalBlobStore(settings.blob_dir)
+
+    bus: RunEventBus
+    if settings.bus_backend == "redis":
+        if settings.redis_url is None:
+            raise ValueError("BUS_BACKEND=redis requires REDIS_URL")
+        import redis.asyncio as aioredis
+
+        from omni_bi.store.redis_bus import RedisEventBus
+
+        redis_client = aioredis.from_url(settings.redis_url.get_secret_value())
+        redis_bus = RedisEventBus(
+            store, redis_client, stream_maxlen=settings.redis_stream_maxlen
+        )
+        await redis_bus.initialize()
+        bus = redis_bus
+    else:
+        bus = EventBus(store)
+
+    job_queue: JobQueue
+    if settings.store_backend == "postgres":
+        from omni_bi.worker.postgres_queue import PostgresJobQueue
+
+        pg_store = cast("PostgresStore", store)
+        job_queue = PostgresJobQueue(pg_store.pool, owns_pool=False)
+    else:
+        job_queue = SQLiteJobQueue(settings.sqlite_path)
+
     return Services(
         settings=settings,
         store=store,
         analytics=DuckDBAnalyticsStore(
-            settings.duckdb_path, silver_dir=settings.silver_dir, metadata=store
+            settings.duckdb_path,
+            silver_dir=settings.silver_dir,
+            silver_cache_dir=settings.silver_cache_dir,
+            s3_store=s3_store,
+            metadata=store,
         ),
-        blobs=LocalBlobStore(settings.blob_dir),
+        blobs=blobs,
         llm=llm,
         fetcher=fetcher,
         acquisition=acquisition,
         search=search if search is not None else build_search(settings, acquisition),
         search_providers=search_providers,
         registry=registry,
-        job_queue=SQLiteJobQueue(settings.sqlite_path),
+        job_queue=job_queue,
+        bus=bus,
     )

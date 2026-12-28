@@ -24,7 +24,15 @@ def upgrade() -> None:
     cols = {c["name"] for c in sa.inspect(bind).get_columns("runs")}
     if "budget_json" in cols:
         op.execute(sa.text("ALTER TABLE runs DROP COLUMN budget_json"))
-    op.execute(sa.text("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '8')"))
+    if bind.dialect.name == "postgresql":
+        op.execute(
+            sa.text(
+                "INSERT INTO meta(key, value) VALUES ('schema_version', '8') "
+                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
+            )
+        )
+    else:
+        op.execute(sa.text("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '8')"))
 
 
 def downgrade() -> None:
@@ -32,4 +40,12 @@ def downgrade() -> None:
     cols = {c["name"] for c in sa.inspect(bind).get_columns("runs")}
     if "budget_json" not in cols:
         op.execute(sa.text("ALTER TABLE runs ADD COLUMN budget_json TEXT NOT NULL DEFAULT '{}'"))
-    op.execute(sa.text("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '7')"))
+    if bind.dialect.name == "postgresql":
+        op.execute(
+            sa.text(
+                "INSERT INTO meta(key, value) VALUES ('schema_version', '7') "
+                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
+            )
+        )
+    else:
+        op.execute(sa.text("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '7')"))

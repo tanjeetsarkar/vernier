@@ -75,31 +75,70 @@ async def extract_triples_from_text(
         {"role": "system", "content": system},
         {"role": "user", "content": snippet},
     ]
-    try:
-        started = time.monotonic()
-        response = await chat_with_options(
-            llm,
-            messages,
-            [],
-            temperature=0.0,
-            response_format={"type": "json_object"},
-            tier="fast",
-        )
-        fast_model = getattr(llm, "fast_model", None) or llm.model
-        await record_scoped_llm_usage(
-            model=str(fast_model),
-            tier="fast",
-            prompt_tokens=response.prompt_tokens,
-            completion_tokens=response.completion_tokens,
-            latency_ms=int((time.monotonic() - started) * 1000),
-            metadata={"purpose": "ontology_extract"},
-        )
-        if not response.content:
+    fast_model = str(getattr(llm, "fast_model", None) or llm.model)
+    parsed: object = None
+    max_attempts = 2
+    for attempt in range(1, max_attempts + 1):
+        try:
+            started = time.monotonic()
+            response = await chat_with_options(
+                llm,
+                messages,
+                [],
+                temperature=0.0,
+                response_format={"type": "json_object"},
+                tier="fast",
+                max_tokens=1200,
+                extra_body={"reasoning": {"enabled": False}},
+            )
+            latency_ms = int((time.monotonic() - started) * 1000)
+            await record_scoped_llm_usage(
+                model=fast_model,
+                tier="fast",
+                prompt_tokens=response.prompt_tokens,
+                completion_tokens=response.completion_tokens,
+                latency_ms=latency_ms,
+                metadata={"purpose": "ontology_extract", "attempt": attempt},
+            )
+            if not response.content:
+                log.warning(
+                    "ontology extraction returned empty content (model=%s, completion_tokens=%d, latency_ms=%d, attempt=%d/%d)",
+                    fast_model,
+                    response.completion_tokens,
+                    latency_ms,
+                    attempt,
+                    max_attempts,
+                )
+                continue
+            extracted = extract_json_object(response.content)
+            parsed = json.loads(extracted)
+            if isinstance(parsed, dict) and isinstance(parsed.get("triples"), list):
+                break
+            log.warning(
+                "ontology extraction returned JSON without triples list (model=%s, attempt=%d/%d)",
+                fast_model,
+                attempt,
+                max_attempts,
+            )
+            parsed = None
+        except json.JSONDecodeError as exc:
+            log.warning(
+                "ontology extraction returned invalid JSON (%s, model=%s, attempt=%d/%d)",
+                exc,
+                fast_model,
+                attempt,
+                max_attempts,
+            )
+            parsed = None
+        except Exception as exc:
+            log.warning(
+                "ontology triple extraction failed (%s: %s, attempt=%d/%d)",
+                type(exc).__name__,
+                exc,
+                attempt,
+                max_attempts,
+            )
             return []
-        parsed = json.loads(extract_json_object(response.content))
-    except Exception as exc:
-        log.debug("ontology triple extraction failed (%s)", type(exc).__name__)
-        return []
 
     raw_triples = parsed.get("triples") if isinstance(parsed, dict) else None
     if not isinstance(raw_triples, list):
@@ -127,6 +166,7 @@ async def extract_triples_from_text(
                 quote=str(item.get("quote") or "").strip()[:MAX_QUOTE_CHARS],
             )
         )
+    log.info("ontology extraction produced %d triple(s) (model=%s)", len(out), fast_model)
     return out
 
 

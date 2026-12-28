@@ -138,6 +138,43 @@ describe('timeline reducer', () => {
       changedBlockIds: ['exec_summary', 'followup_v2'],
     })
   })
+
+  it('closes orphaned running steps on terminal events so status never stays stuck', () => {
+    const running = reduceEvent(emptyRun(), {
+      seq: 1,
+      run_id: 'run_stuck',
+      event_type: 'step_started',
+      created_at: '2026-12-28T00:00:00Z',
+      payload: {
+        step_id: 'stp_synth',
+        kind: 'synthesis',
+        label: 'Verifying evidence and finalizing answer',
+      },
+    })
+    expect(liveStatusLabel(running)).toBe('Verifying evidence and finalizing answer')
+
+    const completed = reduceEvent(running, {
+      seq: 2,
+      run_id: 'run_stuck',
+      event_type: 'run_completed',
+      created_at: '2026-12-28T00:00:05Z',
+      payload: { final_answer: 'Done.', citations: [], unverified_ids: [] },
+    })
+    expect(activeStep(completed)).toBeNull()
+    expect(liveStatusLabel(completed)).toBe('Complete')
+    const synthStep = completed.items.find((i) => i.type === 'step' && i.id === 'stp_synth')
+    expect(synthStep?.type === 'step' && synthStep.status).toBe('ok')
+
+    const failed = reduceEvent(running, {
+      seq: 2,
+      run_id: 'run_stuck',
+      event_type: 'run_failed',
+      created_at: '2026-12-28T00:00:05Z',
+      payload: { error: 'budget_exceeded: per-run max_tokens reached' },
+    })
+    expect(activeStep(failed)).toBeNull()
+    expect(liveStatusLabel(failed)).toBe('Run failed')
+  })
 })
 
 describe('SSE parsing', () => {

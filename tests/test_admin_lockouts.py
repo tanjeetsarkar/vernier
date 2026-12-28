@@ -23,6 +23,9 @@ runner = CliRunner()
 async def test_auth_me_capabilities_and_extensions_lockouts(tmp_path: Path) -> None:
     settings = Settings(
         omni_data_dir=tmp_path,
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
         llm_provider="mock",
         omni_bi_auth_mode="forward_auth",
         mcp_enabled=True,
@@ -140,6 +143,9 @@ async def test_auth_me_capabilities_and_extensions_lockouts(tmp_path: Path) -> N
 async def test_local_users_login_and_audit(tmp_path: Path) -> None:
     settings = Settings(
         omni_data_dir=tmp_path,
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
         llm_provider="mock",
         omni_bi_auth_mode="local",
         omni_session_secret="local-test-secret",  # type: ignore[arg-type]
@@ -182,6 +188,9 @@ async def test_local_users_login_and_audit(tmp_path: Path) -> None:
 def test_cli_admin_commands_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OMNI_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setenv("STORE_BACKEND", "sqlite")
+    monkeypatch.setenv("BLOB_BACKEND", "local")
+    monkeypatch.setenv("BUS_BACKEND", "memory")
 
     # create-user via --password-stdin
     res_create = runner.invoke(

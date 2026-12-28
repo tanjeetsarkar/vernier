@@ -20,12 +20,13 @@
 
 ## 1. Quick start
 
-### Option A — Docker Compose (recommended)
-Runs database migrations, the isolated background worker (`vernier-worker`), and the API + UI (`vernier-api`) with zero local Python or Node setup:
+### Docker Compose (default v2.0 runtime)
+Vernier runs via **Docker Compose / Kubernetes** backed by **PostgreSQL 17 (`pgvector`)**, **Redis** (Streams + Pub/Sub), and **MinIO / S3**—no local `uv run omni-bi serve` or SQLite database is needed:
 
 ```bash
-cp .env.example .env                    # set LLM_* values (or keep local Ollama)
-docker compose up -d --build            # open http://127.0.0.1:8000
+cp .env.example .env                    # set LLM_* and INTERNAL_JWT_SECRET (>= 32 chars)
+docker compose up -d --build            # starts postgres, redis, minio, migrate, worker, api
+# open http://127.0.0.1:8000
 ```
 
 Enable optional services with Compose profiles:
@@ -34,25 +35,14 @@ Enable optional services with Compose profiles:
 docker compose --profile search up -d                        # SearXNG web search
 docker compose --profile docs up -d                          # Docling Serve PDF/DOCX parser
 docker compose --profile actions up -d                       # n8n workflow automation (:5678)
-docker compose --profile team up -d                          # PostgreSQL + pgvector
-docker compose --profile search --profile docs --profile actions --profile team up -d
+docker compose --profile search --profile docs --profile actions up -d
 ```
 
-### Option B — Local (`uv`)
-Requires Python 3.12+, [uv](https://docs.astral.sh/uv/), and Node 20+ (to build the UI):
+For PostgreSQL database backups in v2.0, use `pg_dump` (or managed cloud PITR snapshots) alongside S3/MinIO bucket versioning; `omni-bi backup` archives local artifacts and writes its audit event directly to PostgreSQL when `STORE_BACKEND=postgres`. All CLI commands (`omni-bi doctor`, `omni-bi worker`, `omni-bi admin *`) run inside the container against PostgreSQL:
 
 ```bash
-cp .env.example .env
-ollama pull qwen2.5:3b && ollama pull nomic-embed-text
-uv sync
-(cd web && npm install && npm run build)
-uv run omni-bi serve                    # http://127.0.0.1:8000
-```
-
-In a second terminal, run the background worker if you use async syncs (`/v1/pipelines/*/sync`), DLQ replay, or recurring watches:
-
-```bash
-uv run omni-bi worker
+docker compose exec vernier-api omni-bi doctor
+docker compose exec vernier-api omni-bi admin export-audit --out /data/audit.jsonl
 ```
 
 ### Use OpenRouter
@@ -226,6 +216,180 @@ Click the **plug icon** (`Extensions & Packs`) in the top-right header bar to op
 
 ![Extensions & Research Packs catalog](images/extensions-catalog.png)
 
+### Install and enable Claude Code or agentskills.io skills
+
+In addition to built-in Python plugins and Research Packs, Vernier supports installing **Claude Code plugins** (`.claude-plugin/plugin.json`) and **`agentskills.io` / Hermes skills** (`SKILL.md`) at runtime over HTTP with **zero pod restarts**.
+
+> **UI status:** Installing and approving runtime plugins currently uses the REST API (`curl` or interactive Swagger UI at `http://127.0.0.1:8000/docs`). Unifying runtime skills into the Extensions Catalog drawer is planned for Phase 5.
+
+#### 1. Supported package formats
+
+| Format | Detection marker | Supported contents |
+| :--- | :--- | :--- |
+| **Claude Code plugin** | `.claude-plugin/plugin.json` | `name`, `displayName`, `version`, `description`, `skills/*/SKILL.md`, `commands/*.md`, `agents/*.md`, `hooks/hooks.json`, `.mcp.json`, `scripts/*`, `references/*`, `assets/*`. |
+| **`agentskills.io` / Hermes skill** | `SKILL.md` at root or `skills/<name>/SKILL.md` | YAML frontmatter (`name`, `description`, optional `allowed-tools` as list or space/comma string) + Markdown instructions + optional `references/`, `assets/`, `scripts/`. |
+
+GitHub-style archives with a single wrapping top-level folder (such as `repo-main/`) are stripped automatically. Accepted archive formats are `.zip`, `.tar.gz`, and `.tgz`.
+
+Example minimal layout for a Claude Code plugin with a sandboxed script:
+
+```text
+expense-reports/
+├── .claude-plugin/
+│   └── plugin.json              # {"name": "expense-reports", "version": "1.0.0", "description": "..."}
+├── skills/
+│   └── file-expense/
+│       ├── SKILL.md             # YAML frontmatter (name, description, allowed-tools) + instructions
+│       ├── references/policy.md # Read via read_skill_file (<= 100 KB)
+│       └── scripts/total.py     # Executed in vernier-sandbox (Tier B)
+├── commands/audit.md            # Exposed as /expense-reports:audit in GET /v1/skills/commands
+└── agents/reviewer.md           # Callable via delegate_subagent (max_depth=1)
+```
+
+#### 2. Trust tiers & approval policy
+
+Vernier scans every uploaded or fetched bundle automatically and assigns one of three trust tiers:
+
+| Trust tier | Trigger condition | Default status | Who can approve | Where it runs |
+| :--- | :--- | :--- | :--- | :--- |
+| `tier_a_declarative` | Only declarative files (`.md`, `.txt`, `.json`, `.yaml`, `.yml`, `.csv`, images) — no scripts, hooks, or `.mcp.json` | `draft` *(auto-activates only if `auto_enable=true` and `PLUGIN_ALLOW_AUTO_ACTIVATE_TIER_A=true`)* | `approver` or `admin` (`admin` if `scope=global`) | In-memory L0–L2 progressive disclosure inside `vernier-harness` |
+| `tier_b_sandbox` | Contains `scripts/`, executable file bits, script extensions (`.py`, `.sh`, `.bash`, `.js`, `.mjs`, `.cjs`, `.ts`, `.ps1`, `.rb`), `hooks/hooks.json` entries, or unknown file extensions | `draft` | **`admin` only** | Isolated `vernier-sandbox` container (Python 3.12 + Node 22 + bash, read-only rootfs, zero secrets, no network egress) |
+| `tier_c_mcp` | Contains `.mcp.json` | `draft` | **`admin` only** | Inventoried in `manifest_json` (HTTP/SSE URLs are SSRF-checked with warnings; stdio commands are flagged and not executed automatically) |
+
+#### 3. Authenticate
+
+If auth is enabled (`OMNI_AUTH_MODE=local` with password/required auth, `forward_auth`, or `oidc`), pass either your `OMNI_API_KEY` header or a logged-in session cookie jar:
+
+```bash
+export VERNIER_URL="http://127.0.0.1:8000"
+
+# Option A: API key (maps to admin when OMNI_API_KEY is configured)
+export AUTH_FLAG="-H X-API-Key:$OMNI_API_KEY"
+
+# Option B: Local login session cookie (replace credentials)
+curl -sS -c /tmp/vernier.cookies -X POST "$VERNIER_URL/v1/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{"email":"admin@example.com","password":"YOUR_PASSWORD"}'
+export AUTH_FLAG="-b /tmp/vernier.cookies"
+```
+
+#### 4. Install a plugin or skill
+
+Requires `analyst` or higher for `scope=project` (default), or `admin` for `scope=global`.
+
+**Option A — Upload a local `.zip` (or `.tar.gz`/`.tgz`) bundle:**
+
+```bash
+curl -sS -X POST "$VERNIER_URL/v1/plugins/install" $AUTH_FLAG \
+  -F "file=@./expense-reports.zip" \
+  -F "scope=project" \
+  -F "project_id=prj_default" \
+  -F "auto_enable=false" | jq .
+```
+
+**Option B — Install from a GitHub repo slug or allowlisted HTTPS archive URL:**
+
+Vernier fetches archives over SSRF-hardened HTTPS (it never runs `git clone`). Only hosts listed in `PLUGIN_GITHUB_ALLOWLIST` (default: `github.com`) are permitted.
+
+```bash
+curl -sS -X POST "$VERNIER_URL/v1/plugins/install" $AUTH_FLAG \
+  -H "Content-Type: application/json" \
+  -d '{
+    "source_type": "git",
+    "url_or_slug": "owner/repo",
+    "ref": "main",
+    "scope": "project",
+    "project_id": "prj_default",
+    "auto_enable": false
+  }' | jq .
+```
+
+`source_type` accepts `"git"`, `"zip"`, `"hub"`, or `"agentskills"`. The response (`201 Created`) returns `plugin` (with `plugin_id`, `active_version`, `active_sha256`, `trust_tier`, `status`), `skills` (with `skill_id` formatted as `<plugin_id>:<skill_name>`), `warnings`, and `bundle_uri`.
+
+> **Opt-in auto-activation for declarative Tier A skills:** Set `PLUGIN_ALLOW_AUTO_ACTIVATE_TIER_A=true` in `.env` (and pass `auto_enable=true`) if you want declarative-only skills to become `active` immediately on install. Tier B and Tier C plugins **always** land in `draft` until explicitly approved by an `admin`.
+
+#### 5. Approve & enable (zero restarts)
+
+Approve a `draft` plugin to activate it and broadcast a live reload event over Redis Pub/Sub (`vernier:control:plugins:reloaded`):
+
+```bash
+curl -sS -X POST "$VERNIER_URL/v1/plugins/expense-reports/approve" $AUTH_FLAG | jq .
+```
+
+Verify all `vernier-harness` replicas picked up the new bundle hash without restarting:
+
+```bash
+docker compose logs --tail=20 vernier-harness | grep "plugin.reloaded"
+```
+
+#### 6. Inspect installed plugins, skills, and commands
+
+```bash
+# List installed v2 plugins (separate from GET /v1/plugins which lists built-in Python plugins)
+curl -sS "$VERNIER_URL/v1/plugins/installed?project_id=prj_default" $AUTH_FLAG | jq .
+
+# Get full manifest, trust tier, and version_history for one plugin
+curl -sS "$VERNIER_URL/v1/plugins/installed/expense-reports?project_id=prj_default" $AUTH_FLAG | jq .
+
+# List active skills (filter optionally by ?status=draft|active|deprecated or ?plugin_id=...)
+curl -sS "$VERNIER_URL/v1/skills?project_id=prj_default&status=active" $AUTH_FLAG | jq .
+
+# List slash-command templates parsed from active plugins' commands/*.md
+curl -sS "$VERNIER_URL/v1/skills/commands?project_id=prj_default" $AUTH_FLAG | jq .
+
+# Read one skill's full SKILL.md and resource inventory
+curl -sS "$VERNIER_URL/v1/skills/expense-reports:file-expense?project_id=prj_default" $AUTH_FLAG | jq .
+```
+
+#### 7. Upgrade, roll back, or disable
+
+- **Upgrade:** Re-run `POST /v1/plugins/install` with a new archive for the same plugin name. Previous hashes stay in `manifest.raw_manifest.version_history` (up to 20 versions) and immutable `.tar.gz` bundles remain in `S3BlobStore` / `data/plugin_bundles/`. Re-approve to activate the new version.
+- **Roll back to a prior bundle hash:**
+  ```bash
+  curl -sS -X POST "$VERNIER_URL/v1/plugins/expense-reports/rollback" $AUTH_FLAG \
+    -H "Content-Type: application/json" \
+    -d '{"bundle_sha256": "<64-char-hex-from-version-history>"}' | jq .
+  ```
+  Requires `admin` for `tier_b_sandbox`, `tier_c_mcp`, or `global` scope (`approver`+ for project-scoped `tier_a_declarative`).
+- **Disable or delete:**
+  ```bash
+  curl -sS -X POST "$VERNIER_URL/v1/plugins/expense-reports/disable" $AUTH_FLAG | jq .
+  curl -sS -X DELETE "$VERNIER_URL/v1/plugins/installed/expense-reports" $AUTH_FLAG -i
+  ```
+  Disabling marks the plugin `disabled` and its skills `deprecated`; deleting removes the plugin and its skills permanently (requiring `approver` for project Tier A or `admin` for Tier B/C/global). Both record audit events and broadcast hot-reload immediately.
+- **Non-clobbering upgrades & diffs:** Uploading a new version of an already-`active` plugin stages it under `pending_upgrade` so the live version keeps serving until an approver/admin reviews `GET /v1/plugins/installed/<plugin_id>/diff` and calls `/approve`.
+- **Lifecycle hooks:** Active Tier B plugins may define `SessionStart`, `PreToolUse`, `PostToolUse`, and `Stop` hooks in `hooks/hooks.json`; all run inside `vernier-sandbox`.
+
+### Bulk Batches & Self-Learning Skills (v2.0 Phase 5)
+
+- **Unified Skills Catalog:** Open **Extensions → Skills & Plugins** to browse built-in domain skills (projected from Research Packs), manage installed plugins, install `.zip` or GitHub bundles, or switch to **Drafts & Learning** to inspect unified Markdown diffs and promote learned `SKILL.md` drafts (also surfaced inside **System Learning**).
+- **Bulk orchestration (`POST /v1/batches`):** Submit 1–500 `bulk_research`, `bulk_ingest`, or `bulk_transform` items with an `idempotency_key`, `max_in_flight`, and `max_retries`:
+  ```bash
+  curl -sS -X POST "$VERNIER_URL/v1/batches?project_id=prj_default" $AUTH_FLAG \
+    -H "Content-Type: application/json" \
+    -d '{"job_type":"bulk_research","idempotency_key":"sweep-q4","max_in_flight":5,"max_retries":3,"items":[{"prompt":"Summarize vendor A"},{"prompt":"Summarize vendor B"}]}' | jq .
+  ```
+  Monitor via `GET /v1/batches/{batch_id}?project_id=prj_default` or cancel queued items via `POST /v1/batches/{batch_id}/cancel`. Poison-pill items are quarantined to `vernier:jobs:dlq` (`status: "dlq"`) without aborting sibling items (`batch.status: "partial_failed"`).
+- **Self-learning governance:** The Hermes Reflector watches only structured run metadata (SQL error recoveries, 3x recurring tool sequences, and explicit reviewer feedback) — never raw web HTML or documents — and always saves proposals as `status: "draft"`. Nothing activates until an `approver` or `admin` approves it.
+
+#### 8. How skills behave during runs
+
+- **Progressive disclosure:** Active skills appear in the Level-0 catalog of `vernier-harness`. The agent loads full instructions with `load_skill`, reads `references/` or `assets/` (≤ 100 KB, symlinks blocked) with `read_skill_file`, runs Tier B scripts with `run_skill_script`, and calls `agents/*.md` templates with `delegate_subagent` (`max_depth=1`).
+- **Path variables inside `SKILL.md` and scripts:** `${CLAUDE_PLUGIN_ROOT}` resolves to `/plugins/<plugin_id>/<bundle_sha256>` (mounted read-only) and `${CLAUDE_SKILL_DIR}` resolves to `/plugins/<plugin_id>/<bundle_sha256>/<skill_rel_dir>`. Inside `vernier-sandbox`, scripts receive an ephemeral `WORKSPACE_DIR` (`cwd` / `HOME`) with `out/` collected for artifacts.
+- **Least-privilege tool intersection:** A skill's `allowed-tools` strictly intersects with caller capabilities and any already-loaded skills — loading a skill can **narrow** available tools, never widen them.
+- **Deterministic run pinning:** Runs pin `{plugin_id: bundle_sha256}` at `INIT`, so upgrading a plugin mid-flight never breaks active runs; new runs pick up the updated version immediately.
+- **Audit trail:** Every `plugin.installed`, `plugin.approved`, `plugin.disabled`, and `plugin.rolled_back` event is appended to `audit_events`.
+
+#### 9. Common errors & troubleshooting
+
+| Symptom / Status | Cause | Fix |
+| :--- | :--- | :--- |
+| `400` `path traversal` / `symlink` / `zip bomb` | Bundle contains `..`, absolute paths, symlinks, or exceeds size limits (`PLUGIN_MAX_BUNDLE_BYTES` / `PLUGIN_MAX_EXTRACTED_BYTES`). | Repackage without symlinks or extraneous files and keep bundles ≤ 50 MB compressed / 150 MB extracted. |
+| `400` `host ... is not in PLUGIN_GITHUB_ALLOWLIST` or `blocked remote plugin URL` | Remote URL host is not allowlisted, uses `http://`, or resolves to a private/metadata IP. | Upload a `.zip` directly or add the trusted HTTPS host to `PLUGIN_GITHUB_ALLOWLIST`. |
+| `403` on `/approve` or `/rollback` | Caller is not `admin` for `tier_b_sandbox`, `tier_c_mcp`, or `scope=global`. | Approve/roll back using an `admin` account or `OMNI_API_KEY`. |
+| Skill installed, not used by agent | Plugin is still in `draft` status, scoped to a different `project_id`, or `vernier-harness` is not running. | Confirm `status == "active"` via `GET /v1/plugins/installed`, verify `project_id`, and check `docker compose logs vernier-harness`. |
+| `script execution denied` | Tried to run a script from a `tier_a_declarative` or `draft` plugin. | Approve the Tier B plugin as `admin`; confirm `trust_tier == "tier_b_sandbox"` and `status == "active"`. |
+
 ---
 
 ## 7. Integrate external services
@@ -363,6 +527,8 @@ uv run omni-bi ingest dlt_connector --params '{
 | **Intelligence** | View reports, ontology, datasets, export MD/HTML, view project budget pill | Yes | Yes | Yes | Yes |
 | **Research & Data** | Ask queries, run multi-facet research, upload files, add URL/RSS sources | No | Yes | Yes | Yes |
 | **Research Packs** | Toggle or create project Research Packs *(configurable via `config/access.yaml`)* | No | Yes | Yes | Yes |
+| **Runtime Plugins & Skills** | Install (`project` scope) / view plugins & skills (`POST /v1/plugins/install`, `GET /v1/skills*`) | View only | Yes | Yes | Yes |
+| **Plugin Governance** | Approve/roll back `tier_a_declarative` (`approver`+); install `global` scope or approve/roll back `tier_b_sandbox` / `tier_c_mcp` (**`admin` only**) | No | No | Tier A / disable | **Yes (all tiers & global)** |
 | **Actions (HITL)** | Approve or reject pending `ApprovalCard` actions, review adaptations, record outcomes | No | No | **Yes** | **Yes** |
 | **LLM & Budgets** | View active LLM model info, update workspace settings, set token caps | No | No | No | **Admin only** |
 | **Connectors & MCP** | Test/configure MCP servers (`allow_analyst_mcp_servers: false` by default), view env hints, manage encrypted secrets | No | No | No | **Admin only** |
@@ -581,6 +747,33 @@ Vernier uses a **3-layer modular configuration** (precedence: process env > `.en
 | `OMNI_OIDC_ISSUER` / `OMNI_OIDC_CLIENT_ID` | *(unset)* | OIDC issuer URL and client ID. |
 | `OMNI_OIDC_CLIENT_SECRET` / `OMNI_OIDC_REDIRECT_URI` | *(unset)* | Optional OIDC client secret and callback URL. |
 | `OMNI_OIDC_ADMIN_GROUPS` / `OMNI_OIDC_APPROVER_GROUPS` / `OMNI_OIDC_ANALYST_GROUPS` | *(empty)* | Comma-separated group-to-role mappings. |
+| `STORE_BACKEND` / `BLOB_BACKEND` / `BUS_BACKEND` | `postgres` / `s3` / `redis` | v2.0 Docker/K8s defaults (`sqlite` / `local` / `memory` retained for offline unit tests only). |
+| `OMNI_DATABASE_URL` | *(unset)* | PostgreSQL 17 + `pgvector` DSN (`DATABASE_URL` accepted as alias). |
+| `PG_POOL_MIN_SIZE` / `PG_POOL_MAX_SIZE` | `2` / `10` | `asyncpg` connection pool bounds. |
+| `REDIS_URL` | *(unset)* | Redis URL for Pub/Sub SSE fan-out and Streams queues. |
+| `REDIS_STREAM_MAXLEN` / `REDIS_CLAIM_IDLE_MS` | `50000` / `120000` | Approximate stream retention cap and `XAUTOCLAIM` idle threshold (ms). |
+| `S3_ENDPOINT_URL` / `S3_BUCKET` / `S3_REGION` | *(unset)* / `vernier` / `us-east-1` | S3 / MinIO endpoint, bucket, and region. |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | *(unset)* | S3 / MinIO credentials. |
+| `S3_USE_PATH_STYLE` / `S3_AUTO_CREATE_BUCKET` | `true` / `true` | Path-style addressing (MinIO) and bucket auto-creation. |
+| `INTERNAL_JWT_SECRET` | *(unset)* | Required (`>= 32` chars) HS256 signing key for `X-Vernier-Principal` JWTs on `/internal/v1/*`. Fails closed (`503`) when unset. |
+| `INTERNAL_JWT_TTL_SECONDS` | `900` | Lifetime (seconds, 60–3600) of minted internal principal JWTs (refreshed via `POST /internal/v1/auth/refresh`). |
+| `INTERNAL_SERVICE_TOKEN` | *(unset)* | Optional shared token required in `X-Vernier-Service-Auth` alongside the JWT on `/internal/v1/*`, and **mandatory** for `POST /internal/v1/auth/reissue` (`503` when unset). |
+| `INTERNAL_RPC_ENABLED` | `true` | Master toggle for Core's `/internal/v1/*` gateway (returns `503` when `false`). |
+| `HARNESS_MODE` | `inprocess` *(Compose: `remote`)* | Run agent loops inside `vernier-api` (`inprocess`, used by offline unit tests) or dispatch via Redis Streams to standalone `vernier-harness` (`remote`, default in `compose.yaml`). |
+| `PLUGIN_MAX_BUNDLE_BYTES` | `50000000` | Maximum compressed size (bytes) accepted by `POST /v1/plugins/install`. |
+| `PLUGIN_MAX_EXTRACTED_BYTES` | `150000000` | Maximum total uncompressed bundle size (zip-bomb guard). |
+| `PLUGIN_ALLOW_AUTO_ACTIVATE_TIER_A` | `false` | When `true`, allows `auto_enable=true` to activate declarative Tier A plugins immediately; Tier B/C always require `admin` approval. |
+| `PLUGIN_GITHUB_ALLOWLIST` | `github.com` | Comma-separated HTTPS hostnames allowed for remote plugin archive installs. |
+| `SANDBOX_URL` | *(unset; Compose: `http://vernier-sandbox:8090`)* | Internal URL of the zero-secret `vernier-sandbox` warm pool. |
+
+### Internal Service RPC (`/internal/v1/*`) — Operator Notes
+
+In v2.0, `vernier-core` mounts the internal RPC gateway on port `8000` under `/internal/v1/*` (Phase 6 Helm templates can optionally isolate it onto a dedicated internal port `8081`). **Never expose `/internal/v1/*` through a public Ingress or reverse proxy.**
+
+- **Fail-closed auth**: All 10 routes require a valid HS256 `X-Vernier-Principal` JWT signed with `INTERNAL_JWT_SECRET` (`>= 32` chars) plus optional `X-Vernier-Service-Auth` (`INTERNAL_SERVICE_TOKEN`). If the secret is unset or `INTERNAL_RPC_ENABLED=false`, every route returns `503`.
+- **Routes (10 total)**: `GET /internal/v1/tools` (schema discovery so Harness never imports `omni_bi`), `POST /internal/v1/tools/execute`, `POST /internal/v1/actions/execute` (requires approved `approval_id`, constant-time SHA-256 `args_digest`, and atomic CAS replay guard), `POST /internal/v1/runs/{run_id}/commit` (with mandatory `ViewSpec` fallback and Core-side ontology extraction capped at `30s` when `ontology_triples` is omitted), `GET /internal/v1/projects/{project_id}/intel`, `POST /internal/v1/auth/refresh`, `POST /internal/v1/auth/reissue` (service-token-guarded delegated reissue for expired tokens after crash/`XAUTOCLAIM`, `<= 24h` age + active run check), `POST /internal/v1/approvals`, `GET /internal/v1/approvals/{approval_id}`, and `POST /internal/v1/audit/events`.
+- **Standalone Harness (`vernier-harness`)**: Runs from slim `Dockerfile.harness` (no DuckDB/Pandera/PyArrow, no `OMNI_BI_MASTER_KEY`, no `INTERNAL_JWT_SECRET`, no S3 credentials). Set both `INTERNAL_JWT_SECRET` and `INTERNAL_SERVICE_TOKEN` (`>= 32` chars) in `.env` before running `docker compose up -d --build`. `research.max_steps` (`1–100`, default `12`), `research.max_tool_calls` (`1–1000`, default `24`), and `research.max_facets` (`1–25`, default `5`) are read live from `config/agents.yaml`.
+- **Zero-trust scoping**: `project_id`, `sub`, `role`, and `capabilities` are always derived from the verified JWT—never from request bodies—and `web_enabled` is recomputed server-side.
 
 ### Troubleshooting
 
@@ -593,3 +786,6 @@ Vernier uses a **3-layer modular configuration** (precedence: process env > `.en
 | OpenRouter + local Ollama embeddings | Keep `LLM_PROVIDER=openrouter` and set `EMBEDDING_BASE_URL=http://localhost:11434/v1`, `EMBEDDING_MODEL=nomic-embed-text`, `EMBEDDING_DIM=768`. |
 | `webhook` / `trigger_workflow` / `notify` unavailable | Set `WEBHOOK_URL`, `WORKFLOW_WEBHOOK_URL`, or `APPRISE_URLS` in `.env` and restart. |
 | `docker compose` can't reach host Ollama | Keep `EMBEDDING_BASE_URL` / `LLM_BASE_URL` for local runs, and set `DOCKER_EMBEDDING_BASE_URL=http://host.docker.internal:11434/v1` in `.env` (`compose.yaml` already maps `host.docker.internal:host-gateway`). For chat on host Ollama, set `LLM_BASE_URL=http://host.docker.internal:11434/v1`. |
+| `llm_error: NotFoundError (HTTP 404)` with `openrouter/free` | `openrouter/free` rotates across ephemeral free backends that can fail mid-run or loop tools. `vernier-harness` retries transient upstream `404`s (up to 2 times), strips unsupported `temperature`, and surfaces provider `metadata.raw`; pin `LLM_MODEL` (and `config/llm.yaml` `models.primary` / `models.fast`) to a specific reliable tool-calling model for consistent runs. |
+| `vernier-worker` marked `unhealthy` despite active runs | Older Compose healthchecks imported `omni_bi.store.postgres_base` and exceeded `5s`; current `compose.yaml` uses a lightweight stdlib + `asyncpg` check (`timeout: 10s`). Pull/recreate `vernier-worker` if using an older file. |
+| Ontology stays empty in remote mode | Check `docker logs vernier-api` for `ontology triple extraction failed` or `timed out` warnings (`POST /internal/v1/runs/{run_id}/commit` runs Core-side extraction with a `30s` bound when `ontology_triples` is omitted). Note existing completed runs are not backfilled automatically. |

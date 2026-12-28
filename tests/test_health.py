@@ -29,6 +29,9 @@ async def test_healthz_is_unauthenticated_and_returns_version(tmp_path: Path) ->
     settings = Settings(
         _env_file=None,  # pyright: ignore[reportCallIssue]
         omni_data_dir=tmp_path / "data",
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
         omni_api_key="super-secret-key",
         llm_provider="mock",
         embedding_dim=TEST_DIM,
@@ -45,6 +48,9 @@ async def test_readyz_returns_503_before_services_attached(tmp_path: Path) -> No
     settings = Settings(
         _env_file=None,  # pyright: ignore[reportCallIssue]
         omni_data_dir=tmp_path / "data",
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
         llm_provider="mock",
         embedding_dim=TEST_DIM,
     )
@@ -61,6 +67,9 @@ async def test_readyz_ok_with_db_only_when_worker_not_required(tmp_path: Path) -
     settings = Settings(
         _env_file=None,  # pyright: ignore[reportCallIssue]
         omni_data_dir=tmp_path / "data",
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
         omni_api_key="secret",
         llm_provider="mock",
         omni_readyz_require_worker=False,
@@ -82,6 +91,9 @@ async def test_readyz_returns_503_when_db_ping_fails(tmp_path: Path) -> None:
     settings = Settings(
         _env_file=None,  # pyright: ignore[reportCallIssue]
         omni_data_dir=tmp_path / "data",
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
         llm_provider="mock",
         embedding_dim=TEST_DIM,
     )
@@ -99,6 +111,9 @@ async def test_readyz_checks_worker_heartbeat_when_required(tmp_path: Path) -> N
     settings = Settings(
         _env_file=None,  # pyright: ignore[reportCallIssue]
         omni_data_dir=tmp_path / "data",
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
         llm_provider="mock",
         omni_readyz_require_worker=True,
         worker_heartbeat_ttl_seconds=60.0,
@@ -127,6 +142,9 @@ async def test_readyz_optional_llm_probe(tmp_path: Path) -> None:
     mock_settings = Settings(
         _env_file=None,  # pyright: ignore[reportCallIssue]
         omni_data_dir=tmp_path / "mock_data",
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
         llm_provider="mock",
         omni_readyz_check_llm=True,
         embedding_dim=TEST_DIM,
@@ -141,6 +159,9 @@ async def test_readyz_optional_llm_probe(tmp_path: Path) -> None:
     live_settings = Settings(
         _env_file=None,  # pyright: ignore[reportCallIssue]
         omni_data_dir=tmp_path / "live_data",
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
         llm_provider="openai",
         llm_base_url="http://llm.internal/v1",
         omni_readyz_check_llm=True,

@@ -38,6 +38,9 @@ def test_backup_restore_roundtrip_and_cli(tmp_path: Path, monkeypatch: pytest.Mo
     _seed_data_dir(src)
 
     monkeypatch.setenv("OMNI_DATA_DIR", str(src))
+    monkeypatch.setenv("STORE_BACKEND", "sqlite")
+    monkeypatch.setenv("BLOB_BACKEND", "local")
+    monkeypatch.setenv("BUS_BACKEND", "memory")
     runner = CliRunner()
     res = runner.invoke(app, ["backup", "--out", str(out)])
     assert res.exit_code == 0, res.output

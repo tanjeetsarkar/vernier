@@ -65,6 +65,7 @@ See [docs/user_guide.md §7](docs/user_guide.md#7-integrate-external-services) f
 - **n8n & Windmill:** HMAC-SHA256 signed webhooks (`WORKFLOW_WEBHOOK_URL`, `WORKFLOW_WEBHOOK_SECRET`, `X-Vernier-Signature: sha256=<hex>`, `WORKFLOW_ALLOW_PRIVATE_HOSTS=true` for localhost/Docker).
 - **Apprise notifications:** Slack, Discord, Telegram, Teams, Email, PagerDuty via `APPRISE_URLS`.
 - **MCP tool servers:** Streamable HTTP JSON-RPC (`MCP_ENABLED=true`, `MCP_SERVERS_JSON`), testable directly in **Extensions → External Tools (MCP)** (`readOnlyHint`/`destructiveHint` enforced).
+- **Claude Code & `agentskills.io` runtime skills (v2.0):** Install, approve, roll back, and hot-reload plugins with zero restarts via `/v1/plugins/install` and `/v1/skills*`, isolating Tier B scripts/hooks inside the zero-secret `vernier-sandbox` pool — see [docs/user_guide.md §6](docs/user_guide.md#install-and-enable-claude-code-or-agentskillsio-skills).
 - **`dlt` connectors:** Incremental `rest_api`, `github`, `stripe`, `sql_database`, and `filesystem` ingestion into Silver Parquet.
 - **Docling Serve & Web Search:** Optional `DOCLING_URL` for layout-aware PDF/Office parsing, and opt-in `WEB_SEARCH_PROVIDER` (`searxng`, `tavily`, `exa`) with minimized public queries.
 - **Auth & secrets:** `local` (Argon2 + cookie or `OMNI_API_KEY`), `forward_auth`, or `oidc` (PKCE + JWKS), hierarchical project RBAC, and Fernet-encrypted secrets (`OMNI_BI_MASTER_KEY`).

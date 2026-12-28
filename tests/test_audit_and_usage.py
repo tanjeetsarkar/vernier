@@ -182,6 +182,9 @@ async def test_dual_model_routing_primary_vs_fast(tmp_path: Path) -> None:
 async def test_budget_enforcement_and_admin_endpoints(tmp_path: Path) -> None:
     settings = Settings(
         omni_data_dir=tmp_path,
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
         llm_provider="mock",
         omni_bi_auth_mode="forward_auth",
     )

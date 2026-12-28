@@ -1,7 +1,7 @@
 """`/v1/pipelines/*`: non-blocking Medallion sync triggers, run status, and DLQ inspection/replay.
 
 FastAPI routes in this module never write Silver Parquet or DuckDB catalog tables; all mutating
-pipeline work is enqueued onto `SQLiteJobQueue` for execution by `vernier-worker`.
+pipeline work is enqueued onto the configured `JobQueue` for execution by `vernier-worker`.
 """
 
 from __future__ import annotations
@@ -67,7 +67,7 @@ async def trigger_pipeline_sync(
     services: ServicesDep,
     body: PipelineSyncRequest | None = None,
 ) -> PipelineSyncResponse:
-    """Enqueue an async pipeline sync job on `SQLiteJobQueue` and return `202 Accepted`."""
+    """Enqueue an async pipeline sync job on the configured `JobQueue` and return `202 Accepted`."""
     req = body or PipelineSyncRequest()
     await services.require_project(req.project_id, active=True)
 

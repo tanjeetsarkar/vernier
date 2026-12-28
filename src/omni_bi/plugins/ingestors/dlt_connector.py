@@ -295,7 +295,10 @@ class DltConnectorIngestor:
                 if existing is not None:
                     updated = await ctx.store.update_dataset_snapshot(
                         existing.id,
-                        active_snapshot_path=str(promoted.silver_snapshot_path),
+                        active_snapshot_path=(
+                            promoted.pipeline_run.silver_snapshot_path
+                            or str(promoted.silver_snapshot_path)
+                        ),
                         blob_hash=promoted.bronze_hash,
                         row_count=promoted.row_count,
                         columns=promoted.columns,
@@ -319,7 +322,10 @@ class DltConnectorIngestor:
                         row_count=promoted.row_count,
                         columns=promoted.columns,
                         ingested_at=utcnow(),
-                        active_snapshot_path=str(promoted.silver_snapshot_path),
+                        active_snapshot_path=(
+                            promoted.pipeline_run.silver_snapshot_path
+                            or str(promoted.silver_snapshot_path)
+                        ),
                         metadata={
                             "format": "parquet",
                             "dlt_load_id": sync_info["load_id"],

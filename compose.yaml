@@ -9,9 +9,14 @@ services:
     environment:
       OMNI_DATA_DIR: /data
       OMNI_CONFIG_DIR: /config
+      STORE_BACKEND: postgres
+      OMNI_DATABASE_URL: "postgresql+asyncpg://vernier:${POSTGRES_PASSWORD:-changeme}@postgres:5432/vernier"
     volumes:
       - vernier_data:/data
       - ./config:/config:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   vernier-worker:
     build: .
@@ -27,6 +32,15 @@ services:
     environment:
       OMNI_DATA_DIR: /data
       OMNI_CONFIG_DIR: /config
+      STORE_BACKEND: postgres
+      BLOB_BACKEND: s3
+      BUS_BACKEND: redis
+      OMNI_DATABASE_URL: "postgresql+asyncpg://vernier:${POSTGRES_PASSWORD:-changeme}@postgres:5432/vernier"
+      REDIS_URL: "redis://redis:6379/0"
+      S3_ENDPOINT_URL: "http://minio:9000"
+      S3_BUCKET: "${S3_BUCKET:-vernier}"
+      S3_ACCESS_KEY: "${S3_ACCESS_KEY:-minioadmin}"
+      S3_SECRET_KEY: "${S3_SECRET_KEY:-minioadmin}"
       WEB_SEARCH_URL: "${DOCKER_WEB_SEARCH_URL:-http://searxng:8080}"
       WEB_SEARCH_ALLOW_PRIVATE_HOSTS: "${DOCKER_WEB_SEARCH_ALLOW_PRIVATE_HOSTS:-true}"
       EMBEDDING_BASE_URL: "${DOCKER_EMBEDDING_BASE_URL:-${EMBEDDING_BASE_URL:-}}"
@@ -34,6 +48,12 @@ services:
       - vernier_data:/data
       - ./config:/config:ro
     depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
       migrate:
         condition: service_completed_successfully
     healthcheck:
@@ -42,10 +62,10 @@ services:
           "CMD",
           "python",
           "-c",
-          "import datetime as dt, sqlite3, sys; con = sqlite3.connect('/data/omni.db', timeout=5); row = con.execute(\"SELECT value FROM meta WHERE key='worker_heartbeat'\").fetchone(); con.close(); sys.exit(0 if row and (dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(row[0])).total_seconds() < 60 else 1)",
+          "import asyncio, asyncpg, datetime as dt, os, sys;\nd = os.environ['OMNI_DATABASE_URL']\ndsn = 'postgresql://' + d.removeprefix('postgresql+asyncpg://') if d.startswith('postgresql+asyncpg://') else ('postgresql://' + d.removeprefix('postgres://') if d.startswith('postgres://') else d)\nasync def main():\n  c = await asyncpg.connect(dsn, timeout=5)\n  try: val = await c.fetchval(\"SELECT value FROM meta WHERE key='worker_heartbeat'\")\n  finally: await c.close()\n  sys.exit(0 if val and (dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(str(val))).total_seconds() < 60 else 1)\nasyncio.run(main())",
         ]
       interval: 15s
-      timeout: 5s
+      timeout: 10s
       retries: 4
       start_period: 15s
 
@@ -64,6 +84,25 @@ services:
     environment:
       OMNI_DATA_DIR: /data
       OMNI_CONFIG_DIR: /config
+      STORE_BACKEND: postgres
+      BLOB_BACKEND: s3
+      BUS_BACKEND: redis
+      OMNI_DATABASE_URL: "postgresql+asyncpg://vernier:${POSTGRES_PASSWORD:-changeme}@postgres:5432/vernier"
+      REDIS_URL: "redis://redis:6379/0"
+      S3_ENDPOINT_URL: "http://minio:9000"
+      S3_BUCKET: "${S3_BUCKET:-vernier}"
+      S3_ACCESS_KEY: "${S3_ACCESS_KEY:-minioadmin}"
+      S3_SECRET_KEY: "${S3_SECRET_KEY:-minioadmin}"
+      INTERNAL_JWT_SECRET: "${INTERNAL_JWT_SECRET:-}"
+      INTERNAL_JWT_TTL_SECONDS: "${INTERNAL_JWT_TTL_SECONDS:-900}"
+      INTERNAL_SERVICE_TOKEN: "${INTERNAL_SERVICE_TOKEN:-}"
+      INTERNAL_RPC_ENABLED: "${INTERNAL_RPC_ENABLED:-true}"
+      HARNESS_MODE: "${HARNESS_MODE:-remote}"
+      PLUGIN_MAX_BUNDLE_BYTES: "${PLUGIN_MAX_BUNDLE_BYTES:-50000000}"
+      PLUGIN_MAX_EXTRACTED_BYTES: "${PLUGIN_MAX_EXTRACTED_BYTES:-150000000}"
+      PLUGIN_ALLOW_AUTO_ACTIVATE_TIER_A: "${PLUGIN_ALLOW_AUTO_ACTIVATE_TIER_A:-false}"
+      PLUGIN_GITHUB_ALLOWLIST: "${PLUGIN_GITHUB_ALLOWLIST:-github.com}"
+      SANDBOX_URL: "http://vernier-sandbox:8090"
       OMNI_READYZ_REQUIRE_WORKER: "true"
       WEB_SEARCH_URL: "${DOCKER_WEB_SEARCH_URL:-http://searxng:8080}"
       WEB_SEARCH_ALLOW_PRIVATE_HOSTS: "${DOCKER_WEB_SEARCH_ALLOW_PRIVATE_HOSTS:-true}"
@@ -72,6 +111,12 @@ services:
       - vernier_data:/data
       - ./config:/config:ro
     depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
       migrate:
         condition: service_completed_successfully
       vernier-worker:
@@ -88,6 +133,102 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+
+  vernier-harness:
+    build:
+      context: .
+      dockerfile: Dockerfile.harness
+    restart: unless-stopped
+    stop_grace_period: 40s
+    mem_limit: 1g
+    env_file:
+      - path: .env
+        required: false
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      OMNI_CONFIG_DIR: /config
+      OMNI_DATABASE_URL: "postgresql+asyncpg://vernier:${POSTGRES_PASSWORD:-changeme}@postgres:5432/vernier"
+      REDIS_URL: "redis://redis:6379/0"
+      CORE_INTERNAL_URL: "http://vernier-api:8000"
+      INTERNAL_SERVICE_TOKEN: "${INTERNAL_SERVICE_TOKEN:-}"
+      SANDBOX_URL: "http://vernier-sandbox:8090"
+      HARNESS_HEALTH_HOST: "0.0.0.0"
+      HARNESS_HEALTH_PORT: "8082"
+      HARNESS_CONCURRENCY: "${HARNESS_CONCURRENCY:-4}"
+      # Least privilege: explicitly clear Core-only secrets even if present in .env
+      OMNI_BI_MASTER_KEY: ""
+      INTERNAL_JWT_SECRET: ""
+      S3_ACCESS_KEY: ""
+      S3_SECRET_KEY: ""
+    volumes:
+      - ./config:/config:ro
+    networks:
+      - default
+      - sandbox_net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      vernier-api:
+        condition: service_healthy
+      vernier-sandbox:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8082/readyz', timeout=4)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  vernier-sandbox:
+    build:
+      context: .
+      dockerfile: Dockerfile.sandbox
+    restart: unless-stopped
+    read_only: true
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 64
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev,uid=1000,gid=1000
+      - /workspace:size=256m,nosuid,nodev,uid=1000,gid=1000
+      - /plugins:size=512m,nosuid,nodev,uid=1000,gid=1000
+    environment:
+      SANDBOX_HOST: "0.0.0.0"
+      SANDBOX_PORT: "8090"
+      SANDBOX_PLUGINS_DIR: "/plugins"
+      SANDBOX_WORKSPACE_DIR: "/workspace"
+      SANDBOX_MAX_SLOTS: "${SANDBOX_MAX_SLOTS:-4}"
+      SANDBOX_MAX_MEMORY_MB: "${SANDBOX_MAX_MEMORY_MB:-384}"
+      SANDBOX_MAX_CACHE_MB: "${SANDBOX_MAX_CACHE_MB:-384}"
+    networks:
+      - sandbox_net
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=4)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   searxng:
     profiles: ["search"]
@@ -115,9 +256,11 @@ services:
       - n8n_data:/home/node/.n8n
 
   postgres:
-    profiles: ["team"]
     image: pgvector/pgvector:pg17
     restart: unless-stopped
+    mem_limit: 512m
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     environment:
       POSTGRES_DB: vernier
       POSTGRES_USER: vernier
@@ -130,7 +273,48 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    mem_limit: 128m
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    restart: unless-stopped
+    mem_limit: 512m
+    command: ["server", "/data", "--console-address", ":9001"]
+    ports:
+      - "127.0.0.1:${MINIO_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    environment:
+      MINIO_ROOT_USER: "${S3_ACCESS_KEY:-minioadmin}"
+      MINIO_ROOT_PASSWORD: "${S3_SECRET_KEY:-minioadmin}"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "/usr/bin/mc", "ready", "local"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
 volumes:
   vernier_data:
   n8n_data:
   pg_data:
+  redis_data:
+  minio_data:
+
+networks:
+  sandbox_net:
+    internal: true

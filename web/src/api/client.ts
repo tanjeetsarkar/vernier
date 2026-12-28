@@ -20,6 +20,18 @@ import type {
   ResearchPack,
 } from './reportTypes'
 import type {
+  BatchJob,
+  BatchJobDetail,
+  BatchJobType,
+  PluginInstallResponse,
+  PluginRecord,
+  ScopeKind,
+  SkillCommandSpec,
+  SkillDiffResponse,
+  SkillSpec,
+  UnifiedSkillsCatalogResponse,
+} from './skillTypes'
+import type {
   ApprovalRequest,
   AuditEvent,
   AuthMe,
@@ -319,6 +331,78 @@ export const api = {
     request<ResearchPack>('POST', '/v1/extensions/packs', body),
   testMcpServer: (body: McpTestRequest) =>
     request<McpTestResponse>('POST', '/v1/extensions/mcp/test', body),
+  skillsCatalog: (projectId: string) =>
+    request<UnifiedSkillsCatalogResponse>('GET', scoped('/v1/skills/catalog', projectId)),
+  installedPlugins: (projectId: string) =>
+    request<PluginRecord[]>('GET', scoped('/v1/plugins/installed', projectId)),
+  installPluginZip: async (
+    file: File,
+    opts: { scope?: ScopeKind; projectId?: string; autoEnable?: boolean } = {},
+  ): Promise<PluginInstallResponse> => {
+    const form = new FormData()
+    form.append('file', file)
+    form.append('scope', opts.scope ?? 'project')
+    if (opts.projectId) form.append('project_id', opts.projectId)
+    if (opts.autoEnable) form.append('auto_enable', 'true')
+    const response = await fetch('/v1/plugins/install', {
+      method: 'POST',
+      headers: headers(),
+      body: form,
+    })
+    if (!response.ok) throw new ApiError(response.status, await response.text())
+    return (await response.json()) as PluginInstallResponse
+  },
+  installPluginRemote: (body: {
+    source_type?: 'git' | 'zip' | 'hub' | 'agentskills'
+    url_or_slug: string
+    ref?: string
+    scope?: ScopeKind
+    project_id?: string
+    auto_enable?: boolean
+  }) => request<PluginInstallResponse>('POST', '/v1/plugins/install', body),
+  approvePlugin: (pluginId: string) =>
+    request<PluginRecord>('POST', `/v1/plugins/${encodeURIComponent(pluginId)}/approve`),
+  disablePlugin: (pluginId: string) =>
+    request<PluginRecord>('POST', `/v1/plugins/${encodeURIComponent(pluginId)}/disable`),
+  rollbackPlugin: (pluginId: string, bundleSha256: string) =>
+    request<PluginRecord>('POST', `/v1/plugins/${encodeURIComponent(pluginId)}/rollback`, {
+      bundle_sha256: bundleSha256,
+    }),
+  deletePlugin: async (pluginId: string): Promise<void> => {
+    const response = await fetch(`/v1/plugins/installed/${encodeURIComponent(pluginId)}`, {
+      method: 'DELETE',
+      headers: headers(),
+    })
+    if (!response.ok) throw new ApiError(response.status, await response.text())
+  },
+  skills: (projectId: string) =>
+    request<SkillSpec[]>('GET', scoped('/v1/skills', projectId)),
+  skillCommands: (projectId: string) =>
+    request<SkillCommandSpec[]>('GET', scoped('/v1/skills/commands', projectId)),
+  skillDiff: (pluginId: string, projectId: string) =>
+    request<SkillDiffResponse>(
+      'GET',
+      scoped(`/v1/plugins/installed/${encodeURIComponent(pluginId)}/diff`, projectId),
+    ),
+  batches: (projectId: string) =>
+    request<BatchJob[]>('GET', scoped('/v1/batches', projectId)),
+  createBatch: (
+    projectId: string,
+    body: {
+      job_type: BatchJobType
+      items: Record<string, unknown>[]
+      max_in_flight?: number
+      max_retries?: number
+      idempotency_key: string
+    },
+  ) => request<BatchJobDetail>('POST', scoped('/v1/batches', projectId), body),
+  batchDetail: (batchId: string, projectId: string) =>
+    request<BatchJobDetail>('GET', scoped(`/v1/batches/${encodeURIComponent(batchId)}`, projectId)),
+  cancelBatch: (batchId: string, projectId: string) =>
+    request<BatchJob>(
+      'POST',
+      scoped(`/v1/batches/${encodeURIComponent(batchId)}/cancel`, projectId),
+    ),
   authMe: (projectId?: string) => request<AuthMe>('GET', scoped('/v1/auth/me', projectId)),
   projectUsage: (projectId: string, month?: string) => {
     const qs = month ? `?month=${encodeURIComponent(month)}` : ''

@@ -155,6 +155,18 @@ function updateStep(state: RunView, id: string, patch: Partial<StepItem>): Timel
   )
 }
 
+function closeRunningSteps(items: TimelineItem[], terminalStatus: StepStatus): TimelineItem[] {
+  let changed = false
+  const next = items.map((item) => {
+    if (item.type === 'step' && item.status === 'running') {
+      changed = true
+      return { ...item, status: terminalStatus }
+    }
+    return item
+  })
+  return changed ? next : items
+}
+
 /** Merge persisted ViewSpecs (e.g. synthesized fallback views) without creating duplicates. */
 export function mergeViews(state: RunView, incoming: ViewSpec[]): RunView {
   if (!incoming.length) return state
@@ -378,17 +390,24 @@ export function reduceEvent(state: RunView, event: RunEvent): RunView {
       return {
         ...next,
         status: 'completed',
+        items: closeRunningSteps(state.items, 'ok'),
         answer: str(p.final_answer),
         citations: list<Citation>(p.citations),
         unverifiedIds: list<string>(p.unverified_ids),
         provenance: (p.provenance as ExecutionProvenance | undefined) ?? null,
       }
     case 'run_failed':
-      return { ...next, status: 'failed', error: str(p.error) || 'Run failed' }
+      return {
+        ...next,
+        status: 'failed',
+        items: closeRunningSteps(state.items, 'error'),
+        error: str(p.error) || 'Run failed',
+      }
     case 'run_cancelled':
       return {
         ...next,
         status: 'cancelled',
+        items: closeRunningSteps(state.items, 'cancelled'),
         pendingApprovalId: null,
         error: str(p.reason) || 'Cancelled',
       }
@@ -414,6 +433,10 @@ export function liveStatusLabel(state: RunView): string | null {
   if (state.status === 'awaiting_approval') return 'Awaiting approval'
   if (state.status === 'failed') return 'Run failed'
   if (state.status === 'cancelled') return 'Cancelled'
+  if (state.status === 'completed') {
+    const count = Math.max(state.views.length, state.createdViews.length)
+    return count > 0 ? `${count} visual${count === 1 ? '' : 's'} ready` : 'Complete'
+  }
   const now = activeStep(state)
   if (now) {
     if (now.tool === 'web_search') return 'Searching web…'
@@ -421,10 +444,6 @@ export function liveStatusLabel(state: RunView): string | null {
     if (now.tool === 'duckdb_sql') return 'Querying datasets…'
     if (now.tool === 'create_view') return 'Rendering chart…'
     return now.label
-  }
-  if (state.status === 'completed') {
-    const count = Math.max(state.views.length, state.createdViews.length)
-    return count > 0 ? `${count} visual${count === 1 ? '' : 's'} ready` : 'Complete'
   }
   if (state.organized) return `Structured ${state.organized.sourceCount} source(s)`
   if (state.status === 'queued' || state.status === 'running') return 'Starting analysis…'

@@ -118,8 +118,10 @@ class LlmConfig(BaseModel):
 class ResearchConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    max_steps: int = Field(default=12, ge=1, le=50)
-    max_facets: int = Field(default=5, ge=1, le=10)
+    max_steps: int = Field(default=12, ge=1, le=100)
+    max_tool_calls: int = Field(default=24, ge=1, le=1000)
+    max_tokens: int = Field(default=500_000, ge=100)
+    max_facets: int = Field(default=5, ge=1, le=25)
     urls_per_facet: int = Field(default=3, ge=1, le=10)
     web_search_policy: Literal["always", "when_missing", "disabled"] = "when_missing"
     mandatory_visual_fallback: bool = True
@@ -412,6 +414,7 @@ def render_starter_configs(
             "# Harness & research behavior (Admin Only)\n"
             "research:\n"
             "  max_steps: 12                  # Impact: Hard cap on tool-loop iterations per turn\n"
+            "  max_tool_calls: 24             # Impact: Hard cap on tool calls per turn\n"
             "  max_facets: 5                  # Impact: Breadth of parallel web angles planned per broad query\n"
             "  urls_per_facet: 3              # Impact: Max pages fetched per research angle\n"
             '  web_search_policy: "when_missing"  # Options: "always" | "when_missing" | "disabled"\n'

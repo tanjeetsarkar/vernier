@@ -15,7 +15,9 @@ from omni_bi.learning_models import (
 from omni_bi.models import Decision, Run
 from omni_bi.project_models import DEFAULT_PROJECT_ID, AdaptationRecord, AdaptationStatus
 from omni_bi.security.rbac import require_role
+from omni_bi.store.redis_setup import STREAM_LEARNING_COMPLETED
 from omni_bi.telemetry import SourceTelemetry
+from vernier_contracts.batches import LearningCompletedEvent
 
 router = APIRouter(tags=["learning"])
 
@@ -143,4 +145,26 @@ async def decision_outcome(
             },
         )
         runs.reflector.submit(runs.reflector.on_outcome(decision))
+        if (
+            services.settings.harness_mode == "remote"
+            and decision.outcome_status in {"partial", "wrong"}
+            and decision.lessons_learned
+        ):
+            enqueue = getattr(runs.bus, "enqueue_stream", None)
+            if callable(enqueue):
+                ev = LearningCompletedEvent(
+                    run_id=decision.run_id,
+                    project_id=decision.project_id,
+                    trigger="decision_outcome",
+                    source_id=decision.id,
+                    feedback_note=decision.lessons_learned,
+                )
+                await enqueue(
+                    STREAM_LEARNING_COMPLETED,
+                    {
+                        "run_id": decision.run_id,
+                        "project_id": decision.project_id,
+                        "event": ev.model_dump_json(),
+                    },
+                )  # type: ignore[misc]
     return decision

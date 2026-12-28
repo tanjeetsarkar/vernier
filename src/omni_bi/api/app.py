@@ -17,12 +17,15 @@ from omni_bi.api.routes import (
     admin,
     approvals,
     auth,
+    batches,
     datasets,
     decisions,
     documents,
     extensions,
     health,
     ingest,
+    internal_plugins,
+    internal_rpc,
     investigation,
     learning,
     ontology,
@@ -32,6 +35,7 @@ from omni_bi.api.routes import (
     reports,
     runs,
     semantic,
+    skills,
     threads,
     watches,
     workspace,
@@ -100,6 +104,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         threads,
         runs,
         approvals,
+        batches,
         decisions,
         pipelines,
         plugins,
@@ -108,6 +113,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         reports,
         workspace,
         semantic,
+        skills,
         watches,
     ):
         app.include_router(module.router, prefix="/v1", dependencies=guarded)
@@ -121,6 +127,9 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     async def project_conflict(_: Request, exc: Exception) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=409)
 
+    app.include_router(internal_rpc.router, prefix="/internal/v1")
+    app.include_router(internal_plugins.router, prefix="/internal/v1")
+    app.include_router(internal_rpc.reissue_router, prefix="/internal/v1")
     app.include_router(health.router)
 
     if WEB_DIST.is_dir():

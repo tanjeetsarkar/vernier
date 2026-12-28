@@ -21,7 +21,7 @@ def _pipeline(tmp_path: Path) -> AcquisitionPipeline:
 
 def test_build_search_blocks_non_loopback_searxng_by_default(tmp_path: Path) -> None:
     settings = Settings(
-        _env_file=None,
+        _env_file=None,  # pyright: ignore[reportCallIssue]
         omni_data_dir=tmp_path,
         web_search_provider="searxng",
         web_search_url="http://searxng:8080",
@@ -34,7 +34,7 @@ def test_build_search_blocks_non_loopback_searxng_by_default(tmp_path: Path) -> 
 
 def test_build_search_allows_docker_searxng_when_opted_in(tmp_path: Path) -> None:
     settings = Settings(
-        _env_file=None,
+        _env_file=None,  # pyright: ignore[reportCallIssue]
         omni_data_dir=tmp_path,
         web_search_provider="searxng",
         web_search_url="http://searxng:8080",

@@ -10,7 +10,9 @@ Read the companion specification documents in order before writing code:
 5. [docs/developer_guide.md](docs/developer_guide.md) — Hands-on guide: setup, codebase map, request flow, writing plugins, testing, and keeping the guides in sync.
 6. [docs/user_guide.md](docs/user_guide.md) — End-user walkthrough with screenshots; the source of truth for user-visible behaviour.
 
-## Non-Negotiable Simplicity Guardrails (v1)
+## Non-Negotiable Simplicity Guardrails (v1 — amended for v2.0 Phase 1)
+
+> **v2.0 Runtime Amendment**: Vernier v2.0 runs via **Docker Compose / Kubernetes** with **PostgreSQL 17 (`pgvector`) + S3/MinIO + Redis** as the **default** runtime stack (`STORE_BACKEND=postgres`, `BLOB_BACKEND=s3`, `BUS_BACKEND=redis`; no local `uv run omni-bi serve` required). `SQLiteStore` / `SQLiteJobQueue` remain strictly as opt-in offline test adapters.
 
 Coding agents MUST NOT introduce enterprise infrastructure that violates v1 scope. Specifically:
 - **Zero required Docker containers for local development.** The entire backend must run via `uv run omni-bi serve` using embedded SQLite, embedded DuckDB, and local filesystem storage.

@@ -4,6 +4,8 @@ import { api } from '../api/client'
 import type { AdaptationRecord, Playbook, SourceTelemetry } from '../api/learningTypes'
 import type { ProjectSummary } from '../api/types'
 import { useSheet } from '../lib/sheet'
+import { SkillDraftDiff } from './SkillDraftDiff'
+import type { PluginRecord } from '../api/skillTypes'
 
 const KIND_LABEL: Record<AdaptationRecord['kind'], string> = {
   project_rename: 'Project name',
@@ -112,6 +114,8 @@ export function LearningDrawer({ projectId, onRun, onProjectsChanged }: {
 }) {
   const { close } = useSheet()
   const [data, setData] = useState<LearningData | null>(null)
+  const [learnedDrafts, setLearnedDrafts] = useState<PluginRecord[]>([])
+  const [openDiffId, setOpenDiffId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [changing, setChanging] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -136,8 +140,24 @@ export function LearningDrawer({ projectId, onRun, onProjectsChanged }: {
     const scope = new AbortController()
     lifetime.current = scope.signal
     void load(scope.signal)
+    api.skillsCatalog(projectId).then(
+      (res) => {
+        if (!scope.signal.aborted) {
+          setLearnedDrafts(
+            res.installed_plugins.filter(
+              (p) =>
+                p.source_type === 'learned' &&
+                (p.status === 'draft' || Boolean(p.manifest.raw_manifest?.pending_upgrade)),
+            ),
+          )
+        }
+      },
+      () => {
+        // Older tests or v1.2 fixtures may not stub /v1/skills/catalog.
+      },
+    )
     return () => scope.abort()
-  }, [load])
+  }, [load, projectId])
 
   const refresh = (signal: AbortSignal) => {
     setLoading(true)
@@ -240,6 +260,45 @@ export function LearningDrawer({ projectId, onRun, onProjectsChanged }: {
               </>
             ) : <p className={EMPTY}>No playbooks yet.</p>}
           </section>
+          {learnedDrafts.length > 0 && (
+            <section className="space-y-2" data-testid="learning-skill-drafts">
+              <h3 className="font-semibold text-slate-800">Learned SKILL.md drafts</h3>
+              <ul className="space-y-2">
+                {learnedDrafts.map((plugin) => (
+                  <li key={plugin.plugin_id} className={CARD}>
+                    <p className="text-sm font-semibold text-slate-800">{plugin.display_name}</p>
+                    <p className="text-xs text-slate-500">{plugin.manifest.description}</p>
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        className={ACTION}
+                        onClick={() =>
+                          setOpenDiffId(openDiffId === plugin.plugin_id ? null : plugin.plugin_id)
+                        }
+                      >
+                        {openDiffId === plugin.plugin_id ? 'Hide diff' : 'Review diff'}
+                      </button>
+                      <button
+                        type="button"
+                        className={ACTION}
+                        disabled={locked}
+                        onClick={() =>
+                          void change('approve learned skill', () => api.approvePlugin(plugin.plugin_id))
+                        }
+                      >
+                        Approve &amp; Hot-Reload
+                      </button>
+                    </div>
+                    {openDiffId === plugin.plugin_id && (
+                      <div className="pt-2">
+                        <SkillDraftDiff pluginId={plugin.plugin_id} projectId={projectId} />
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
         </>
       )}
     </div>
