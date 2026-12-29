@@ -76,6 +76,32 @@ Resolved S3 endpoint URL (defaults to in-cluster MinIO when enabled).
 {{- end -}}
 
 {{/*
+Resolved SearXNG URL (defaults to in-cluster Service when searxng.enabled=true).
+*/}}
+{{- define "vernier.webSearchUrl" -}}
+{{- if .Values.env.webSearchUrl -}}
+{{- .Values.env.webSearchUrl -}}
+{{- else if .Values.searxng.enabled -}}
+{{- printf "http://searxng:%v" .Values.searxng.port -}}
+{{- else -}}
+{{- "" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Resolved Docling Serve URL (defaults to in-cluster Service when docling.enabled=true).
+*/}}
+{{- define "vernier.doclingUrl" -}}
+{{- if .Values.env.doclingUrl -}}
+{{- .Values.env.doclingUrl -}}
+{{- else if .Values.docling.enabled -}}
+{{- printf "http://docling:%v" .Values.docling.port -}}
+{{- else -}}
+{{- "" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 InitContainer that waits until PostgreSQL accepts asyncpg connections.
 */}}
 {{- define "vernier.waitForPostgres" -}}

@@ -16,6 +16,7 @@ spec:
         {{- include "vernier.componentLabels" (dict "root" . "component" "vernier-harness") | nindent 8 }}
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap-config.yaml") . | sha256sum }}
+        checksum/llm-key: {{ .Values.secrets.llmApiKey | sha256sum }}
     spec:
       serviceAccountName: {{ include "vernier.serviceAccountName" . }}
       automountServiceAccountToken: false
@@ -56,6 +57,20 @@ spec:
               value: {{ .Values.env.llmBaseUrl | quote }}
             - name: LLM_MODEL
               value: {{ .Values.env.llmModel | quote }}
+            {{- if .Values.env.llmFastModel }}
+            - name: LLM_FAST_MODEL
+              value: {{ .Values.env.llmFastModel | quote }}
+            {{- end }}
+            - name: LLM_TIMEOUT_SECONDS
+              value: {{ .Values.env.llmTimeoutSeconds | quote }}
+            - name: DEFAULT_TIMEOUT_SECONDS
+              value: {{ .Values.env.defaultTimeoutSeconds | quote }}
+            - name: REDIS_CLAIM_IDLE_MS
+              value: {{ .Values.env.redisClaimIdleMs | quote }}
+            - name: PG_POOL_MIN_SIZE
+              value: {{ .Values.env.pgPoolMinSize | quote }}
+            - name: PG_POOL_MAX_SIZE
+              value: {{ .Values.env.pgPoolMaxSize | quote }}
             {{- if .Values.env.omniMockScript }}
             - name: OMNI_MOCK_SCRIPT
               value: {{ .Values.env.omniMockScript | quote }}
@@ -78,7 +93,7 @@ spec:
             - name: LLM_API_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.secrets.harnessSecretName }}
+                  name: {{ if .Values.secrets.llmApiKey }}{{ include "vernier.fullname" . }}-llm-secret{{ else }}{{ .Values.secrets.harnessSecretName }}{{ end }}
                   key: LLM_API_KEY
                   optional: true
             {{- with .Values.harness.extraEnv }}

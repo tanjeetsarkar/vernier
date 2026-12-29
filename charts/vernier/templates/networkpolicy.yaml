@@ -139,6 +139,32 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.minio.port }}
+    {{- if .Values.searxng.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: searxng
+      ports:
+        - protocol: TCP
+          port: {{ .Values.searxng.port }}
+    {{- end }}
+    {{- if .Values.docling.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: docling
+      ports:
+        - protocol: TCP
+          port: {{ .Values.docling.port }}
+    {{- end }}
+    {{- if .Values.networkPolicy.ollamaEgressCidr }}
+    - to:
+        - ipBlock:
+            cidr: {{ .Values.networkPolicy.ollamaEgressCidr }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.ollamaEgressPort }}
+    {{- end }}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
@@ -160,7 +186,7 @@ spec:
           port: {{ .Values.redis.port }}
         {{- end }}
 ---
-# 4. vernier-worker: reach DNS, Postgres, Redis, MinIO, and public HTTPS.
+# 4. vernier-worker: reach DNS, Postgres, Redis, MinIO, optional SearXNG/Docling/Ollama, and public HTTPS.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -200,6 +226,32 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.minio.port }}
+    {{- if .Values.searxng.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: searxng
+      ports:
+        - protocol: TCP
+          port: {{ .Values.searxng.port }}
+    {{- end }}
+    {{- if .Values.docling.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: docling
+      ports:
+        - protocol: TCP
+          port: {{ .Values.docling.port }}
+    {{- end }}
+    {{- if .Values.networkPolicy.ollamaEgressCidr }}
+    - to:
+        - ipBlock:
+            cidr: {{ .Values.networkPolicy.ollamaEgressCidr }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.ollamaEgressPort }}
+    {{- end }}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
@@ -216,4 +268,88 @@ spec:
         - protocol: TCP
           port: {{ .Values.redis.port }}
         {{- end }}
+{{- if .Values.searxng.enabled }}
+---
+# 5. searxng: ingress only from Core/Worker; public HTTP/HTTPS egress only (blocks RFC1918/metadata).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vernier-searxng-isolation
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: searxng
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [vernier-core, vernier-worker, vernier-smoke-test]
+      ports:
+        - protocol: TCP
+          port: {{ .Values.searxng.port }}
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml .Values.networkPolicy.publicEgressExceptCidrs | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 80
+{{- end }}
+{{- if .Values.docling.enabled }}
+---
+# 6. docling: ingress only from Core/Worker; public HTTPS egress only for model downloads.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vernier-docling-isolation
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: docling
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [vernier-core, vernier-worker, vernier-smoke-test]
+      ports:
+        - protocol: TCP
+          port: {{ .Values.docling.port }}
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml .Values.networkPolicy.publicEgressExceptCidrs | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}
 {{- end }}

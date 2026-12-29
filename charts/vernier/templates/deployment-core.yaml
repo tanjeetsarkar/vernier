@@ -16,6 +16,7 @@ spec:
         {{- include "vernier.componentLabels" (dict "root" . "component" "vernier-core") | nindent 8 }}
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap-config.yaml") . | sha256sum }}
+        checksum/llm-key: {{ .Values.secrets.llmApiKey | sha256sum }}
     spec:
       serviceAccountName: {{ include "vernier.serviceAccountName" . }}
       automountServiceAccountToken: false
@@ -85,10 +86,92 @@ spec:
               value: {{ .Values.env.llmBaseUrl | quote }}
             - name: LLM_MODEL
               value: {{ .Values.env.llmModel | quote }}
+            - name: LLM_TIMEOUT_SECONDS
+              value: {{ .Values.env.llmTimeoutSeconds | quote }}
+            {{- if .Values.env.embeddingBaseUrl }}
+            - name: EMBEDDING_BASE_URL
+              value: {{ .Values.env.embeddingBaseUrl | quote }}
+            {{- end }}
             - name: EMBEDDING_MODEL
               value: {{ .Values.env.embeddingModel | quote }}
             - name: EMBEDDING_DIM
               value: {{ .Values.env.embeddingDim | quote }}
+            - name: DEFAULT_TIMEOUT_SECONDS
+              value: {{ .Values.env.defaultTimeoutSeconds | quote }}
+            - name: SQL_ROW_LIMIT
+              value: {{ .Values.env.sqlRowLimit | quote }}
+            - name: SQL_TIMEOUT_SECONDS
+              value: {{ .Values.env.sqlTimeoutSeconds | quote }}
+            - name: TOOL_TIMEOUT_SECONDS
+              value: {{ .Values.env.toolTimeoutSeconds | quote }}
+            - name: OMNI_AUTO_DIGEST_LLM
+              value: {{ .Values.env.omniAutoDigestLlm | quote }}
+            - name: WEB_SEARCH_PROVIDER
+              value: {{ .Values.env.webSearchProvider | quote }}
+            {{- $wsUrl := include "vernier.webSearchUrl" . }}
+            {{- if $wsUrl }}
+            - name: WEB_SEARCH_URL
+              value: {{ $wsUrl | quote }}
+            {{- end }}
+            - name: WEB_SEARCH_ALLOW_PRIVATE_HOSTS
+              value: {{ .Values.env.webSearchAllowPrivateHosts | quote }}
+            - name: WEB_SEARCH_MAX_RESULTS
+              value: {{ .Values.env.webSearchMaxResults | quote }}
+            - name: FETCH_MAX_BYTES
+              value: {{ .Values.env.fetchMaxBytes | quote }}
+            - name: FETCH_TIMEOUT_SECONDS
+              value: {{ .Values.env.fetchTimeoutSeconds | quote }}
+            - name: OMNI_CONTACT_USER_AGENT
+              value: {{ .Values.env.omniContactUserAgent | quote }}
+            - name: OMNI_PLAYWRIGHT_FALLBACK
+              value: {{ .Values.env.omniPlaywrightFallback | quote }}
+            - name: WORKFLOW_ALLOW_PRIVATE_HOSTS
+              value: {{ .Values.env.workflowAllowPrivateHosts | quote }}
+            {{- $doclingUrl := include "vernier.doclingUrl" . }}
+            {{- if $doclingUrl }}
+            - name: DOCLING_URL
+              value: {{ $doclingUrl | quote }}
+            {{- end }}
+            - name: DOCLING_TIMEOUT_SECONDS
+              value: {{ .Values.env.doclingTimeoutSeconds | quote }}
+            - name: OMNI_BI_AUTH_MODE
+              value: {{ .Values.env.omniBiAuthMode | quote }}
+            - name: OMNI_ADMIN_USERNAME
+              value: {{ .Values.env.omniAdminUsername | quote }}
+            - name: OMNI_AUTH_REQUIRED
+              value: {{ .Values.env.omniAuthRequired | quote }}
+            - name: OMNI_TRUSTED_PROXY_IPS
+              value: {{ .Values.env.omniTrustedProxyIps | quote }}
+            - name: OMNI_OIDC_ADMIN_GROUPS
+              value: {{ .Values.env.omniOidcAdminGroups | quote }}
+            - name: OMNI_OIDC_APPROVER_GROUPS
+              value: {{ .Values.env.omniOidcApproverGroups | quote }}
+            - name: OMNI_OIDC_ANALYST_GROUPS
+              value: {{ .Values.env.omniOidcAnalystGroups | quote }}
+            - name: MCP_ENABLED
+              value: {{ .Values.env.mcpEnabled | quote }}
+            - name: UPLOAD_MAX_BYTES
+              value: {{ .Values.env.uploadMaxBytes | quote }}
+            - name: OMNI_PLUGIN_DIRS
+              value: {{ .Values.env.omniPluginDirs | quote }}
+            - name: ROUTE_SEMANTIC_MAX_DISTANCE
+              value: {{ .Values.env.routeSemanticMaxDistance | quote }}
+            - name: PG_POOL_MIN_SIZE
+              value: {{ .Values.env.pgPoolMinSize | quote }}
+            - name: PG_POOL_MAX_SIZE
+              value: {{ .Values.env.pgPoolMaxSize | quote }}
+            - name: REDIS_STREAM_MAXLEN
+              value: {{ .Values.env.redisStreamMaxlen | quote }}
+            - name: REDIS_CLAIM_IDLE_MS
+              value: {{ .Values.env.redisClaimIdleMs | quote }}
+            - name: WORKER_POLL_INTERVAL_SECONDS
+              value: {{ .Values.env.workerPollIntervalSeconds | quote }}
+            - name: WORKER_HEARTBEAT_INTERVAL_SECONDS
+              value: {{ .Values.env.workerHeartbeatIntervalSeconds | quote }}
+            - name: WORKER_HEARTBEAT_TTL_SECONDS
+              value: {{ .Values.env.workerHeartbeatTtlSeconds | quote }}
+            - name: WORKER_DRAIN_TIMEOUT_SECONDS
+              value: {{ .Values.env.workerDrainTimeoutSeconds | quote }}
             {{- if .Values.env.omniMockScript }}
             - name: OMNI_MOCK_SCRIPT
               value: {{ .Values.env.omniMockScript | quote }}
@@ -133,7 +216,7 @@ spec:
             - name: LLM_API_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.secrets.coreSecretName }}
+                  name: {{ if .Values.secrets.llmApiKey }}{{ include "vernier.fullname" . }}-llm-secret{{ else }}{{ .Values.secrets.coreSecretName }}{{ end }}
                   key: LLM_API_KEY
                   optional: true
             - name: OMNI_API_KEY

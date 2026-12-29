@@ -21,6 +21,7 @@ spec:
       containers:
         - name: postgres
           image: {{ .Values.postgresql.image }}
+          imagePullPolicy: {{ default "IfNotPresent" .Values.postgresql.pullPolicy }}
           ports:
             - name: postgres
               containerPort: {{ .Values.postgresql.port }}

@@ -9,7 +9,7 @@ RELEASE_NAME="${RELEASE_NAME:-vernier}"
 CHART_DIR="${CHART_DIR:-charts/vernier}"
 VALUES_FILE="${VALUES_FILE:-charts/vernier/values-local.yaml}"
 KIND_CONFIG="${KIND_CONFIG:-deploy/kind/kind-config.yaml}"
-BASE_URL="${BASE_URL:-http://127.0.0.1:8080}"
+BASE_URL="${BASE_URL:-http://127.0.0.1:8000}"
 KUBECTL="${KUBECTL:-kubectl}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
 
@@ -44,8 +44,28 @@ echo "==> Installing/verifying ingress-nginx"
   --selector=app.kubernetes.io/component=controller \
   --timeout=180s
 
-echo "==> Loading images into kind (${CLUSTER_NAME})"
+echo "==> Loading Vernier images into kind (${CLUSTER_NAME})"
 kind load docker-image vernier/core:dev vernier/harness:dev vernier/sandbox:dev --name "${CLUSTER_NAME}"
+
+# Preload small upstream images already cached in host Docker via direct stdin pipe
+# (avoids tmpfs /tmp quota failures). Skip the ~9.2 GB docling-serve image unless
+# PRELOAD_DOCLING=1 is set so small root filesystems are not filled.
+UPSTREAM_IMAGES=(
+  "pgvector/pgvector:pg17"
+  "redis:7.4-alpine"
+  "cgr.dev/chainguard/minio:latest"
+  "searxng/searxng:latest"
+)
+if [[ "${PRELOAD_DOCLING:-0}" == "1" ]]; then
+  UPSTREAM_IMAGES+=("quay.io/docling-project/docling-serve:latest")
+fi
+NODE_CONTAINER="${CLUSTER_NAME}-control-plane"
+for img in "${UPSTREAM_IMAGES[@]}"; do
+  if docker image inspect "${img}" >/dev/null 2>&1; then
+    echo "==> Streaming cached image into kind (${NODE_CONTAINER}): ${img}"
+    docker save "${img}" | docker exec -i "${NODE_CONTAINER}" ctr --namespace=k8s.io images import - >/dev/null
+  fi
+done
 
 echo "==> Ensuring namespace ${NAMESPACE} and split least-privilege secrets"
 "${KUBECTL}" create namespace "${NAMESPACE}" --dry-run=client -o yaml | "${KUBECTL}" apply -f -
@@ -88,7 +108,7 @@ echo "==> Verifying pod readiness"
 "${KUBECTL}" -n "${NAMESPACE}" get pods,svc,ingress,networkpolicy
 
 echo "==> Verifying vernier-sandbox holds zero secrets and blocks outbound egress"
-"${KUBECTL}" -n "${NAMESPACE}" exec deploy/vernier-sandbox -- python - <<'PY'
+"${KUBECTL}" -n "${NAMESPACE}" exec -i deploy/vernier-sandbox -- python - <<'PY'
 import os, socket, sys
 
 forbidden = ("OMNI_BI_MASTER_KEY", "INTERNAL_JWT_SECRET", "INTERNAL_SERVICE_TOKEN", "OMNI_DATABASE_URL", "REDIS_URL", "S3_ACCESS_KEY", "S3_SECRET_KEY", "LLM_API_KEY")
@@ -106,8 +126,7 @@ except OSError:
     print("PASS sandbox egress to 169.254.169.254:80 blocked")
 PY
 
-echo "==> Verifying Ingress healthz & readyz at ${BASE_URL}"
-curl -sf "${BASE_URL}/healthz" && echo
+echo "==> Verifying Ingress readyz at ${BASE_URL} (note: ingress-nginx intercepts /healthz with empty 200)"
 curl -sf "${BASE_URL}/readyz" && echo
 
 echo "==> Verifying runtime Tier-A plugin install + hot-reload (zero restarts)"

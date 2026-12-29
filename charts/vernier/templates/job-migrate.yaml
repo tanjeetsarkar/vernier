@@ -1,16 +1,19 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ include "vernier.fullname" . }}-migrate
+  # Fresh installs run as a regular Job alongside in-chart Postgres (avoiding the post-install
+  # vs --wait circular deadlock with wait-for-schema initContainers). Upgrades use a distinct
+  # pre-upgrade hook Job so migrations finish before new Core/Harness/Worker pods roll out.
+  name: {{ if .Release.IsInstall }}{{ include "vernier.fullname" . }}-migrate-install{{ else }}{{ include "vernier.fullname" . }}-migrate{{ end }}
   labels:
     {{- include "vernier.labels" . | nindent 4 }}
     {{- include "vernier.componentLabels" (dict "root" . "component" "vernier-migrate") | nindent 4 }}
+  {{- if not .Release.IsInstall }}
   annotations:
-    # post-install avoids deadlocking against in-chart PostgreSQL on first install;
-    # pre-upgrade ensures migrations finish before new Core/Harness/Worker pods roll out.
-    "helm.sh/hook": post-install,pre-upgrade
+    "helm.sh/hook": pre-upgrade
     "helm.sh/hook-weight": "0"
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+  {{- end }}
 spec:
   backoffLimit: {{ .Values.migrate.backoffLimit }}
   activeDeadlineSeconds: {{ .Values.migrate.activeDeadlineSeconds }}

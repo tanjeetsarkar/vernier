@@ -195,7 +195,7 @@ charts/vernier/
     ├── statefulset-postgres.yaml  # Optional local pgvector:pg17 StatefulSet + Service + PVC
     ├── statefulset-redis.yaml     # Optional local redis:7.4-alpine (AOF) StatefulSet + Service + PVC
     ├── statefulset-minio.yaml     # Optional local MinIO StatefulSet + Service + PVC
-    ├── job-migrate.yaml           # helm.sh/hook: post-install,pre-upgrade (alembic upgrade head)
+    ├── job-migrate.yaml           # regular Job on install (no --wait deadlock); pre-upgrade hook on upgrade
     ├── deployment-core.yaml       # vernier-core (:8000; wait-for-schema initContainer)
     ├── service-core.yaml          # ClusterIP exposing 8000
     ├── deployment-worker.yaml     # vernier-worker (`omni-bi worker` + core batch consumer)

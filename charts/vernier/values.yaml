@@ -27,6 +27,9 @@ secrets:
   create: false
   coreSecretName: vernier-core-secrets
   harnessSecretName: vernier-harness-secrets
+  # Optional: paste LLM_API_KEY here (e.g. in gitignored values-local.yaml) to create/update
+  # `vernier-llm-secret` automatically without touching pre-created core/harness secrets.
+  llmApiKey: ""
   # Only used when secrets.create=true (local dev convenience only; never commit real secrets)
   values:
     omniBiMasterKey: ""
@@ -60,10 +63,48 @@ env:
   llmProvider: openai
   llmBaseUrl: "http://localhost:11434/v1"
   llmModel: "qwen2.5:3b"
+  llmFastModel: ""
+  llmTimeoutSeconds: "120"
+  embeddingBaseUrl: ""
   embeddingModel: "nomic-embed-text"
   embeddingDim: "768"
   omniMockScript: ""
   omniMockDelayMs: "0"
+  defaultTimeoutSeconds: "180"
+  sqlRowLimit: "500"
+  sqlTimeoutSeconds: "10"
+  toolTimeoutSeconds: "30"
+  omniAutoDigestLlm: "false"
+  webSearchProvider: "none"
+  webSearchUrl: ""
+  webSearchAllowPrivateHosts: "false"
+  webSearchMaxResults: "5"
+  fetchMaxBytes: "2000000"
+  fetchTimeoutSeconds: "15"
+  omniContactUserAgent: "omni-bi/0.3 (+https://github.com/tanjeetsarkar/vernier)"
+  omniPlaywrightFallback: "false"
+  workflowAllowPrivateHosts: "false"
+  doclingUrl: ""
+  doclingTimeoutSeconds: "60"
+  omniBiAuthMode: "local"
+  omniAdminUsername: "admin"
+  omniAuthRequired: "false"
+  omniTrustedProxyIps: ""
+  omniOidcAdminGroups: ""
+  omniOidcApproverGroups: ""
+  omniOidcAnalystGroups: ""
+  mcpEnabled: "false"
+  uploadMaxBytes: "200000000"
+  omniPluginDirs: ""
+  routeSemanticMaxDistance: "0.55"
+  pgPoolMinSize: "2"
+  pgPoolMaxSize: "10"
+  redisStreamMaxlen: "50000"
+  redisClaimIdleMs: "120000"
+  workerPollIntervalSeconds: "1.0"
+  workerHeartbeatIntervalSeconds: "15.0"
+  workerHeartbeatTtlSeconds: "60.0"
+  workerDrainTimeoutSeconds: "25.0"
   expectedSchemaVersion: "12"
 
 config:
@@ -203,7 +244,7 @@ sandbox:
 
 migrate:
   backoffLimit: 3
-  activeDeadlineSeconds: 300
+  activeDeadlineSeconds: 600
   resources:
     requests:
       cpu: "100m"
@@ -258,6 +299,46 @@ minio:
       cpu: "1000m"
       memory: "768Mi"
 
+# Optional in-cluster SearXNG web search (mirrors compose.yaml `--profile search`).
+searxng:
+  enabled: false
+  image: searxng/searxng:latest
+  port: 8080
+  existingSecret: ""
+  secret: "vernier-local-change-me"
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "256Mi"
+    limits:
+      cpu: "500m"
+      memory: "512Mi"
+  settings: |
+    use_default_settings: true
+    search:
+      safe_search: 1
+      formats:
+        - html
+        - json
+    server:
+      limiter: false
+      public_instance: false
+      image_proxy: false
+
+# Optional in-cluster Docling Serve PDF/DOCX/PPTX parser (mirrors compose.yaml `--profile docs`).
+docling:
+  enabled: false
+  image: quay.io/docling-project/docling-serve:latest
+  port: 5001
+  enableUi: "false"
+  resources:
+    requests:
+      cpu: "250m"
+      memory: "1Gi"
+    limits:
+      cpu: "2000m"
+      memory: "4Gi"
+
 ingress:
   enabled: true
   className: nginx
@@ -279,6 +360,9 @@ networkPolicy:
     kubernetes.io/metadata.name: ingress-nginx
   allowPrivateEgressForCore: false
   allowPrivateEgressForHarness: false
+  # Optional single host CIDR allowed on ollamaEgressPort for local Ollama embeddings in kind.
+  ollamaEgressCidr: ""
+  ollamaEgressPort: 11434
   publicEgressExceptCidrs:
     - 10.0.0.0/8
     - 172.16.0.0/12

@@ -1,7 +1,7 @@
 """Opt-in live Kubernetes chaos & hot-reload test (`pytest -m k8s`).
 
 Requires a running kind/K8s deployment with >= 2 `vernier-harness` replicas and `K8S_BASE_URL`
-set (e.g. `http://127.0.0.1:8080`). Skipped automatically during offline `pytest`.
+set (e.g. `http://127.0.0.1:8000`). Skipped automatically during offline `pytest`.
 """
 
 from __future__ import annotations

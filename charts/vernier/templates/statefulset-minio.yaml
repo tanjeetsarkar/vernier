@@ -21,6 +21,7 @@ spec:
       containers:
         - name: minio
           image: {{ .Values.minio.image }}
+          imagePullPolicy: {{ default "IfNotPresent" .Values.minio.pullPolicy }}
           args: ["server", "/data", "--console-address", {{ printf ":%v" .Values.minio.consolePort | quote }}]
           ports:
             - name: api

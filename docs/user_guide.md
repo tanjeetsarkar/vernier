@@ -503,8 +503,8 @@ uv run omni-bi ingest dlt_connector --params '{
 ```
 
 ### Docling Serve & Web Search (SearXNG / Tavily / Exa)
-- **Docling Serve (PDF/DOCX/PPTX layout parsing):** run `docker compose --profile docs up -d` and set `DOCLING_URL=http://docling:5001` (or `http://127.0.0.1:5001` locally). Without it, Vernier falls back cleanly to local `pypdf`/DOCX XML extraction.
-- **Public web search:** run `docker compose --profile search up -d` with `WEB_SEARCH_PROVIDER=searxng` (Compose sets `WEB_SEARCH_URL=http://searxng:8080` automatically), **or** configure `WEB_SEARCH_PROVIDER=tavily` + `TAVILY_API_KEY` / `WEB_SEARCH_PROVIDER=exa` + `EXA_API_KEY`. Remember to also enable **Allow public web search** in the Settings menu (`⋮`).
+- **Docling Serve (PDF/DOCX/PPTX layout parsing):** run `docker compose --profile docs up -d` and set `DOCLING_URL=http://docling:5001` (or `http://127.0.0.1:5001` locally; on Kubernetes/Helm set `docling.enabled: true`). Without it, Vernier falls back cleanly to local `pypdf`/DOCX XML extraction.
+- **Public web search:** run `docker compose --profile search up -d` with `WEB_SEARCH_PROVIDER=searxng` (Compose sets `WEB_SEARCH_URL=http://searxng:8080` automatically; on Kubernetes/Helm set `searxng.enabled: true`, `env.webSearchProvider: "searxng"`, `env.webSearchAllowPrivateHosts: "true"`), **or** configure `WEB_SEARCH_PROVIDER=tavily` + `TAVILY_API_KEY` / `WEB_SEARCH_PROVIDER=exa` + `EXA_API_KEY`. On local `kind`, the app is served at `http://127.0.0.1:8000` (avoiding SearXNG `:8080`). Remember to also enable **Allow public web search** in the Settings menu (`⋮`).
 
 ---
 

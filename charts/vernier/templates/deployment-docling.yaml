@@ -1,0 +1,66 @@
+{{- if .Values.docling.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: docling
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+    {{- include "vernier.componentLabels" (dict "root" . "component" "docling") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: docling
+  template:
+    metadata:
+      labels:
+        {{- include "vernier.componentLabels" (dict "root" . "component" "docling") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: docling
+          image: {{ .Values.docling.image }}
+          imagePullPolicy: {{ default "IfNotPresent" .Values.docling.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.docling.port }}
+          env:
+            - name: DOCLING_SERVE_ENABLE_UI
+              value: {{ .Values.docling.enableUi | quote }}
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.docling.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: docling
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+    {{- include "vernier.componentLabels" (dict "root" . "component" "docling") | nindent 4 }}
+spec:
+  selector:
+    app: docling
+  ports:
+    - name: http
+      port: {{ .Values.docling.port }}
+      targetPort: http
+{{- end }}
