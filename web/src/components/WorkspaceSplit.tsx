@@ -876,13 +876,13 @@ export function WorkspaceSplit({
         </button>
       )}
       {mobile && railSheetOpen && (
-        <div className="fixed inset-0 z-40 md:hidden" data-testid="mobile-rail-sheet">
+        <div className="fixed inset-0 z-50 md:hidden" data-testid="mobile-rail-sheet">
           <div className="absolute inset-0 bg-ink/30" onClick={() => setRailSheetOpen(false)} />
           <section
             role="dialog"
             aria-modal="true"
             aria-label="Analysis & follow-up"
-            className="absolute inset-x-0 bottom-0 flex h-[78vh] flex-col rounded-t-2xl border-t border-border bg-surface shadow-xl"
+            className="absolute inset-x-0 bottom-0 flex h-[78dvh] max-h-[82dvh] flex-col rounded-t-2xl border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] shadow-xl"
           >
             <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-border-strong" />
             <header className="flex h-11 shrink-0 items-center justify-between border-b border-border px-4">
