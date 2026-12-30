@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Self, cast
 
@@ -58,18 +58,12 @@ class SkillIndexEntry:
     allowed_tools: list[str]
     version: str = "1.0.0"
     skill_md: str = ""
-    resources: list[str] = ()  # type: ignore[assignment]
+    resources: list[str] = field(default_factory=list)
     has_scripts: bool = False
     has_hooks: bool = False
     trust_tier: str = "tier_a_declarative"
     plugin_status: str = "active"
-    manifest_json: dict[str, Any] = None  # type: ignore[assignment]
-
-    def __post_init__(self) -> None:
-        if self.resources == ():
-            object.__setattr__(self, "resources", [])
-        if self.manifest_json is None:
-            object.__setattr__(self, "manifest_json", {})
+    manifest_json: dict[str, Any] = field(default_factory=dict)
 
 
 class HarnessPgStore(HarnessPhase5PgMixin):

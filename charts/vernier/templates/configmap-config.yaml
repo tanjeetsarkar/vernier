@@ -1,0 +1,35 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "vernier.fullname" . }}-config
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+data:
+  runtime.yaml: |
+    {{- toYaml .Values.config.runtime | nindent 4 }}
+  llm.yaml: |
+    {{- toYaml .Values.config.llm | nindent 4 }}
+  agents.yaml: |
+    {{- toYaml .Values.config.agents | nindent 4 }}
+  access.yaml: |
+    {{- toYaml .Values.config.access | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "vernier.fullname" . }}-prompts
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+data:
+  planner.yaml: |
+    {{- .Values.config.plannerPrompt | nindent 4 }}
+{{- if .Values.serviceAccount.create }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "vernier.serviceAccountName" . }}
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+{{- end }}

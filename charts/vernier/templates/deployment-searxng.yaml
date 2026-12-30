@@ -1,0 +1,99 @@
+{{- if .Values.searxng.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: searxng-settings
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+    {{- include "vernier.componentLabels" (dict "root" . "component" "searxng") | nindent 4 }}
+data:
+  settings.yml: |
+    {{- .Values.searxng.settings | nindent 4 }}
+{{- if not .Values.searxng.existingSecret }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: searxng-secret
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+    {{- include "vernier.componentLabels" (dict "root" . "component" "searxng") | nindent 4 }}
+type: Opaque
+stringData:
+  SEARXNG_SECRET: {{ .Values.searxng.secret | quote }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: searxng
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+    {{- include "vernier.componentLabels" (dict "root" . "component" "searxng") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: searxng
+  template:
+    metadata:
+      labels:
+        {{- include "vernier.componentLabels" (dict "root" . "component" "searxng") | nindent 8 }}
+      annotations:
+        checksum/searxng-settings: {{ .Values.searxng.settings | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: searxng
+          image: {{ .Values.searxng.image }}
+          imagePullPolicy: {{ default "IfNotPresent" .Values.searxng.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.searxng.port }}
+          env:
+            - name: SEARXNG_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ default "searxng-secret" .Values.searxng.existingSecret }}
+                  key: SEARXNG_SECRET
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.searxng.resources | nindent 12 }}
+          volumeMounts:
+            - name: settings
+              mountPath: /etc/searxng/settings.yml
+              subPath: settings.yml
+              readOnly: true
+      volumes:
+        - name: settings
+          configMap:
+            name: searxng-settings
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: searxng
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+    {{- include "vernier.componentLabels" (dict "root" . "component" "searxng") | nindent 4 }}
+spec:
+  selector:
+    app: searxng
+  ports:
+    - name: http
+      port: {{ .Values.searxng.port }}
+      targetPort: http
+{{- end }}

@@ -1,0 +1,27 @@
+{{- if .Values.core.pdb.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: vernier-core
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.core.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      app: vernier-core
+{{- end }}
+{{- if .Values.harness.pdb.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: vernier-harness
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.harness.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      app: vernier-harness
+{{- end }}

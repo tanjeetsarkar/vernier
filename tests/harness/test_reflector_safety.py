@@ -155,3 +155,215 @@ async def test_reflector_sanitizes_feedback_and_never_overwrites_active_plugins(
     assert "prj_secret" not in draft["skill_md"]
     assert "https://internal.corp" not in draft["skill_md"]
     assert "[redacted-ref]" in draft["skill_md"]
+
+
+def test_render_skill_md_produces_valid_yaml_frontmatter() -> None:
+    import yaml
+
+    from vernier_harness.reflector import _render_skill_md
+
+    rendered = _render_skill_md(
+        "SQL Conversion Recovery",
+        "Avoid errors: handle #special chars safely.",
+        "Use TRY_CAST.",
+        ["duckdb_sql", "list_sources"],
+    )
+    parts = rendered.split("---", 2)
+    fm = yaml.safe_load(parts[1])
+    assert fm["name"] == "sql-conversion-recovery"
+    assert fm["description"] == "Avoid errors: handle #special chars safely."
+    assert fm["allowed-tools"] == ["duckdb_sql", "list_sources"]
+
+
+async def test_reflector_reap_once_reclaims_pending_and_dlqs_after_max_deliveries() -> None:
+    class _FakeRedis:
+        def __init__(self) -> None:
+            self.acked: list[str] = []
+            self.dlq: list[dict[str, Any]] = []
+
+        async def xautoclaim(self, *_args: Any, **_kw: Any) -> Any:
+            return (
+                "0-0",
+                [
+                    (
+                        b"1-0",
+                        {
+                            b"run_id": b"run_reclaim",
+                            b"project_id": b"prj_default",
+                            b"event": LearningCompletedEvent(
+                                run_id="run_reclaim",
+                                project_id="prj_default",
+                                trigger="approval_rejected",
+                                source_id="apr_reclaim",
+                                feedback_note="Always verify units.",
+                            )
+                            .model_dump_json()
+                            .encode("utf-8"),
+                        },
+                    ),
+                    (b"2-0", {b"run_id": b"run_bad", b"project_id": b"prj_default"}),
+                ],
+                [],
+            )
+
+        async def xpending_range(self, _stream: str, _group: str, min: str, max: str, count: int) -> Any:
+            del max, count
+            return [{"times_delivered": 6 if min == "2-0" else 1}]
+
+        async def xadd(self, _stream: str, fields: dict[str, Any], **_kw: Any) -> str:
+            self.dlq.append(dict(fields))
+            return "9-0"
+
+        async def xack(self, _stream: str, _group: str, eid: str) -> int:
+            self.acked.append(eid)
+            return 1
+
+    pg = _FakeReflectorPg()
+    redis = _FakeRedis()
+    worker = ReflectorWorker(
+        pg=cast(HarnessPgStore, pg),
+        redis_client=redis,
+        consumer_name="pod-a",
+        max_deliveries=5,
+    )
+    outcomes = await worker.reap_once(min_idle_ms=0)
+    assert outcomes == ["ok", "dlq"]
+    assert redis.acked == ["1-0", "2-0"]
+    assert len(redis.dlq) == 1
+    assert len(pg.drafts) == 1
+
+
+async def test_harness_loop_emits_sql_failure_and_keeps_long_sql_in_tool_call(tmp_path: Any) -> None:
+    import json
+
+    from vernier_contracts.jobs import RunBudget, RunJob
+    from vernier_contracts.rpc import (
+        InternalToolResponse,
+        InternalToolSpec,
+        ProjectIntelSnapshot,
+        RunCommitResponse,
+    )
+    from vernier_harness.config import HarnessSettings
+    from vernier_harness.llm import MockHarnessLLM, MockTurn
+    from vernier_harness.loop import HarnessLoop
+
+    long_sql = "SELECT " + ", ".join(f"col_{i}" for i in range(45)) + " FROM sales"
+    assert len(long_sql) > 250
+
+    class _FakePg:
+        def __init__(self) -> None:
+            self.checkpoints: list[Any] = []
+
+        async def get_run_status(self, _run_id: str) -> str:
+            return "running"
+
+        async def update_run_state(self, _run_id: str, **_kw: Any) -> None:
+            return None
+
+        async def list_active_skills(self, _project_id: str) -> list[Any]:
+            return []
+
+        async def load_latest_checkpoint(self, _run_id: str) -> Any:
+            return None
+
+        async def save_checkpoint(self, cp: Any) -> None:
+            self.checkpoints.append(cp)
+
+        async def get_memory(self, _scope: str, _owner_id: str) -> Any:
+            return None
+
+        async def get_thread_memory_and_recent_turns(
+            self, _thread_id: str, _exclude_run_id: str, limit: int = 3
+        ) -> tuple[str, list[dict[str, str]]]:
+            del limit
+            return "", []
+
+        async def record_llm_usage(self, **_kw: Any) -> None:
+            return None
+
+    class _FakeRpc:
+        token = ""
+
+        async def ensure_fresh_token(self) -> None:
+            return None
+
+        async def list_tools(self) -> list[InternalToolSpec]:
+            return [
+                InternalToolSpec(
+                    name="duckdb_sql",
+                    category="tool",
+                    description="Run SQL",
+                    parameters={"type": "object"},
+                )
+            ]
+
+        async def get_project_intel(self, project_id: str) -> ProjectIntelSnapshot:
+            return ProjectIntelSnapshot(project_id=project_id, tier1_text="")
+
+        async def execute_tool(self, _req: Any) -> InternalToolResponse:
+            return InternalToolResponse(
+                ok=False,
+                error="conversion error",
+                summary="Query failed",
+                sql_failure="conversion",
+            )
+
+        async def commit_run(self, run_id: str, req: Any) -> RunCommitResponse:
+            return RunCommitResponse(run_id=run_id, final_answer=req.final_answer)
+
+    events: list[tuple[str, dict[str, Any]]] = []
+
+    async def _pub(_run_id: str, et: str, payload: dict[str, Any]) -> None:
+        events.append((et, dict(payload)))
+
+    llm = MockHarnessLLM(
+        [
+            MockTurn(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "call_1",
+                        "name": "duckdb_sql",
+                        "arguments": json.dumps({"sql": long_sql, "purpose": "total sales"}),
+                    }
+                ],
+            ),
+            MockTurn(content="Handled SQL error."),
+        ]
+    )
+    settings = HarnessSettings(_env_file=None, plugin_cache_dir=tmp_path)  # pyright: ignore[reportCallIssue]
+    import base64
+
+    fake_claims = (
+        base64.urlsafe_b64encode(json.dumps({"capabilities": ["research:run"]}).encode())
+        .decode()
+        .rstrip("=")
+    )
+    fake_jwt = f"hdr.{fake_claims}.sig"
+    rpc = _FakeRpc()
+    rpc.token = fake_jwt
+    loop = HarnessLoop(
+        settings=settings,
+        pg=cast(HarnessPgStore, _FakePg()),
+        llm=llm,
+        rpc=cast(Any, rpc),
+        publish_event=_pub,
+    )
+    outcome = await loop.execute(
+        RunJob(
+            run_id="run_sql_fail",
+            thread_id="thr_1",
+            project_id="prj_default",
+            user_id="alice",
+            prompt="Check sales",
+            principal_token=fake_jwt,
+            budget=RunBudget(),
+            idempotency_key="idem-sql-fail",
+        )
+    )
+    assert outcome == "completed"
+    tool_call = next(p for et, p in events if et == "tool_call")
+    tool_result = next(p for et, p in events if et == "tool_result")
+    sql_detail = next(d["value"] for d in tool_call["details"] if d["label"] == "sql")
+    assert len(sql_detail) == len(long_sql)
+    assert tool_result["sql_failure"] == "conversion"

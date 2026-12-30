@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { api } from '../api/client'
 import type { AdaptationRecord, Playbook, SourceTelemetry } from '../api/learningTypes'
-import type { ProjectSummary } from '../api/types'
+import type { AuthMe, ProjectSummary } from '../api/types'
+import { ApiError } from '../api/client'
 import { useSheet } from '../lib/sheet'
 import { SkillDraftDiff } from './SkillDraftDiff'
 import type { PluginRecord } from '../api/skillTypes'
@@ -107,14 +108,16 @@ const GROUPS = [
   { title: 'History', empty: 'No rolled-back or disabled changes.', match: (record: AdaptationRecord) => record.status === 'rolled_back' || record.status === 'disabled' },
 ]
 
-export function LearningDrawer({ projectId, onRun, onProjectsChanged }: {
+export function LearningDrawer({ projectId, principal, onRun, onProjectsChanged }: {
   projectId: string
+  principal?: AuthMe | null
   onRun: (playbook: Playbook) => Promise<void>
   onProjectsChanged: () => void
 }) {
   const { close } = useSheet()
   const [data, setData] = useState<LearningData | null>(null)
   const [learnedDrafts, setLearnedDrafts] = useState<PluginRecord[]>([])
+  const [draftsError, setDraftsError] = useState<string | null>(null)
   const [openDiffId, setOpenDiffId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [changing, setChanging] = useState(false)
@@ -122,6 +125,13 @@ export function LearningDrawer({ projectId, onRun, onProjectsChanged }: {
   const [changeError, setChangeError] = useState<string | null>(null)
   const lifetime = useRef<AbortSignal | null>(null)
   const pending = useRef(false)
+  const role = principal?.role ?? 'viewer'
+  const canApprovePlugin = (plugin: PluginRecord) => {
+    if (plugin.scope === 'global' || plugin.trust_tier !== 'tier_a_declarative') {
+      return role === 'admin'
+    }
+    return role === 'approver' || role === 'admin'
+  }
 
   const load = useCallback((signal: AbortSignal) =>
     Promise.all([api.project(projectId), api.adaptations(projectId), api.learningSources(projectId), api.playbooks(projectId)])
@@ -143,6 +153,7 @@ export function LearningDrawer({ projectId, onRun, onProjectsChanged }: {
     api.skillsCatalog(projectId).then(
       (res) => {
         if (!scope.signal.aborted) {
+          setDraftsError(null)
           setLearnedDrafts(
             res.installed_plugins.filter(
               (p) =>
@@ -152,8 +163,11 @@ export function LearningDrawer({ projectId, onRun, onProjectsChanged }: {
           )
         }
       },
-      () => {
-        // Older tests or v1.2 fixtures may not stub /v1/skills/catalog.
+      (e: unknown) => {
+        if (scope.signal.aborted) return
+        // Older v1.2 fixtures may omit /v1/skills/catalog (404); surface unexpected failures.
+        if (e instanceof ApiError && e.status === 404) return
+        setDraftsError(e instanceof Error ? e.message : String(e))
       },
     )
     return () => scope.abort()
@@ -260,9 +274,14 @@ export function LearningDrawer({ projectId, onRun, onProjectsChanged }: {
               </>
             ) : <p className={EMPTY}>No playbooks yet.</p>}
           </section>
-          {learnedDrafts.length > 0 && (
+          {(learnedDrafts.length > 0 || draftsError) && (
             <section className="space-y-2" data-testid="learning-skill-drafts">
               <h3 className="font-semibold text-slate-800">Learned SKILL.md drafts</h3>
+              {draftsError && (
+                <p className="text-xs text-rose-700 [overflow-wrap:anywhere]" role="alert">
+                  Could not load learned skill drafts: {draftsError}
+                </p>
+              )}
               <ul className="space-y-2">
                 {learnedDrafts.map((plugin) => (
                   <li key={plugin.plugin_id} className={CARD}>
@@ -278,16 +297,18 @@ export function LearningDrawer({ projectId, onRun, onProjectsChanged }: {
                       >
                         {openDiffId === plugin.plugin_id ? 'Hide diff' : 'Review diff'}
                       </button>
-                      <button
-                        type="button"
-                        className={ACTION}
-                        disabled={locked}
-                        onClick={() =>
-                          void change('approve learned skill', () => api.approvePlugin(plugin.plugin_id))
-                        }
-                      >
-                        Approve &amp; Hot-Reload
-                      </button>
+                      {canApprovePlugin(plugin) && (
+                        <button
+                          type="button"
+                          className={ACTION}
+                          disabled={locked}
+                          onClick={() =>
+                            void change('approve learned skill', () => api.approvePlugin(plugin.plugin_id))
+                          }
+                        >
+                          Approve &amp; Hot-Reload
+                        </button>
+                      )}
                     </div>
                     {openDiffId === plugin.plugin_id && (
                       <div className="pt-2">

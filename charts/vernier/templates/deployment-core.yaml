@@ -1,0 +1,269 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vernier-core
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+    {{- include "vernier.componentLabels" (dict "root" . "component" "vernier-core") | nindent 4 }}
+spec:
+  replicas: {{ .Values.core.replicas }}
+  selector:
+    matchLabels:
+      app: vernier-core
+  template:
+    metadata:
+      labels:
+        {{- include "vernier.componentLabels" (dict "root" . "component" "vernier-core") | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap-config.yaml") . | sha256sum }}
+        checksum/llm-key: {{ .Values.secrets.llmApiKey | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "vernier.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.core.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+        {{- include "vernier.waitForSchema" (dict "root" . "image" .Values.images.core "secretName" .Values.secrets.coreSecretName) | nindent 8 }}
+      containers:
+        - name: core
+          image: {{ include "vernier.image" .Values.images.core }}
+          imagePullPolicy: {{ .Values.images.core.pullPolicy }}
+          command: ["omni-bi", "serve", "--host", "0.0.0.0", "--port", {{ .Values.core.port | quote }}]
+          ports:
+            - name: http
+              containerPort: {{ .Values.core.port }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          env:
+            - name: HOME
+              value: /tmp
+            - name: TMPDIR
+              value: /tmp
+            - name: OMNI_DATA_DIR
+              value: /data
+            - name: OMNI_CONFIG_DIR
+              value: /config
+            - name: STORE_BACKEND
+              value: {{ .Values.env.storeBackend | quote }}
+            - name: BLOB_BACKEND
+              value: {{ .Values.env.blobBackend | quote }}
+            - name: BUS_BACKEND
+              value: {{ .Values.env.busBackend | quote }}
+            - name: HARNESS_MODE
+              value: {{ .Values.env.harnessMode | quote }}
+            - name: INTERNAL_RPC_ENABLED
+              value: {{ .Values.env.internalRpcEnabled | quote }}
+            - name: INTERNAL_JWT_TTL_SECONDS
+              value: {{ .Values.env.internalJwtTtlSeconds | quote }}
+            - name: SANDBOX_URL
+              value: {{ printf "http://vernier-sandbox:%v" .Values.sandbox.port | quote }}
+            - name: S3_ENDPOINT_URL
+              value: {{ include "vernier.s3EndpointUrl" . | quote }}
+            - name: S3_BUCKET
+              value: {{ .Values.env.s3Bucket | quote }}
+            - name: S3_REGION
+              value: {{ .Values.env.s3Region | quote }}
+            - name: S3_USE_PATH_STYLE
+              value: {{ .Values.env.s3UsePathStyle | quote }}
+            - name: S3_AUTO_CREATE_BUCKET
+              value: {{ .Values.env.s3AutoCreateBucket | quote }}
+            - name: OMNI_READYZ_REQUIRE_WORKER
+              value: {{ .Values.env.omniReadyzRequireWorker | quote }}
+            - name: OMNI_READYZ_CHECK_LLM
+              value: {{ .Values.env.omniReadyzCheckLlm | quote }}
+            - name: PLUGIN_ALLOW_AUTO_ACTIVATE_TIER_A
+              value: {{ .Values.env.pluginAllowAutoActivateTierA | quote }}
+            - name: PLUGIN_GITHUB_ALLOWLIST
+              value: {{ .Values.env.pluginGithubAllowlist | quote }}
+            - name: PLUGIN_MAX_BUNDLE_BYTES
+              value: {{ .Values.env.pluginMaxBundleBytes | quote }}
+            - name: PLUGIN_MAX_EXTRACTED_BYTES
+              value: {{ .Values.env.pluginMaxExtractedBytes | quote }}
+            - name: LLM_PROVIDER
+              value: {{ .Values.env.llmProvider | quote }}
+            - name: LLM_BASE_URL
+              value: {{ .Values.env.llmBaseUrl | quote }}
+            - name: LLM_MODEL
+              value: {{ .Values.env.llmModel | quote }}
+            - name: LLM_TIMEOUT_SECONDS
+              value: {{ .Values.env.llmTimeoutSeconds | quote }}
+            {{- if .Values.env.embeddingBaseUrl }}
+            - name: EMBEDDING_BASE_URL
+              value: {{ .Values.env.embeddingBaseUrl | quote }}
+            {{- end }}
+            - name: EMBEDDING_MODEL
+              value: {{ .Values.env.embeddingModel | quote }}
+            - name: EMBEDDING_DIM
+              value: {{ .Values.env.embeddingDim | quote }}
+            - name: DEFAULT_TIMEOUT_SECONDS
+              value: {{ .Values.env.defaultTimeoutSeconds | quote }}
+            - name: SQL_ROW_LIMIT
+              value: {{ .Values.env.sqlRowLimit | quote }}
+            - name: SQL_TIMEOUT_SECONDS
+              value: {{ .Values.env.sqlTimeoutSeconds | quote }}
+            - name: TOOL_TIMEOUT_SECONDS
+              value: {{ .Values.env.toolTimeoutSeconds | quote }}
+            - name: OMNI_AUTO_DIGEST_LLM
+              value: {{ .Values.env.omniAutoDigestLlm | quote }}
+            - name: WEB_SEARCH_PROVIDER
+              value: {{ .Values.env.webSearchProvider | quote }}
+            {{- $wsUrl := include "vernier.webSearchUrl" . }}
+            {{- if $wsUrl }}
+            - name: WEB_SEARCH_URL
+              value: {{ $wsUrl | quote }}
+            {{- end }}
+            - name: WEB_SEARCH_ALLOW_PRIVATE_HOSTS
+              value: {{ .Values.env.webSearchAllowPrivateHosts | quote }}
+            - name: WEB_SEARCH_MAX_RESULTS
+              value: {{ .Values.env.webSearchMaxResults | quote }}
+            - name: FETCH_MAX_BYTES
+              value: {{ .Values.env.fetchMaxBytes | quote }}
+            - name: FETCH_TIMEOUT_SECONDS
+              value: {{ .Values.env.fetchTimeoutSeconds | quote }}
+            - name: OMNI_CONTACT_USER_AGENT
+              value: {{ .Values.env.omniContactUserAgent | quote }}
+            - name: OMNI_PLAYWRIGHT_FALLBACK
+              value: {{ .Values.env.omniPlaywrightFallback | quote }}
+            - name: WORKFLOW_ALLOW_PRIVATE_HOSTS
+              value: {{ .Values.env.workflowAllowPrivateHosts | quote }}
+            {{- $doclingUrl := include "vernier.doclingUrl" . }}
+            {{- if $doclingUrl }}
+            - name: DOCLING_URL
+              value: {{ $doclingUrl | quote }}
+            {{- end }}
+            - name: DOCLING_TIMEOUT_SECONDS
+              value: {{ .Values.env.doclingTimeoutSeconds | quote }}
+            - name: OMNI_BI_AUTH_MODE
+              value: {{ .Values.env.omniBiAuthMode | quote }}
+            - name: OMNI_ADMIN_USERNAME
+              value: {{ .Values.env.omniAdminUsername | quote }}
+            - name: OMNI_AUTH_REQUIRED
+              value: {{ .Values.env.omniAuthRequired | quote }}
+            - name: OMNI_TRUSTED_PROXY_IPS
+              value: {{ .Values.env.omniTrustedProxyIps | quote }}
+            - name: OMNI_OIDC_ADMIN_GROUPS
+              value: {{ .Values.env.omniOidcAdminGroups | quote }}
+            - name: OMNI_OIDC_APPROVER_GROUPS
+              value: {{ .Values.env.omniOidcApproverGroups | quote }}
+            - name: OMNI_OIDC_ANALYST_GROUPS
+              value: {{ .Values.env.omniOidcAnalystGroups | quote }}
+            - name: MCP_ENABLED
+              value: {{ .Values.env.mcpEnabled | quote }}
+            - name: UPLOAD_MAX_BYTES
+              value: {{ .Values.env.uploadMaxBytes | quote }}
+            - name: OMNI_PLUGIN_DIRS
+              value: {{ .Values.env.omniPluginDirs | quote }}
+            - name: ROUTE_SEMANTIC_MAX_DISTANCE
+              value: {{ .Values.env.routeSemanticMaxDistance | quote }}
+            - name: PG_POOL_MIN_SIZE
+              value: {{ .Values.env.pgPoolMinSize | quote }}
+            - name: PG_POOL_MAX_SIZE
+              value: {{ .Values.env.pgPoolMaxSize | quote }}
+            - name: REDIS_STREAM_MAXLEN
+              value: {{ .Values.env.redisStreamMaxlen | quote }}
+            - name: REDIS_CLAIM_IDLE_MS
+              value: {{ .Values.env.redisClaimIdleMs | quote }}
+            - name: WORKER_POLL_INTERVAL_SECONDS
+              value: {{ .Values.env.workerPollIntervalSeconds | quote }}
+            - name: WORKER_HEARTBEAT_INTERVAL_SECONDS
+              value: {{ .Values.env.workerHeartbeatIntervalSeconds | quote }}
+            - name: WORKER_HEARTBEAT_TTL_SECONDS
+              value: {{ .Values.env.workerHeartbeatTtlSeconds | quote }}
+            - name: WORKER_DRAIN_TIMEOUT_SECONDS
+              value: {{ .Values.env.workerDrainTimeoutSeconds | quote }}
+            {{- if .Values.env.omniMockScript }}
+            - name: OMNI_MOCK_SCRIPT
+              value: {{ .Values.env.omniMockScript | quote }}
+            {{- end }}
+            - name: OMNI_MOCK_DELAY_MS
+              value: {{ .Values.env.omniMockDelayMs | quote }}
+            - name: OMNI_BI_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.coreSecretName }}
+                  key: OMNI_BI_MASTER_KEY
+            - name: INTERNAL_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.coreSecretName }}
+                  key: INTERNAL_JWT_SECRET
+            - name: INTERNAL_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.coreSecretName }}
+                  key: INTERNAL_SERVICE_TOKEN
+            - name: OMNI_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.coreSecretName }}
+                  key: OMNI_DATABASE_URL
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.coreSecretName }}
+                  key: REDIS_URL
+            - name: S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.coreSecretName }}
+                  key: S3_ACCESS_KEY
+            - name: S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.coreSecretName }}
+                  key: S3_SECRET_KEY
+            - name: LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ if .Values.secrets.llmApiKey }}{{ include "vernier.fullname" . }}-llm-secret{{ else }}{{ .Values.secrets.coreSecretName }}{{ end }}
+                  key: LLM_API_KEY
+                  optional: true
+            - name: OMNI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.coreSecretName }}
+                  key: OMNI_API_KEY
+                  optional: true
+            {{- with .Values.core.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.core.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: prompts
+              mountPath: /config/prompts
+              readOnly: true
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: config
+          configMap:
+            name: {{ include "vernier.fullname" . }}-config
+        - name: prompts
+          configMap:
+            name: {{ include "vernier.fullname" . }}-prompts

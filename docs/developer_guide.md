@@ -372,7 +372,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `web/src/lib/useProjectThread.ts` | Loads the active project's thread history and starts scoped runs. |
 | `web/src/lib/workspaceSession.ts` | Per-project memory + `localStorage` cache for active thread, stage mode, rail collapse, scroll position, and last project ID. |
 | `web/src/styles/motion.css` | GPU-composited optical precision motion tokens and classes (`prefers-reduced-motion` guarded). |
-| `web/src/components/LearningDrawer.tsx` | Scoped audit and review controls, source reliability, and playbook activation/rerun. |
+| `web/src/components/LearningDrawer.tsx` | Scoped audit and review controls, source reliability, playbook activation/rerun, and RBAC-gated learned `SKILL.md` draft approval with diffs. |
 | `web/src/components/DecisionCheckIn.tsx` | Decision outcome and review date editing. |
 | `web/src/lib/format.ts` | `showValue`: display text for any cell value. |
 | `web/src/lib/chartTheme.ts` | Vernier ECharts light/dark palette and `buildChartOption` helper. |
@@ -643,7 +643,7 @@ In v2.0 Docker/Kubernetes deployments, **`PostgresStore` (`STORE_BACKEND=postgre
 | `DuckDBAnalyticsStore` | Silver Parquet (S3-cached or local) | Ephemeral `:memory:` read-only DuckDB connections with `allowed_paths`, `enable_external_access=false`, `lock_configuration=true`, `sql_guard` validation, row caps, and timeouts. |
 | exports | `data/exports/` | Briefs written by `export_report`. |
 
-Shared cross-service Pydantic v2 schemas live in `src/vernier_contracts/` (`principal.py`, `jobs.py`, `rpc.py`, `skills.py`, `sandbox.py`) with zero imports from `omni_bi`, `duckdb`, or `pandera`.
+Shared cross-service Pydantic v2 schemas live in `src/vernier_contracts/` (`principal.py`, `jobs.py`, `batches.py`, `rpc.py`, `skills.py`, `sandbox.py`, `streams.py`) with zero imports from `omni_bi`, `duckdb`, or `pandera`.
 
 Schema changes use Alembic migrations under `alembic/versions/` (`0001_v0_3_baseline` through `0010_v2_0_harness_skills_and_checkpoints`, matching `SCHEMA_VERSION = 12`); `compose.yaml` runs `alembic upgrade head` in the `migrate` service before starting `vernier-worker` and `vernier-api`.
 
@@ -711,7 +711,7 @@ Mounted on port `8000` (never exposed through Ingress; optional dedicated port `
 | `GET /internal/v1/approvals/{approval_id}` | `intelligence:read` | Reads approval state and digest scoped to JWT `project_id`. |
 | `POST /internal/v1/audit/events` | valid JWT | Appends sanitized `AuditEvent` forcing `actor_id`, `actor_role`, and `project_id` from JWT (`202`). |
 
-Standalone **7-pillar Harness** lives in `src/vernier_harness/` (`config.py`, `llm.py`, `pg_store.py`, `memory.py`, `context.py`, `tools.py`, `permission.py`, `verifier.py`, `skills_runtime.py`, `loop.py`, `orchestrator.py`, `app.py`) and ships in `Dockerfile.harness` (zero `omni_bi`, `duckdb`, `pandera`, or `pyarrow` imports; zero Core secrets). Set `HARNESS_MODE=remote` (default in `compose.yaml`) to dispatch runs and HITL resumes over Redis Stream `vernier:jobs:harness:run`.
+Standalone **7-pillar Harness** lives in `src/vernier_harness/` (`config.py`, `llm.py`, `pg_store.py`, `pg_phase5.py`, `memory.py`, `context.py`, `tools.py`, `permission.py`, `verifier.py`, `sandbox_client.py`, `skills_runtime.py`, `subagents.py`, `loop.py`, `batch_runner.py`, `reflector.py`, `orchestrator.py`, `app.py`) and ships in `Dockerfile.harness` (zero `omni_bi`, `duckdb`, `pandera`, or `pyarrow` imports; zero Core secrets). Set `HARNESS_MODE=remote` (default in `compose.yaml`) to dispatch runs and HITL resumes over Redis Stream `vernier:jobs:harness:run`.
 
 **Warm Sandbox Pool** lives in `src/vernier_sandbox/` (`server.py`, `executor.py`) and ships in `Dockerfile.sandbox` (Python 3.12 + Node 22 + bash, zero `omni_bi`/DB/Redis/S3 imports or secrets). In `compose.yaml`, `vernier-sandbox` joins only the `internal: true` `sandbox_net` network with `read_only: true`, `cap_drop: [ALL]`, and non-root UID 1000. `vernier-harness` brokers SHA-256-verified plugin tarballs from Core (`/internal/v1/plugins/{id}/bundles/{sha}`) to Sandbox (`HEAD/PUT /bundles/{id}/{sha}`) and listens on Redis Pub/Sub `vernier:control:plugins:reloaded` for zero-restart hot-reload.
 
@@ -731,6 +731,21 @@ Operational invariants for remote Harness runs:
 - **LLM resilience (`llm.py`):** `OpenAIHarnessLLM.chat()` formats `error.message`, `metadata.provider_name`, and `metadata.raw`, strips rejected `temperature`, and retries transient upstream `404`s (e.g., `openrouter/free` router drops) up to 2 times with exponential backoff without retrying permanent `404` errors.
 - **Commit timeout & reclaim idempotency (`tools.py`, `loop.py`):** `commit_run()` uses a `90s` HTTP timeout (`45s` for other Core RPCs) above Core's `45s` fallback ontology extraction bound; `execute()` short-circuits runs already in `completed`/`cancelled`/`failed`, and `commit_run()` timeout/`409` checks Postgres status before deciding whether to return `completed`/`cancelled` or re-raise.
 - **Configurable budgets (`config/agents.yaml`):** `ResearchConfig` (`omni_bi/config_loader.py`), `RunBudget` (`vernier_contracts/jobs.py`), and `HarnessResearchLimits` (`vernier_harness/config.py`) share `research.max_steps` (`1–100`, default `12`), `research.max_tool_calls` (`1–1000`, default `24`), and `research.max_facets` (`1–25`, default `5`). `RunManager._run_budget()` forwards `research.max_tool_calls` instead of hardcoding `24`.
+
+### Bulk orchestration & Hermes self-learning (v2.0 Phase 5)
+
+1. **Batch API (`omni_bi/api/routes/batches.py`):** `POST /v1/batches` (`analyst`+; idempotent via `idempotency_key`) returns `503` if `BUS_BACKEND != redis` and `501` for `bulk_transform`. `bulk_research` fans out to `vernier:jobs:harness:batch`; `bulk_ingest` fans out to `vernier:jobs:worker`. `POST /v1/batches/{batch_id}/cancel` returns `409` on terminal batches and cancels linked active `runs`.
+2. **Consumers & rollups:** `omni-bi worker` starts `run_core_batch_loop()` (`omni_bi/worker/batch_consumer.py`) alongside `WorkerRunner` when `BUS_BACKEND=redis`; `vernier-harness` runs `process_batch_entry()` (`vernier_harness/batch_runner.py`). Both enforce `max_in_flight`, perform non-blocking requeue retries, reclaim deferred/crashed entries via `XAUTOCLAIM` with bounded delivery counts, quarantine poison pills to `vernier:jobs:dlq`, and share `compute_batch_rollup()` (`vernier_contracts/batches.py`). `batch_runner.py` refreshes/reissues `bulk_research` JWTs via `/internal/v1/auth/reissue` if queued past TTL.
+3. **Reflector (`vernier_harness/reflector.py`, `pg_phase5.py`):** Consumes `vernier:learning:completed` (`reflector-workers`) with `XAUTOCLAIM` reaping. Reads only structured `tool_call`/`tool_result` metadata (`sql_failure` emitted by `loop.py`, `sql` preserved to `600` chars) and sanitized explicit human feedback — never raw web HTML or doc bodies. Serializes YAML frontmatter via `yaml.safe_dump` and writes drafts strictly as `origin='learned'`, `status='draft'` until promoted via `POST /v1/plugins/{plugin_id}/approve` (triggering instant Redis hot-reload).
+4. **Unified UI:** `SkillsCatalog.tsx` + `SkillDraftDiff.tsx` (under **Extensions → Skills & Plugins**) expose built-in Research Packs, installed plugins, runtime installer, and diff review; `LearningDrawer.tsx` mirrors learned drafts with role-gated approval (`approver`/`admin`) and surfaces non-404 fetch errors.
+
+Reference tests: `tests/harness/test_batch_fanout.py`, `tests/harness/test_reflector_safety.py`, `tests/store/test_batch_jobs_parity.py`, `tests/integration/test_batches_api_and_worker.py`.
+
+### Kubernetes & Helm packaging (v2.0 Phase 6)
+
+- **Umbrella chart:** `charts/vernier/` (`Chart.yaml`, `values.yaml`, `values-local.yaml`, `values-prod.yaml`, `templates/`) deploys `vernier-core` (`:8000`, `/internal` denied at Ingress when `blockInternalSnippet: true`), `vernier-worker`, `vernier-harness` (`:8082`, `terminationGracePeriodSeconds: 45`), `vernier-sandbox` (`:8090`, zero secrets, `readOnlyRootFilesystem: true`, deny-all egress `NetworkPolicy`, `runtimeClassName: gvisor` in prod), optional in-cluster `postgresql`/`redis`/`minio` `StatefulSet`s, optional `searxng` (`:8080`) & `docling` (`:5001`) Deployments (`WEB_SEARCH_URL` / `DOCLING_URL` auto-wired with scoped `NetworkPolicy`), optional `vernier-llm-secret` (`secrets.llmApiKey`), `networkPolicy.ollamaEgressCidr` for local host Ollama embeddings, HPA/KEDA, PDB, and a `helm test` smoke pod (`templates/tests/test-smoke.yaml`).
+- **Deadlock-free migrations:** `templates/job-migrate.yaml` runs `alembic upgrade head` as a regular Job (`vernier-migrate-install`) on fresh installs (alongside in-chart Postgres, avoiding the `post-install` vs `--wait` deadlock) and as a `pre-upgrade` hook (`vernier-migrate`) on upgrades, while `core`, `worker`, and `harness` wait for `meta.schema_version >= expectedSchemaVersion` via initContainer.
+- **Local `kind` & chaos verification:** `deploy/kind/kind-config.yaml` exposes Ingress on host port **`8000`** (`http://127.0.0.1:8000`, matching Compose and avoiding SearXNG `:8080`); `scripts/kind_smoke_test.sh` builds/loads images, creates split least-privilege secrets, deploys Helm, verifies zero-secret sandbox isolation, and tests zero-restart hot-reload. `tests/integration/test_k8s_bulk_chaos.py` runs under `pytest -m k8s`, and `web/playwright.config.ts` accepts `E2E_BASE_URL` to run Playwright against the Ingress URL.
 
 ## 12. Testing strategy
 

@@ -654,9 +654,41 @@ def worker(
             else settings.worker_drain_timeout_seconds,
         )
         runner.install_signal_handlers()
+        batch_stop = asyncio.Event()
+        batch_task: asyncio.Task[None] | None = None
+        batch_services = None
+        batch_redis = None
+        if settings.bus_backend == "redis" and settings.redis_url is not None:
+            import redis.asyncio as aioredis
+
+            from omni_bi.services import build_services
+            from omni_bi.worker.batch_consumer import run_core_batch_loop
+
+            batch_services = await build_services(settings)
+            batch_redis = aioredis.from_url(settings.redis_url.get_secret_value())
+            batch_task = asyncio.create_task(
+                run_core_batch_loop(
+                    services=batch_services,
+                    redis_client=batch_redis,
+                    consumer_name=runner.worker_id,
+                    stop_event=batch_stop,
+                ),
+                name=f"core-batch-consumer:{runner.worker_id}",
+            )
         try:
             await runner.run()
         finally:
+            batch_stop.set()
+            if batch_task is not None:
+                try:
+                    await asyncio.wait_for(batch_task, timeout=15.0)
+                except TimeoutError:
+                    batch_task.cancel()
+                    await asyncio.gather(batch_task, return_exceptions=True)
+            if batch_redis is not None:
+                await batch_redis.aclose()
+            if batch_services is not None:
+                await batch_services.close()
             await queue.close()
             await store.close()
 

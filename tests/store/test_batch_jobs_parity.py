@@ -80,6 +80,10 @@ async def test_sqlite_batch_lifecycle_idempotency_and_partial_failed(tmp_path: P
 
         counts = await store.get_batch_counts("bat_1")
         assert (counts.completed, counts.dlq, counts.queued, counts.running) == (3, 1, 0, 0)
+
+        # Cancelling a terminal batch must never regress its status to `cancelled`.
+        after_cancel = await store.cancel_batch_job("bat_1", "prj_default")
+        assert after_cancel is not None and after_cancel.status == "partial_failed"
     finally:
         await store.close()
 
@@ -103,5 +107,7 @@ async def test_postgres_batch_parity() -> None:
         await store.claim_batch_item(items[1].item_id)
         done = await store.complete_batch_item(items[1].item_id, result_json={"ok": True})
         assert done is not None and done.status == "completed" and done.batch_id == saved.batch_id
+        after_cancel = await store.cancel_batch_job(saved.batch_id, "prj_default")
+        assert after_cancel is not None and after_cancel.status == "completed"
     finally:
         await store.close()

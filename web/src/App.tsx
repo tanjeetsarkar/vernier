@@ -290,6 +290,7 @@ function ProjectSession({
       <LearningDrawer
         key={projectId}
         projectId={projectId}
+        principal={principal}
         onRun={startPlaybook}
         onProjectsChanged={onProjectsChanged}
       />,

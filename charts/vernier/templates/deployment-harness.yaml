@@ -1,0 +1,135 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vernier-harness
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+    {{- include "vernier.componentLabels" (dict "root" . "component" "vernier-harness") | nindent 4 }}
+spec:
+  replicas: {{ .Values.harness.replicas }}
+  selector:
+    matchLabels:
+      app: vernier-harness
+  template:
+    metadata:
+      labels:
+        {{- include "vernier.componentLabels" (dict "root" . "component" "vernier-harness") | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap-config.yaml") . | sha256sum }}
+        checksum/llm-key: {{ .Values.secrets.llmApiKey | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "vernier.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.harness.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+        {{- include "vernier.waitForSchema" (dict "root" . "image" .Values.images.harness "secretName" .Values.secrets.harnessSecretName) | nindent 8 }}
+      containers:
+        - name: harness
+          image: {{ include "vernier.image" .Values.images.harness }}
+          imagePullPolicy: {{ .Values.images.harness.pullPolicy }}
+          ports:
+            - name: health
+              containerPort: {{ .Values.harness.port }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          env:
+            - name: HOME
+              value: /tmp
+            - name: TMPDIR
+              value: /tmp
+            - name: OMNI_CONFIG_DIR
+              value: /config
+            - name: CORE_INTERNAL_URL
+              value: {{ printf "http://vernier-core:%v" .Values.core.port | quote }}
+            - name: SANDBOX_URL
+              value: {{ printf "http://vernier-sandbox:%v" .Values.sandbox.port | quote }}
+            - name: HARNESS_HEALTH_HOST
+              value: "0.0.0.0"
+            - name: HARNESS_HEALTH_PORT
+              value: {{ .Values.harness.port | quote }}
+            - name: HARNESS_CONCURRENCY
+              value: {{ .Values.harness.concurrency | quote }}
+            - name: LLM_PROVIDER
+              value: {{ .Values.env.llmProvider | quote }}
+            - name: LLM_BASE_URL
+              value: {{ .Values.env.llmBaseUrl | quote }}
+            - name: LLM_MODEL
+              value: {{ .Values.env.llmModel | quote }}
+            {{- if .Values.env.llmFastModel }}
+            - name: LLM_FAST_MODEL
+              value: {{ .Values.env.llmFastModel | quote }}
+            {{- end }}
+            - name: LLM_TIMEOUT_SECONDS
+              value: {{ .Values.env.llmTimeoutSeconds | quote }}
+            - name: DEFAULT_TIMEOUT_SECONDS
+              value: {{ .Values.env.defaultTimeoutSeconds | quote }}
+            - name: REDIS_CLAIM_IDLE_MS
+              value: {{ .Values.env.redisClaimIdleMs | quote }}
+            - name: PG_POOL_MIN_SIZE
+              value: {{ .Values.env.pgPoolMinSize | quote }}
+            - name: PG_POOL_MAX_SIZE
+              value: {{ .Values.env.pgPoolMaxSize | quote }}
+            {{- if .Values.env.omniMockScript }}
+            - name: OMNI_MOCK_SCRIPT
+              value: {{ .Values.env.omniMockScript | quote }}
+            {{- end }}
+            - name: OMNI_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.harnessSecretName }}
+                  key: OMNI_DATABASE_URL
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.harnessSecretName }}
+                  key: REDIS_URL
+            - name: INTERNAL_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.harnessSecretName }}
+                  key: INTERNAL_SERVICE_TOKEN
+            - name: LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ if .Values.secrets.llmApiKey }}{{ include "vernier.fullname" . }}-llm-secret{{ else }}{{ .Values.secrets.harnessSecretName }}{{ end }}
+                  key: LLM_API_KEY
+                  optional: true
+            {{- with .Values.harness.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.harness.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: prompts
+              mountPath: /config/prompts
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: config
+          configMap:
+            name: {{ include "vernier.fullname" . }}-config
+        - name: prompts
+          configMap:
+            name: {{ include "vernier.fullname" . }}-prompts

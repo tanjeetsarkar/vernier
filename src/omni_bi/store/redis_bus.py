@@ -18,6 +18,7 @@ from omni_bi.store.redis_setup import (
     ensure_redis_streams,
     run_event_channel,
 )
+from vernier_contracts.streams import decode_stream_fields, decode_stream_value
 
 log = logging.getLogger(__name__)
 
@@ -185,7 +186,7 @@ class RedisEventBus:
         for entry_id, raw_fields in raw_messages:
             if raw_fields is None:
                 continue
-            out.append((_to_str(entry_id), {_to_str(k): _to_str(v) for k, v in raw_fields.items()}))
+            out.append((decode_stream_value(entry_id), decode_stream_fields(raw_fields)))
         return out
 
     async def send_to_dlq(self, origin_stream: str, entry_id: str, fields: dict[str, Any], error: str) -> str:
@@ -206,17 +207,11 @@ class RedisEventBus:
             await self.redis.aclose()
 
 
-def _to_str(value: Any) -> str:
-    return value.decode("utf-8") if isinstance(value, bytes) else str(value)
-
-
 def _normalize_stream_entries(response: Any) -> list[tuple[str, dict[str, str]]]:
     if not response:
         return []
     entries: list[tuple[str, dict[str, str]]] = []
     for _stream_name, messages in response:
         for entry_id, raw_fields in messages:
-            entries.append(
-                (_to_str(entry_id), {_to_str(k): _to_str(v) for k, v in raw_fields.items()})
-            )
+            entries.append((decode_stream_value(entry_id), decode_stream_fields(raw_fields)))
     return entries

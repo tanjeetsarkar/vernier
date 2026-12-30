@@ -122,7 +122,7 @@ flowchart TB
 ## 7. Migration Strategy & Backward Compatibility
 
 1. **Dual-Backend Continuity**: Existing v1.2 single-host Docker Compose users continue working via `STORE_BACKEND=sqlite` and `BLOB_BACKEND=local`. Kubernetes/Helm deployments default to `postgres`, `s3`, and `redis`.
-2. **Database Migration**: Alembic Migration `0010` adds v2.0 tables (`run_checkpoints`, `agent_memory`, `plugin_registry`, `plugin_bundles`, `skill_drafts`, `approval_requests`, `batch_jobs`) using Postgres-compatible DDL (with JSONB and `pgvector` embeddings). A CLI command `omni-bi migrate-sqlite-to-pg` exports v1.2 SQLite tables into PostgreSQL cleanly.
+2. **Database Migration**: Alembic Migration `0010` adds v2.0 tables (`plugins`, `skills`, `agent_memory`, `run_checkpoints`, `batch_jobs`, `batch_job_items`) using Postgres-compatible DDL (with JSONB and `pgvector` extension enabled) alongside SQLite compatibility for offline unit tests.
 3. **Phased Cutover**: A feature flag `HARNESS_MODE=inprocess|remote` allows running `vernier-core` against the new `vernier-harness` service in staging/canary before deprecating the legacy in-process `RunEngine`.
 
 ---

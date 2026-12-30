@@ -1,0 +1,77 @@
+{{- if .Values.minio.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: vernier-minio
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+    {{- include "vernier.componentLabels" (dict "root" . "component" "vernier-minio") | nindent 4 }}
+spec:
+  serviceName: vernier-minio
+  replicas: 1
+  selector:
+    matchLabels:
+      app: vernier-minio
+  template:
+    metadata:
+      labels:
+        {{- include "vernier.componentLabels" (dict "root" . "component" "vernier-minio") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: minio
+          image: {{ .Values.minio.image }}
+          imagePullPolicy: {{ default "IfNotPresent" .Values.minio.pullPolicy }}
+          args: ["server", "/data", "--console-address", {{ printf ":%v" .Values.minio.consolePort | quote }}]
+          ports:
+            - name: api
+              containerPort: {{ .Values.minio.port }}
+            - name: console
+              containerPort: {{ .Values.minio.consolePort }}
+          env:
+            - name: MINIO_ROOT_USER
+              value: {{ .Values.minio.rootUser | quote }}
+            - name: MINIO_ROOT_PASSWORD
+              value: {{ .Values.minio.rootPassword | quote }}
+          readinessProbe:
+            exec:
+              command: ["/usr/bin/mc", "ready", "local"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["/usr/bin/mc", "ready", "local"]
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.minio.resources | nindent 12 }}
+          volumeMounts:
+            - name: minio-data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: minio-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ .Values.minio.storage }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vernier-minio
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+    {{- include "vernier.componentLabels" (dict "root" . "component" "vernier-minio") | nindent 4 }}
+spec:
+  selector:
+    app: vernier-minio
+  ports:
+    - name: api
+      port: {{ .Values.minio.port }}
+      targetPort: api
+    - name: console
+      port: {{ .Values.minio.consolePort }}
+      targetPort: console
+{{- end }}

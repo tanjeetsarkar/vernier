@@ -9,7 +9,11 @@ from typing import Any, cast
 import asyncpg
 
 from omni_bi.store.postgres_base import PostgresBase, parse_dt_req
-from vernier_contracts.batches import BatchJobCounts
+from vernier_contracts.batches import (
+    TERMINAL_BATCH_STATUSES,
+    BatchJobCounts,
+    compute_batch_rollup,
+)
 from vernier_contracts.jobs import BatchJob, BatchJobStatus, BatchJobType, SubJob, SubJobStatus
 
 
@@ -64,21 +68,9 @@ async def _pg_rollup_batch(
         batch_id,
     )
     counts = {str(r["status"]): int(r["cnt"]) for r in rows}
-    total = int(row["total_items"])
-    completed = counts.get("completed", 0)
-    failed = counts.get("failed", 0) + counts.get("dlq", 0)
-    in_progress = counts.get("queued", 0) + counts.get("running", 0)
-    current = str(row["status"])
-    if current == "cancelled":
-        status = "cancelled"
-    elif in_progress > 0:
-        status = "running" if (counts.get("running", 0) > 0 or completed > 0 or failed > 0) else "queued"
-    elif total == 0 or completed == total:
-        status = "completed"
-    elif completed > 0 and failed > 0:
-        status = "partial_failed"
-    else:
-        status = "failed"
+    status, completed, failed = compute_batch_rollup(
+        str(row["status"]), int(row["total_items"]), counts
+    )
     updated = await conn.fetchrow(
         "UPDATE batch_jobs SET status=$1, completed_items=$2, failed_items=$3, updated_at=$4 "
         "WHERE batch_id=$5 RETURNING *",
@@ -301,9 +293,11 @@ class PostgresBatchJobsMixin(PostgresBase):
             )
             if row is None:
                 return None
+            if str(row["status"]) in TERMINAL_BATCH_STATUSES:
+                return _row_to_batch(row)
             await conn.execute(
                 "UPDATE batch_job_items SET status='failed', error='batch cancelled', updated_at=$1 "
-                "WHERE batch_id=$2 AND status='queued'",
+                "WHERE batch_id=$2 AND status IN ('queued', 'running')",
                 now,
                 batch_id,
             )

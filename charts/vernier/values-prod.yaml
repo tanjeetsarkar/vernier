@@ -1,0 +1,86 @@
+# Production HA overrides: managed Postgres/S3/Redis, gVisor RuntimeClass, HPA, PDB, TLS.
+images:
+  core:
+    pullPolicy: IfNotPresent
+  harness:
+    pullPolicy: IfNotPresent
+  sandbox:
+    pullPolicy: IfNotPresent
+
+env:
+  llmProvider: openrouter
+  omniReadyzRequireWorker: "true"
+  s3UsePathStyle: "false"
+  s3AutoCreateBucket: "false"
+
+core:
+  replicas: 2
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "1Gi"
+    limits:
+      cpu: "2000m"
+      memory: "2Gi"
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+worker:
+  replicas: 2
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "1Gi"
+    limits:
+      cpu: "2000m"
+      memory: "1536Mi"
+
+harness:
+  replicas: 2
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+sandbox:
+  replicas: 3
+  runtimeClassName: gvisor
+  hpa:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 15
+    targetCPUUtilizationPercentage: 70
+
+postgresql:
+  enabled: false
+redis:
+  enabled: false
+minio:
+  enabled: false
+
+ingress:
+  enabled: true
+  className: nginx
+  blockInternalSnippet: true
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-body-size: "200m"
+  hosts:
+    - host: vernier.yourdomain.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: vernier-tls
+      hosts:
+        - vernier.yourdomain.com
+
+networkPolicy:
+  enabled: true

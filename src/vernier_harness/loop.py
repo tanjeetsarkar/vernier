@@ -79,7 +79,7 @@ def _tool_label(name: str) -> str:
     return _TOOL_LABELS.get(name, f"Running {name}")
 
 
-def _summarize_call_args(raw_args: dict[str, Any]) -> list[dict[str, str]]:
+def _summarize_call_args(raw_args: dict[str, Any], *, tool_name: str = "") -> list[dict[str, str]]:
     """Build compact, non-sensitive activity details matching Core's `ActivityDetail` shape."""
     details: list[dict[str, str]] = []
     for k, v in raw_args.items():
@@ -89,7 +89,8 @@ def _summarize_call_args(raw_args: dict[str, Any]) -> list[dict[str, str]]:
         if isinstance(v, (str, int, float, bool)):
             val = str(v).strip()
             if val:
-                details.append({"label": str(k)[:80], "value": val[:200]})
+                cap = 600 if (tool_name == "duckdb_sql" and lk == "sql") else 200
+                details.append({"label": str(k)[:80], "value": val[:cap]})
         elif isinstance(v, list) and v:
             details.append({"label": str(k)[:80], "value": f"{len(v)} item(s)"})
         if len(details) >= 4:
@@ -493,6 +494,7 @@ class HarnessLoop:
 
         while True:
             if await self._is_cancelled(job.run_id):
+                await self._run_stop_hook(job, "cancelled", bundle_pins)
                 return "cancelled"
 
             elapsed_ms = active_ms + int((time.monotonic() - started) * 1000)
@@ -611,6 +613,7 @@ class HarnessLoop:
                         job.run_id, started, active_ms, "llm_error: model returned an empty response"
                     )
                 if await self._is_cancelled(job.run_id):
+                    await self._run_stop_hook(job, "cancelled", bundle_pins)
                     return "cancelled"
                 # VERIFY (complete step BEFORE commit_run publishes SSE-closing `run_completed`)
                 verify_step_id, verify_started = await self._step_start(
@@ -695,6 +698,7 @@ class HarnessLoop:
             paused_payload: dict[str, Any] | None = None
             for tc in response.tool_calls:
                 if await self._is_cancelled(job.run_id):
+                    await self._run_stop_hook(job, "cancelled", bundle_pins)
                     return "cancelled"
                 if paused_payload is not None:
                     messages.append(
@@ -749,7 +753,7 @@ class HarnessLoop:
                             "step_id": t_step_id,
                             "tool": resolved_name,
                             "label": label,
-                            "details": _summarize_call_args(raw_args),
+                            "details": _summarize_call_args(raw_args, tool_name=resolved_name),
                         },
                     )
                     sbx_decision = gate.evaluate(resolved_name, raw_args)
@@ -802,7 +806,7 @@ class HarnessLoop:
                         "step_id": t_step_id,
                         "tool": resolved_name,
                         "label": label,
-                        "details": _summarize_call_args(raw_args),
+                        "details": _summarize_call_args(raw_args, tool_name=resolved_name),
                     },
                 )
                 if decision.decision == "DENY":
@@ -1019,6 +1023,11 @@ class HarnessLoop:
                         "summary": tool_res.summary,
                         "details": tool_res.details,
                         "citations": tool_res.citations,
+                        **(
+                            {"sql_failure": tool_res.sql_failure}
+                            if resolved_name == "duckdb_sql" and tool_res.sql_failure
+                            else {}
+                        ),
                     },
                 )
                 await self._step_end(

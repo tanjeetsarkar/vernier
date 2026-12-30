@@ -99,7 +99,9 @@ async def test_50_item_batch_with_5_poison_pills(monkeypatch: Any, tmp_path: Any
         def __init__(self, **_kw: Any) -> None:
             pass
 
-        async def execute(self, _job: Any) -> str:
+        async def execute(self, job: Any) -> str:
+            if "FAIL_TRANSIENT" in job.prompt:
+                raise RuntimeError("upstream boom")
             return "completed"
 
     monkeypatch.setattr(batch_mod, "HarnessLoop", _FakeLoop)
@@ -112,9 +114,18 @@ async def test_50_item_batch_with_5_poison_pills(monkeypatch: Any, tmp_path: Any
     async def _noop_pub(_run_id: str, _et: str, _p: dict[str, Any]) -> None:
         return None
 
-    poison_indices = {3, 11, 24, 37, 49}
+    # 3 malformed items (empty prompt -> non-retryable DLQ) + 2 failing items exhausting retries.
+    malformed_indices = {3, 11, 24}
+    failing_indices = {37, 49}
     outcomes: list[str] = []
     for i in range(50):
+        payload = (
+            {"prompt": ""}
+            if i in malformed_indices
+            else {"prompt": f"FAIL_TRANSIENT entity {i}"}
+            if i in failing_indices
+            else {"prompt": f"Sweep entity {i}"}
+        )
         msg = BatchSubJobMessage(
             batch_id="bat_50",
             item_id=f"item_{i}",
@@ -122,14 +133,11 @@ async def test_50_item_batch_with_5_poison_pills(monkeypatch: Any, tmp_path: Any
             project_id="prj_default",
             user_id="alice",
             job_type="bulk_research",
-            payload_json=(
-                {"poison_pill": True, "error": f"bad input {i}"}
-                if i in poison_indices
-                else {"prompt": f"Sweep entity {i}"}
-            ),
+            payload_json=payload,
             principal_token="fake-jwt",
             max_retries=2,
         )
+        raw = msg.model_dump_json()
         out = await process_batch_entry(
             settings=settings,
             pg=cast(HarnessPgStore, pg),
@@ -140,16 +148,72 @@ async def test_50_item_batch_with_5_poison_pills(monkeypatch: Any, tmp_path: Any
             sandbox=None,
             http_client=None,
             entry_id=f"{i}-0",
-            fields={"subjob": msg.model_dump_json()},
-            retry_backoff_base=0.0,
+            fields={"subjob": raw},
         )
         outcomes.append(out)
 
+    # Drain retry queue once: failing items hit max_retries=2 -> DLQ.
+    assert len(redis.requeued) == 2
+    retry_batch = list(redis.requeued)
+    redis.requeued.clear()
+    for idx, fields in enumerate(retry_batch):
+        outcomes.append(
+            await process_batch_entry(
+                settings=settings,
+                pg=cast(HarnessPgStore, pg),
+                redis_client=redis,
+                llm=MockHarnessLLM([MockTurn(content="ok")]),
+                publish_event=_noop_pub,
+                skill_cache=cache,
+                sandbox=None,
+                http_client=None,
+                entry_id=f"retry-{idx}-0",
+                fields=fields,
+            )
+        )
+
     assert outcomes.count("completed") == 45
+    assert outcomes.count("retrying") == 2
     assert outcomes.count("dlq") == 5
     assert len(redis.dlq) == 5
-    assert len(redis.acked) == 50
+    assert len(redis.acked) == 52
     rollup = pg._rollup()
     assert rollup["status"] == "partial_failed"
     assert rollup["completed_items"] == 45
     assert rollup["failed_items"] == 5
+
+
+async def test_batch_rejects_unsupported_job_type(tmp_path: Any) -> None:
+    pg = _FakeBatchPg(total=1, max_in_flight=1)
+    redis = _FakeRedis()
+    settings = HarnessSettings(_env_file=None, plugin_cache_dir=tmp_path)  # pyright: ignore[reportCallIssue]
+    cache = SkillRegistryCache(pg=cast(HarnessPgStore, pg), cache_dir=tmp_path / "cache")
+
+    async def _noop_pub(_run_id: str, _et: str, _p: dict[str, Any]) -> None:
+        return None
+
+    msg = BatchSubJobMessage(
+        batch_id="bat_bad",
+        item_id="item_0",
+        item_index=0,
+        project_id="prj_default",
+        user_id="alice",
+        job_type="bulk_transform",
+        payload_json={"transform": "noop"},
+        principal_token="fake-jwt",
+    )
+    out = await process_batch_entry(
+        settings=settings,
+        pg=cast(HarnessPgStore, pg),
+        redis_client=redis,
+        llm=MockHarnessLLM([MockTurn(content="ok")]),
+        publish_event=_noop_pub,
+        skill_cache=cache,
+        sandbox=None,
+        http_client=None,
+        entry_id="0-0",
+        fields={"subjob": msg.model_dump_json()},
+    )
+    assert out == "dlq"
+    assert len(redis.dlq) == 1
+    assert pg.items["item_0"]["status"] == "dlq"

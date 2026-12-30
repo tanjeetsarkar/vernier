@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: vernier-core
+  labels:
+    {{- include "vernier.labels" . | nindent 4 }}
+    {{- include "vernier.componentLabels" (dict "root" . "component" "vernier-core") | nindent 4 }}
+spec:
+  selector:
+    app: vernier-core
+  ports:
+    - name: http
+      port: {{ .Values.core.port }}
+      targetPort: http

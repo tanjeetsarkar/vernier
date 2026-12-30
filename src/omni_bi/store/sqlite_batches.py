@@ -8,7 +8,11 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 from omni_bi.store.sqlite_base import SQLiteBase
-from vernier_contracts.batches import BatchJobCounts
+from vernier_contracts.batches import (
+    TERMINAL_BATCH_STATUSES,
+    BatchJobCounts,
+    compute_batch_rollup,
+)
 from vernier_contracts.jobs import BatchJob, BatchJobStatus, BatchJobType, SubJob, SubJobStatus
 
 
@@ -60,21 +64,9 @@ def _rollup_batch(conn: sqlite3.Connection, batch_id: str, now_iso: str) -> Batc
             (batch_id,),
         ).fetchall()
     }
-    total = int(row["total_items"])
-    completed = counts.get("completed", 0)
-    failed = counts.get("failed", 0) + counts.get("dlq", 0)
-    in_progress = counts.get("queued", 0) + counts.get("running", 0)
-    current_status = str(row["status"])
-    if current_status == "cancelled":
-        status = "cancelled"
-    elif in_progress > 0:
-        status = "running" if (counts.get("running", 0) > 0 or completed > 0 or failed > 0) else "queued"
-    elif total == 0 or completed == total:
-        status = "completed"
-    elif completed > 0 and failed > 0:
-        status = "partial_failed"
-    else:
-        status = "failed"
+    status, completed, failed = compute_batch_rollup(
+        str(row["status"]), int(row["total_items"]), counts
+    )
     conn.execute(
         "UPDATE batch_jobs SET status=?, completed_items=?, failed_items=?, updated_at=? "
         "WHERE batch_id=?",
@@ -313,9 +305,11 @@ class BatchJobsMixin(SQLiteBase):
             ).fetchone()
             if row is None:
                 return None
+            if str(row["status"]) in TERMINAL_BATCH_STATUSES:
+                return _row_to_batch(row)
             conn.execute(
                 "UPDATE batch_job_items SET status='failed', error='batch cancelled', updated_at=? "
-                "WHERE batch_id=? AND status='queued'",
+                "WHERE batch_id=? AND status IN ('queued', 'running')",
                 (now_iso, batch_id),
             )
             conn.execute(

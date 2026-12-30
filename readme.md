@@ -1,8 +1,10 @@
-# Vernier (Omni-BI) — Local-First Visual Intelligence
+# Vernier (Omni-BI) — Hybrid BI & Agentic Intelligence Platform
 
-**Vernier** (`omni-bi`) is a self-hosted, local-first **Visual Intelligence & Hybrid BI** platform that combines unstructured intelligence (web pages, news, RSS, PDFs) with structured analytics (CSV, Parquet, JSON, APIs, databases) inside a bounded, auditable LLM research harness.
+**Vernier** (`omni-bi`) is a self-hosted **Visual Intelligence & Hybrid BI** platform that combines unstructured intelligence (web pages, news, RSS, PDFs) with structured analytics (CSV, Parquet, JSON, APIs, databases) inside a bounded, auditable LLM research harness.
 
-Vernier **v1.2** runs on embedded SQLite (WAL + FTS5 + `sqlite-vec`) and read-only DuckDB over immutable Silver Parquet snapshots — with zero required message brokers or external graph/vector servers. It ships with **Research Packs & a Multi-Facet Planner**, **Living Multi-Block Reports** with smart in-place block matching and Markdown/HTML export, a **Typed Domain Ontology** with a concentric radial explorer and cross-project bridging, a **3-Tier Fixed-Budget Context Manager**, **Seamless Workspace Continuity**, a lightweight GPU-composited **Precision Motion System**, **Modular `config/*.yaml` Configuration** with `omni-bi init` / `omni-bi doctor`, a visible **Extensions Catalog**, and human-in-the-loop (HITL) approval gates for every external action.
+Vernier **v2.0** runs as a modular, Kubernetes-ready distributed stack — **`vernier-api`** (Core API, data plane, security, UI), **`vernier-harness`** (standalone 7-pillar checkpointed agent runtime with Hermes-style bounded memory and self-learning Reflector), **`vernier-sandbox`** (zero-secret warm pool for Tier B plugin scripts/hooks), and **`vernier-worker`** (`pipeline_sync`, `dlq_replay`, `watch_eval`, and `bulk_ingest` batches) — backed by **PostgreSQL 17 (`pgvector`)**, **S3/MinIO**, and **Redis** (Streams + Pub/Sub). `SQLiteStore`, `LocalBlobStore`, and in-memory `EventBus` remain available strictly as opt-in offline test adapters.
+
+It ships with **Research Packs & a Multi-Facet Planner**, **Living Multi-Block Reports** with smart in-place block matching and Markdown/HTML export, a **Typed Domain Ontology** with a concentric radial explorer and cross-project bridging, a **3-Tier Fixed-Budget Context Manager**, **Runtime Claude Code & `agentskills.io` Plugins** with zero-restart hot-reload, **Bulk Batch Orchestration**, a **Unified Skills Catalog**, **Modular `config/*.yaml` Configuration** with `omni-bi init` / `omni-bi doctor`, and human-in-the-loop (HITL) approval gates for every external action.
 
 ## What it does
 
@@ -18,14 +20,13 @@ Vernier **v1.2** runs on embedded SQLite (WAL + FTS5 + `sqlite-vec`) and read-on
 
 ```bash
 uv run omni-bi init                     # interactive wizard -> minimal .env (0600) + config/*.yaml
-docker compose up -d --build            # migrate -> vernier-worker -> vernier-api (:8000)
+docker compose up -d --build            # postgres, redis, minio -> migrate -> worker -> api -> sandbox -> harness
 docker compose exec vernier-api omni-bi doctor
 
 # Optional service profiles:
 docker compose --profile search up -d   # SearXNG web search
 docker compose --profile docs up -d     # Docling Serve PDF/DOCX parser
 docker compose --profile actions up -d  # n8n workflow automation (:5678)
-docker compose --profile team up -d     # PostgreSQL + pgvector
 ```
 
 `compose.yaml` mounts `./config:/config:ro` (`OMNI_CONFIG_DIR=/config`), so edits to `config/*.yaml` and `config/prompts/planner.yaml` apply on container restart without rebuilding the image.
@@ -65,7 +66,7 @@ See [docs/user_guide.md §7](docs/user_guide.md#7-integrate-external-services) f
 - **n8n & Windmill:** HMAC-SHA256 signed webhooks (`WORKFLOW_WEBHOOK_URL`, `WORKFLOW_WEBHOOK_SECRET`, `X-Vernier-Signature: sha256=<hex>`, `WORKFLOW_ALLOW_PRIVATE_HOSTS=true` for localhost/Docker).
 - **Apprise notifications:** Slack, Discord, Telegram, Teams, Email, PagerDuty via `APPRISE_URLS`.
 - **MCP tool servers:** Streamable HTTP JSON-RPC (`MCP_ENABLED=true`, `MCP_SERVERS_JSON`), testable directly in **Extensions → External Tools (MCP)** (`readOnlyHint`/`destructiveHint` enforced).
-- **Claude Code & `agentskills.io` runtime skills (v2.0):** Install, approve, roll back, and hot-reload plugins with zero restarts via `/v1/plugins/install` and `/v1/skills*`, isolating Tier B scripts/hooks inside the zero-secret `vernier-sandbox` pool — see [docs/user_guide.md §6](docs/user_guide.md#install-and-enable-claude-code-or-agentskillsio-skills).
+- **Claude Code & `agentskills.io` runtime skills (v2.0):** Install, approve, roll back, and hot-reload plugins with zero restarts via `/v1/plugins/install` and `/v1/skills*`, isolating Tier B scripts/hooks inside the zero-secret `vernier-sandbox` pool, plus `POST /v1/batches` (`bulk_research` / `bulk_ingest`) and the Hermes Reflector — see [docs/user_guide.md §6](docs/user_guide.md#install-and-enable-claude-code-or-agentskillsio-skills).
 - **`dlt` connectors:** Incremental `rest_api`, `github`, `stripe`, `sql_database`, and `filesystem` ingestion into Silver Parquet.
 - **Docling Serve & Web Search:** Optional `DOCLING_URL` for layout-aware PDF/Office parsing, and opt-in `WEB_SEARCH_PROVIDER` (`searxng`, `tavily`, `exa`) with minimized public queries.
 - **Auth & secrets:** `local` (Argon2 + cookie or `OMNI_API_KEY`), `forward_auth`, or `oidc` (PKCE + JWKS), hierarchical project RBAC, and Fernet-encrypted secrets (`OMNI_BI_MASTER_KEY`).

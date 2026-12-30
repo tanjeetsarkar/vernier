@@ -10,16 +10,15 @@ Read the companion specification documents in order before writing code:
 5. [docs/developer_guide.md](docs/developer_guide.md) — Hands-on guide: setup, codebase map, request flow, writing plugins, testing, and keeping the guides in sync.
 6. [docs/user_guide.md](docs/user_guide.md) — End-user walkthrough with screenshots; the source of truth for user-visible behaviour.
 
-## Non-Negotiable Simplicity Guardrails (v1 — amended for v2.0 Phase 1)
+## Non-Negotiable Architecture & Simplicity Guardrails (v2.0)
 
-> **v2.0 Runtime Amendment**: Vernier v2.0 runs via **Docker Compose / Kubernetes** with **PostgreSQL 17 (`pgvector`) + S3/MinIO + Redis** as the **default** runtime stack (`STORE_BACKEND=postgres`, `BLOB_BACKEND=s3`, `BUS_BACKEND=redis`; no local `uv run omni-bi serve` required). `SQLiteStore` / `SQLiteJobQueue` remain strictly as opt-in offline test adapters.
+Vernier v2.0 runs via **Docker Compose / Kubernetes** with **PostgreSQL 17 (`pgvector`) + S3/MinIO + Redis (Streams + Pub/Sub)** as the default stack (`STORE_BACKEND=postgres`, `BLOB_BACKEND=s3`, `BUS_BACKEND=redis`), split across `omni_bi` (`vernier-core` / `vernier-worker`), `vernier_harness`, `vernier_sandbox`, and shared `vernier_contracts`. `SQLiteStore`, `LocalBlobStore`, `SQLiteJobQueue`, and in-memory `EventBus` remain strictly as opt-in offline test adapters.
 
-Coding agents MUST NOT introduce enterprise infrastructure that violates v1 scope. Specifically:
-- **Zero required Docker containers for local development.** The entire backend must run via `uv run omni-bi serve` using embedded SQLite, embedded DuckDB, and local filesystem storage.
-- **Single backend language (Python 3.12+).** Do not add Go, Rust, or separate Node backend services.
-- **No external message brokers or graph/vector servers in v1.** Do not add Kafka, Redis, Celery, Flower, Neo4j, Qdrant, MinIO, PostgreSQL, or OpenTelemetry unless explicitly executing a Future State (v2/v3) migration task.
-- **No multi-tenant auth or RBAC in v1.** v1 is single-workspace, local-first. Keep interfaces clean so tenant/user context can be injected later, but do not implement OIDC, JWT RBAC, or PostgreSQL RLS.
-- **Interface-first modularity.** Core modules (`harness/`, `api/`, `plugins/`) MUST talk to abstract `Store` and `LLMClient` protocols—never import `sqlite3` or `duckdb` directly inside plugins or routes.
+Coding agents MUST maintain these invariants:
+- **Single backend language (Python 3.12+).** Keep Core, Harness, and Sandbox in Python (`uv` workspace packages under `src/`); do not add Go, Rust, or separate Node backend services.
+- **Strict secret & network separation.** Never import `omni_bi`, `duckdb`, `pandera`, or `pyarrow` inside `vernier_contracts`, `vernier_harness`, or `vernier_sandbox`. Never pass `OMNI_BI_MASTER_KEY`, `INTERNAL_JWT_SECRET`, or S3 credentials to `vernier-harness`, and never inject any secrets into `vernier-sandbox`.
+- **Interface-first modularity.** Core modules (`harness/`, `api/`, `plugins/`) talk to abstract `Store`, `BlobStore`, `RunEventBus`, and `LLMClient` protocols—never import `sqlite3` or `duckdb` directly inside plugins or routes.
+- **No weakening of safety defaults.** Preserve `sql_guard.py`, read-only `:memory:` DuckDB, HITL approvals bound to SHA-256 `args_digest`, SSRF egress blocks, and draft-only Reflector proposals (`origin="learned"`, `status="draft"`).
 
 ## Repository Layout
 
