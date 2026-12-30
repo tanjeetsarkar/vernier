@@ -5,12 +5,12 @@ import type { Playbook } from './api/learningTypes'
 import type { OntologyExpandResponse, ProjectSessionState } from './api/reportTypes'
 import type { ApprovalRequest, AuthMe, BudgetStatus, Dataset, DocumentSummary, WorkspaceStatus } from './api/types'
 import { ActionHub } from './components/ActionHub'
-import { AdminPanel } from './components/AdminPanel'
 import { AskSurface } from './components/AskSurface'
 import { DataHub } from './components/DataHub'
 import { ExtensionsCatalog } from './components/ExtensionsCatalog'
 import { LearningDrawer } from './components/LearningDrawer'
 import { MobileNav } from './components/MobileNav'
+import { SettingsWorkspace, type SettingsSectionId } from './components/settings/SettingsWorkspace'
 import { WorkspaceBar, type Destination } from './components/WorkspaceBar'
 import { WorkspaceSplit } from './components/WorkspaceSplit'
 import { useSheet } from './lib/sheet'
@@ -339,8 +339,12 @@ function ProjectSession({
               busy={thread.busy}
               prompt={thread.prompt}
               onPromptChange={thread.setPrompt}
+              modelId={thread.modelId}
+              onModelIdChange={thread.setModelId}
               onAsk={thread.ask}
               onSourcesChanged={onSourcesChanged}
+              error={thread.error}
+              errorStatus={thread.errorStatus}
             />
           )}
 
@@ -418,13 +422,15 @@ export default function App() {
   const [keyRevision, setKeyRevision] = useState(0)
   const [budgetRevision, setBudgetRevision] = useState(0)
   const [destination, setDestination] = useState<Destination>('workspace')
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('preferences')
+  const [settingsKey, setSettingsKey] = useState(0)
   const [pendingByProject, setPendingByProject] = useState<Record<string, number>>({})
   const [extensionsRequest, setExtensionsRequest] = useState<{ projectId: string; seq: number } | null>(null)
   const workspaceRequest = useRef(0)
   const projects = useProjects()
   const mobile = useIsMobile()
-  const { open, close } = useSheet()
-  const { theme, toggleTheme } = useTheme()
+  const { close } = useSheet()
+  const { theme, setTheme, toggleTheme } = useTheme()
 
   const loadWorkspace = useCallback((work: () => Promise<WorkspaceStatus>) => {
     const version = ++workspaceRequest.current
@@ -502,7 +508,16 @@ export default function App() {
         onOpenExtensions={() =>
           setExtensionsRequest((prev) => ({ projectId: projects.id, seq: (prev?.seq ?? 0) + 1 }))
         }
-        onOpenAdmin={() => open('Admin Console', <AdminPanel />)}
+        onOpenSettings={() => {
+          setSettingsSection('preferences')
+          setSettingsKey((n) => n + 1)
+          setDestination('settings')
+        }}
+        onOpenAdmin={() => {
+          setSettingsSection('usage')
+          setSettingsKey((n) => n + 1)
+          setDestination('settings')
+        }}
         principal={principal}
         budget={budget}
         destination={destination}
@@ -511,6 +526,17 @@ export default function App() {
         theme={theme}
         onToggleTheme={toggleTheme}
       />
+      {destination === 'settings' && (
+        <SettingsWorkspace
+          key={settingsKey}
+          principal={principal}
+          projectId={projects.id}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onSetTheme={setTheme}
+          initialSection={settingsSection}
+        />
+      )}
       {projects.visited.map((id) => (
         <ProjectSession
           key={id}

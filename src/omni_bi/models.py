@@ -418,6 +418,7 @@ class CreateRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     prompt: str = Field(min_length=1, max_length=8_000)
+    model_id: str | None = Field(default=None, max_length=200)
 
 
 class ApprovalDecisionRequest(BaseModel):

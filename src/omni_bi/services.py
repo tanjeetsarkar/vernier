@@ -33,6 +33,7 @@ from omni_bi.net.search import SearchProvider, SearxngProvider
 from omni_bi.plugins.protocols import PluginContext
 from omni_bi.plugins.registry import PluginRegistry
 from omni_bi.project_models import DEFAULT_PROJECT_ID, ProjectNameDraft, ProjectSummary
+from omni_bi.runtime_settings import RuntimeConfigCache, ensure_default_providers
 from omni_bi.starters import build_digests, enrich_digests
 from omni_bi.store.base import (
     BlobStore,
@@ -148,6 +149,7 @@ class Services:
     extras: dict[str, Any] = field(default_factory=dict[str, Any])
     search_providers: tuple[SearchProvider, ...] = ()
     bus: RunEventBus | None = None
+    runtime_config: RuntimeConfigCache = field(default_factory=RuntimeConfigCache)
     _dataset_ingest_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
 
     def context(
@@ -317,6 +319,55 @@ class Services:
         await self.analytics.close()
 
 
+class UnconfiguredOpenRouterClient:
+    """Boot-safe placeholder when OpenRouter has no env key; API key is supplied via Admin UI."""
+
+    def __init__(
+        self,
+        *,
+        model: str,
+        embedding_model: str,
+        embedding_base_url: str | None = None,
+        embedding_api_key: str | None = None,
+        expected_embedding_dim: int | None = None,
+        timeout_seconds: float = 120.0,
+    ) -> None:
+        self.model = model
+        self.fast_model = model
+        self._embed_client: OpenAILLMClient | None = None
+        if embedding_base_url:
+            self._embed_client = OpenAILLMClient(
+                embedding_base_url,
+                embedding_api_key or "ollama",
+                model,
+                embedding_model,
+                timeout_seconds,
+                embedding_base_url=embedding_base_url,
+                embedding_api_key=embedding_api_key or "ollama",
+                expected_embedding_dim=expected_embedding_dim,
+            )
+
+    async def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        temperature: float = 0.2,
+    ) -> Any:
+        del messages, tools, temperature
+        raise LLMError(
+            "OpenRouter API key is not configured yet. Add it in Settings -> Models & Providers."
+        )
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        if self._embed_client is None:
+            raise LLMError(
+                "No embedding provider configured. Set EMBEDDING_BASE_URL for local Ollama "
+                "or configure an API key in Settings -> Models & Providers."
+            )
+        return await self._embed_client.embed(texts)
+
+
 def build_llm(settings: Settings) -> LLMClient:
     fast_model = settings.modular.llm.models.fast.strip() or settings.llm_model
     if settings.llm_provider == "mock":
@@ -398,7 +449,31 @@ async def build_services(
     search_providers: tuple[SearchProvider, ...] = (),
     registry: PluginRegistry | None = None,
 ) -> Services:
-    llm = llm or build_llm(settings)
+    if llm is None:
+        try:
+            llm = build_llm(settings)
+        except ValueError:
+            if settings.llm_provider == "openrouter" and settings.llm_api_key.strip() in {"", "ollama"}:
+                log.warning(
+                    "OpenRouter API key missing at startup; booting with UI key setup enabled "
+                    "(Settings -> Models & Providers)."
+                )
+                embed_url = (settings.embedding_base_url or "").strip() or "http://localhost:11434/v1"
+                embed_key = (
+                    settings.embedding_api_key.get_secret_value().strip() or None
+                    if settings.embedding_api_key is not None
+                    else None
+                )
+                llm = UnconfiguredOpenRouterClient(
+                    model=settings.llm_model,
+                    embedding_model=settings.embedding_model,
+                    embedding_base_url=embed_url,
+                    embedding_api_key=embed_key,
+                    expected_embedding_dim=settings.embedding_dim,
+                    timeout_seconds=settings.llm_timeout_seconds,
+                )
+            else:
+                raise
     settings.ensure_dirs()
     registry = registry or PluginRegistry.discover(settings)
     if settings.mcp_enabled:
@@ -482,6 +557,18 @@ async def build_services(
     else:
         job_queue = SQLiteJobQueue(settings.sqlite_path)
 
+    runtime_config = RuntimeConfigCache()
+    try:
+        await runtime_config.load_from_store(store)
+    except Exception as exc:
+        log.warning("Could not load runtime_settings at startup (%s); using defaults", exc)
+    try:
+        seeded = await ensure_default_providers(store, settings)
+        if seeded:
+            log.info("Seeded default LLM providers: %s", ", ".join(seeded))
+    except Exception as exc:
+        log.warning("Could not seed default llm_providers at startup (%s)", exc)
+
     return Services(
         settings=settings,
         store=store,
@@ -501,4 +588,5 @@ async def build_services(
         registry=registry,
         job_queue=job_queue,
         bus=bus,
+        runtime_config=runtime_config,
     )

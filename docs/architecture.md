@@ -1,4 +1,6 @@
-# ARCHITECTURE.md — Omni-BI System Architecture
+# ARCHITECTURE.md — Omni-BI (Vernier) System Architecture
+
+> **Current v2.1 Architecture:** This document preserves the original v1 behavioral loop and evolution path. For the **as-built distributed v2.0 / v2.1 architecture** (PostgreSQL 17 + `pgvector`, Redis Streams/Pub/Sub, S3/MinIO, standalone `vernier-harness`, zero-secret `vernier-sandbox`, Core LLM Gateway `POST /internal/v1/llm/chat`, 5-layer grounded prompts, `<untrusted_data>` quarantine, Settings workspace, and migration `0012` / `SCHEMA_VERSION = 14`), see [v2/v2_architecture.md](v2/v2_architecture.md).
 
 ## 1. Architectural Vision
 
@@ -22,9 +24,9 @@ flowchart TB
     end
 
     subgraph S2["Stage 2: Sense-Make & Model"]
-        N -->|"Unstructured"| DB1["SQLite Store<br/>(Docs + FTS5 + sqlite-vec + Entities/Edges)"]
-        N -->|"Structured"| DB2["DuckDB Engine<br/>(Columnar Tables + Schema Profiles)"]
-        N -->|"Raw Artifacts"| FS["Local Blob Store<br/>(data/blobs/)"]
+        N -->|"Unstructured"| DB1["SQLite / Postgres Store<br/>(Docs + FTS + Vector + Ontology)"]
+        N -->|"Structured"| DB2["DuckDB Engine<br/>(:memory: over Silver Parquet)"]
+        N -->|"Raw Artifacts"| FS["Blob Store<br/>(S3 / MinIO or data/blobs/)"]
     end
 
     subgraph S3["Stage 3: Investigate & Research (Simplified Harness)"]
@@ -49,7 +51,7 @@ flowchart TB
 
 ### Behavioral Responsibilities
 1. **Ingest & Normalize:** Converts any external source into either a `Document` (unstructured text + metadata) or a `Dataset` (structured table registered in DuckDB). Computes a SHA-256 `content_hash` to guarantee idempotent ingestion.
-2. **Sense-Make & Model:** Indexes documents in SQLite FTS5 (lexical) and `sqlite-vec` (semantic embeddings), optionally extracts `Entity` and `Edge` triples, and profiles `Dataset` schemas (column types, row counts, null rates, min/max/sample values) so the LLM understands the data before writing SQL.
+2. **Sense-Make & Model:** Indexes documents in FTS (`documents_fts` / GIN `tsvector`) and vectors (`sqlite-vec` / `pgvector`), extracts typed `ontology_nodes`/`ontology_edges`, and profiles `Dataset` schemas (column types, row counts, null rates, min/max/sample values) so the LLM understands the data before writing SQL. *(Legacy v0.1 `entities`/`edges` tables were dropped in migration `0012`, `SCHEMA_VERSION = 14`.)*
 3. **Investigate & Research:** Runs an iterative, bounded `asyncio` tool-calling loop (`Harness`). The agent plans queries, joins insights across structured DuckDB tables and unstructured SQLite documents, fetches live web data when local context is stale, and cites exact source IDs.
 4. **Synthesize & Visualize:** Emits declarative `ViewSpec` objects (ECharts config, data table, entity graph, or Markdown decision brief) attached to the run. The frontend renders specs dynamically without hardcoding domain-specific dashboards.
 5. **Decide & Act:** Captures a structured `Decision` record linked to supporting evidence (`Document` IDs, SQL query snapshots, `ViewSpec` IDs). Any side-effecting `Action` plugin pauses at an explicit Human-in-the-Loop (HITL) approval gate before executing.
@@ -62,15 +64,15 @@ flowchart TB
 - **`store/base.py`**: Abstract `MetadataStore` and `AnalyticsStore` protocols. No component outside `store/` may issue raw SQLite or DuckDB driver calls.
 
 ### 3.2 Embedded Storage Layer (`src/omni_bi/store/`)
-- **`sqlite_store.py` (`data/omni.db`)**:
+- **`sqlite_store.py` (`data/omni.db`, offline test adapter; default runtime is `PostgresStore`)**:
   - Transactional state: `threads`, `runs`, `run_events`, `approvals`, `decisions`, `view_specs` (`runs` and `view_specs` carry `provenance_json` since v0.2).
   - Workspace knowledge (v0.2): `semantic_entries` (glossary terms, metrics, endorsed queries) and `source_digests` (one auto-digest per dataset or document).
-  - Knowledge store: `documents` (with `content_hash` unique constraint), `documents_fts` (FTS5 virtual table), `document_chunks_vec` (`sqlite-vec` embeddings), `entities`, and `edges` (lightweight knowledge graph).
+  - Knowledge store: `documents` (with `content_hash` unique constraint), `documents_fts` (FTS5 virtual table), `document_chunks_vec` (`sqlite-vec` embeddings; PG uses `document_chunks`), and typed `ontology_nodes`/`ontology_edges` (legacy v0.1 `entities`/`edges` were dropped in migration `0012`).
   - Configured with `WAL` journal mode, foreign keys enabled, and busy timeout.
-- **`duckdb_store.py` (`data/analytics.duckdb`)**:
-  - Registers ingested CSV, Parquet, and JSON files as queryable tables inside a dedicated `datasets` schema.
-  - Generates automatic `DatasetProfile` summaries (columns, types, row count, sample rows) stored in SQLite metadata.
-  - Executes LLM-generated analytical SQL in strict read-only mode with timeout and row limits.
+- **`duckdb_store.py` (ephemeral `:memory:` over Silver Parquet)**:
+  - Queries immutable Bronze→Silver Parquet snapshots stored in S3/MinIO (with local read-through cache) or `data/silver/`.
+  - Generates automatic `DatasetProfile` summaries (columns, types, row count, sample rows) stored in metadata.
+  - Executes LLM-generated analytical SQL in strict `:memory:` read-only mode (`allowed_paths`, `enable_external_access=false`, `lock_configuration=true`) with AST validation (`sql_guard.py`), timeout, and row limits.
 - **Blob Store (`data/blobs/`)**:
   - Stores raw downloaded files (original CSV/Parquet, raw HTML snapshots, exported reports) addressed by SHA-256 hash.
 
@@ -176,4 +178,4 @@ The full as-built endpoint list is in `core_schemas_and_plugins_spec.md` §6.5. 
 | :--- | :--- | :--- |
 | **Stage 1: Local Base (v1)** | Default starting state | Single Python process, SQLite (`FTS5` + `sqlite-vec`), DuckDB, local `data/blobs/`, in-process `asyncio` harness. |
 | **Stage 2: Scheduled & Heavy Ingest (v2)** | Automated background crawlers, 100+ RSS/web monitors, or slow LLM batch extraction | Add lightweight worker queue (`TaskIQ` or `Huey`) for `Ingestor` jobs and scheduled `Monitor` rules. Interactive harness stays fast in FastAPI. |
-| **Stage 3: Multi-User / Team Scale (v3)** | Multiple concurrent users, >50 GB datasets, or enterprise compliance needs | Swap `SQLiteStore` -> `PostgresStore` (`pgvector` + optional RLS), `data/blobs/` -> S3/MinIO, add OIDC auth middleware, and optionally externalize workers. |
+| **Stage 3: Distributed Cloud-Native (v2.0 / v2.1 — current default)** | Implemented in Compose & Helm | `PostgresStore` (PostgreSQL 17 + `pgvector`), `S3BlobStore` (MinIO/S3), `RedisEventBus` (Streams + Pub/Sub), standalone `vernier-harness` (7 pillars + Core LLM Gateway), zero-secret `vernier-sandbox`, `auth` (local/forward_auth/OIDC), RBAC, and DB-backed `SettingsWorkspace`. Offline single-node SQLite/local/memory adapters remain for fast unit tests. |

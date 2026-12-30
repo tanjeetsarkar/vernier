@@ -1,6 +1,6 @@
-# Vernier v2.0 — Complete Kubernetes Guide (Local `kind`, Debugging, Env Vars & GCP GKE)
+# Vernier v2.0 / v2.1 — Complete Kubernetes Guide (Local `kind`, Debugging, Env Vars & GCP GKE)
 
-This guide is the hands-on manual for running, configuring, debugging, stopping, and operating **Vernier v2.0** (`vernier-core`, `vernier-harness`, `vernier-sandbox`, and `vernier-worker`) on **local Kubernetes (`kind`)** and **production Kubernetes (including GCP GKE)** using **Helm v4**.
+This guide is the hands-on manual for running, configuring, debugging, stopping, and operating **Vernier v2.0 / v2.1** (`vernier-core`, `vernier-harness`, `vernier-sandbox`, and `vernier-worker`) on **local Kubernetes (`kind`)** and **production Kubernetes (including GCP GKE)** using **Helm v4**.
 
 > **As-built chart & images:** This guide matches the live repository exactly:
 > - Images: `Dockerfile` (`vernier/core`), `Dockerfile.harness` (`vernier/harness`), `Dockerfile.sandbox` (`vernier/sandbox`).
@@ -69,7 +69,7 @@ flowchart TB
 | **Deployment** | Controller keeping `N` stateless pods healthy & handling rolling updates. | `vernier-core`, `vernier-worker`, `vernier-harness`, `vernier-sandbox`. |
 | **StatefulSet** | Controller for stateful services needing stable DNS + persistent disks. | Optional in-cluster `vernier-pg`, `vernier-redis`, `vernier-minio` (`enabled: true` in `values-local.yaml`, `false` in prod). |
 | **Job / Helm Hook** | Runs a pod once to completion (`alembic upgrade head`) and exits. | On **fresh install**: regular Job `vernier-migrate-install` (no deadlock). On **upgrade**: `pre-upgrade` hook `vernier-migrate` (runs before rolling Deployments). |
-| **InitContainer** | Helper container that must exit `0` before the main container starts. | `wait-for-pg` (in `job-migrate`), `wait-for-schema` (in `core`, `worker`, `harness` waiting for `meta.schema_version >= 12`). |
+| **InitContainer** | Helper container that must exit `0` before the main container starts. | `wait-for-pg` (in `job-migrate`), `wait-for-schema` (in `core`, `worker`, `harness` waiting for `meta.schema_version >= 14`). |
 | **Service (`ClusterIP`)** | Stable internal DNS name & load balancer inside the cluster. | `vernier-core:8000`, `vernier-harness:8082`, `vernier-sandbox:8090`, `vernier-pg:5432`, `vernier-redis:6379`, `vernier-minio:9000`. |
 | **Ingress** | Reverse proxy exposing HTTP/HTTPS traffic from outside the cluster. | Routes `/` → `vernier-core:8000` with SSE buffering disabled. Never exposes `vernier-sandbox` or `vernier-harness`. |
 | **ConfigMap** | Non-sensitive files or key-value config mounted into pods. | `vernier-config` (`runtime.yaml`, `llm.yaml`, `agents.yaml`, `access.yaml`) and `vernier-prompts` (`planner.yaml`) mounted read-only at `/config`. |
@@ -107,8 +107,13 @@ flowchart TB
 ```bash
 # Builds 3 images, creates/reuses kind cluster, installs ingress-nginx, loads images,
 # creates split least-privilege secrets, deploys Helm, runs `helm test`, verifies sandbox
-# zero-secret + egress block, and verifies zero-restart plugin hot-reload:
+# zero-secret + egress block, verifies zero-restart plugin hot-reload, and checks v2.1
+# runtime settings hot-reload + /v1/models/available + disallowed model_id -> 403:
 bash scripts/kind_smoke_test.sh
+
+# When local auth or OMNI_API_KEY is enabled, pass credentials for the v2.1 API checks:
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD='...' bash scripts/kind_smoke_test.sh
+# or: OMNI_API_KEY='...' bash scripts/kind_smoke_test.sh
 
 # Skip Docker rebuilds on subsequent runs when only chart/values changed:
 SKIP_BUILD=1 bash scripts/kind_smoke_test.sh
@@ -251,7 +256,7 @@ A classic Helm trap is marking the Alembic migration Job as `helm.sh/hook: post-
 - On a **fresh install** with in-chart PostgreSQL, `helm --wait` waits for `vernier-core`/`worker`/`harness` to become Ready *before* running `post-install` hooks — while those pods' `wait-for-schema` initContainers wait for `job-migrate` to finish. **Circular deadlock!**
 
 Vernier avoids this cleanly in `charts/vernier/templates/job-migrate.yaml`:
-- **Fresh install (`.Release.IsInstall == true`):** Deploys as a normal `batch/v1` `Job` named `vernier-migrate-install` *alongside* `vernier-pg`. `wait-for-pg` waits for Postgres, runs `alembic upgrade head`, writes `meta.schema_version = 12`, and `core`/`worker`/`harness` start cleanly (`~40s` total!).
+- **Fresh install (`.Release.IsInstall == true`):** Deploys as a normal `batch/v1` `Job` named `vernier-migrate-install` *alongside* `vernier-pg`. `wait-for-pg` waits for Postgres, runs `alembic upgrade head`, writes `meta.schema_version = 14`, and `core`/`worker`/`harness` start cleanly (`~40s` total!).
 - **Every upgrade (`.Release.IsUpgrade == true`):** Deploys as a `helm.sh/hook: pre-upgrade` Job named `vernier-migrate` so migrations finish **before** any new Deployment pods roll out.
 
 ### Key `charts/vernier/values*.yaml` Settings Explained
@@ -263,10 +268,11 @@ Vernier avoids this cleanly in `charts/vernier/templates/job-migrate.yaml`:
 | `env.harnessMode` | `remote` dispatches runs to `vernier-harness` over Redis Streams; `inprocess` runs inside Core. | `remote` | `remote` |
 | `env.llmProvider` / `llmBaseUrl` / `llmModel` | LLM backend (`mock`, `openai`, `openrouter`). | `mock` (zero key needed) | `openrouter` or `openai` |
 | `env.s3UsePathStyle` / `s3AutoCreateBucket` | Path-style URLs (`http://minio:9000/vernier`) and bucket auto-create on startup. | `"true"` / `"true"` | `"false"` / `"false"` (AWS S3); see §8 for GCS |
-| `env.expectedSchemaVersion` | Target `meta.schema_version` waited on by `wait-for-schema` initContainer. Must match migration head (`12`). | `"12"` | `"12"` |
+| `env.expectedSchemaVersion` | Target `meta.schema_version` waited on by `wait-for-schema` initContainer. Must match migration head (`14`). | `"14"` | `"14"` |
+| `env.deploymentMode` | `self_hosted` or `hosted` (`DEPLOYMENT_MODE` on Core; echoed into Layer 1 system prompt). | `"self_hosted"` | `"hosted"` or `"self_hosted"` |
+| `env.llmGatewayMode` | `core` routes all Harness LLM calls through Core `POST /internal/v1/llm/chat` so API keys never enter Harness (`direct` is test-only). | `"core"` | `"core"` |
 | `config.runtime.sql.memory_limit` | DuckDB memory cap **per query**. Keep `<= 50%` of `core.resources.limits.memory` to prevent `OOMKilled` (137). | `"512MB"` (Core limit `1536Mi`) | `"1GB"` (Core limit `2Gi`) |
-| `config.llm.timeouts.llm_seconds` | Per-call LLM timeout (`120` prevents wedged worker slots). | `120` | `120` |
-| `config.agents.research.{max_steps,max_tool_calls,max_tokens}` | Hard per-run budgets enforced inside `HarnessLoop`. | `12` / `24` / `500000` | Tune to workload |
+| `Settings -> Limits & Budgets` (`runtime_settings`) | Live DB-backed `max_steps`, `max_tool_calls`, `max_tokens_per_run`, `wall_clock_seconds`, `llm_timeout_seconds`, `sandbox_timeout_seconds`, `allow_user_model_override`, and monthly org/user token & USD caps (hot-reloaded via Redis Pub/Sub). | Managed in Admin UI | Managed in Admin UI |
 | `core/worker/harness/sandbox.resources` | `requests` = guaranteed (and what GKE Autopilot bills on!); `limits` = hard cgroup ceiling (`OOMKilled` if exceeded). | Small (fits 1 laptop node) | HA sized |
 | `harness.terminationGracePeriodSeconds` | Time K8s waits after `SIGTERM` for Harness to flush its step checkpoint and exit cleanly. | `45` | `45` |
 | `sandbox.runtimeClassName` | Selects kernel sandbox runtime (`gvisor` = `runsc`). | `""` (not installed in stock `kind`) | `"gvisor"` |
@@ -436,8 +442,10 @@ Keep a **gitignored** override file (just like `.env`), e.g. `values-myenv.yaml`
 
 ```yaml
 env:
+  deploymentMode: "self_hosted"
+  llmGatewayMode: "core"
   llmProvider: openrouter
-  llmModel: openai/gpt-4.1-mini
+  llmModel: openrouter/free
   pluginAllowAutoActivateTierA: "false"
   pluginGithubAllowlist: "github.com"
 
@@ -445,12 +453,8 @@ config:
   runtime:
     sql:
       memory_limit: "512MB"
-  agents:
-    research:
-      max_steps: 12
-      max_tool_calls: 24
-      max_tokens: 500000
 ```
+*(Operational limits — `max_steps`, `max_tool_calls`, `max_tokens_per_run`, timeouts, `allow_user_model_override`, and monthly quotas — are configured exclusively in **Settings → Limits & Budgets** (`runtime_settings`), never in `values-*.yaml` or `config/agents.yaml`. Likewise, enter your OpenRouter API key in **Settings → Models & Providers**; `openrouter` / `openrouter/free` and `ollama-local` / `nomic-embed-text` are seeded automatically at startup.)*
 
 Apply with one command — Pods roll out automatically:
 ```bash
@@ -517,7 +521,10 @@ helm upgrade vernier ./charts/vernier -n vernier --reuse-values \
 | `INTERNAL_SERVICE_TOKEN` | Both Secrets (must match) | Yes | No | Yes | **No** |
 | `OMNI_DATABASE_URL` | Both Secrets | Yes | Yes | Yes | **No** |
 | `REDIS_URL` | Both Secrets | Yes | Yes | Yes | **No** |
-| `LLM_API_KEY` | Both Secrets | Optional | Optional | Yes | **No** |
+| `LLM_API_KEY` | Both Secrets (optional) | Optional | Optional | Optional *(not needed when `LLM_GATEWAY_MODE=core`)* | **No** |
+| `ALLOW_PRIVATE_LLM_HOSTS` | `values*.yaml` (`env.*`) | Yes | No | **No** | **No** |
+| `DEPLOYMENT_MODE` | `values*.yaml` (`env.deploymentMode`) | Yes | No | **No** *(received via `/internal/v1/projects/{id}/intel`)* | **No** |
+| `LLM_GATEWAY_MODE` | `values*.yaml` (`env.llmGatewayMode`) | No | No | Yes *(default `core`)* | **No** |
 | `OMNI_API_KEY` | `vernier-core-secrets` | Optional | No | **No** | **No** |
 | `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL` | `values*.yaml` (`env.*`) | Yes | Yes | Yes | **No** |
 | `config/*.yaml` | `ConfigMap` (`config.*`) | Yes | Yes | Yes | **No** |
@@ -533,7 +540,7 @@ helm upgrade vernier ./charts/vernier -n vernier --reuse-values \
 
 - **Compute:** **GKE Autopilot** (regional or single-region) — Google manages and patches nodes, enforces Pod Security Standards, natively supports **GKE Sandbox (`runtimeClassName: gvisor`)**, and bills *only* for requested Pod CPU/RAM (zero idle VM waste). Use **GKE Standard** only if you need bespoke node pools or non-Autopilot tweaks.
 - **Images:** **Artifact Registry** (same region as GKE to avoid cross-region egress charges!).
-- **Database:** **Cloud SQL for PostgreSQL 17** (`pgvector` supported natively — migration `0010` creates the `vector` extension automatically).
+- **Database:** **Cloud SQL for PostgreSQL 17** (`pgvector` supported natively — migration `0010` creates the `vector` extension; current head is `0012` / `meta.schema_version = 14`).
 - **Redis:** **Memorystore for Redis** (or an in-cluster Redis `StatefulSet` for low-cost staging).
 - **Object Storage:** **Cloud Storage (GCS)** accessed through its S3-compatible XML API using HMAC keys (`S3_ENDPOINT_URL=https://storage.googleapis.com`, `S3_USE_PATH_STYLE=true`, `S3_AUTO_CREATE_BUCKET=false`).
 - **Secrets:** **GCP Secret Manager** synced into `vernier-core-secrets` and `vernier-harness-secrets` via **External Secrets Operator (ESO)** (with Workload Identity).
@@ -672,6 +679,8 @@ images:
     digest: "sha256:<SBX_DIGEST>"
 
 env:
+  deploymentMode: "hosted"
+  llmGatewayMode: "core"
   llmProvider: openrouter
   llmModel: openai/gpt-4.1-mini
   s3EndpointUrl: "https://storage.googleapis.com"
@@ -715,7 +724,7 @@ helm test vernier --namespace vernier --logs
 2. **Use Spot Pods for `vernier-harness` and `vernier-worker` (~60–70% discount):** Because Vernier checkpoints every step to `run_checkpoints` and reclaims pending jobs via `XAUTOCLAIM`, Spot preemption is safe! Keep `vernier-core` on regular on-demand compute for consistent API latency. *(On GKE Autopilot, add `cloud.google.com/compute-class: spot` via nodeSelector/pod annotations; on Standard, schedule onto a Spot node pool.)*
 3. **Avoid paying for managed HA in staging/dev:** Run `postgresql.enabled: true` + `redis.enabled: true` (in-cluster `StatefulSet`s on `pd-balanced`) for dev/staging and reserve Cloud SQL HA + Memorystore HA for production.
 4. **Auto-pause non-prod nights & weekends (~65% savings):** Trigger a Cloud Scheduler job (or K8s `CronJob`) scaling staging Deployments to `0` at 8 PM and back to `1` at 8 AM (and stopping Cloud SQL via `gcloud sql instances patch vernier-pg --activation-policy=NEVER` when unused!).
-5. **Control LLM token spend (usually the #1 bill):** Set `config.llm.budgets.default_project_monthly_tokens`, route ontology extraction & rolling summaries to `config.llm.models.fast` (e.g. a smaller/cheaper model), and keep `config.agents.research.max_steps` / `max_tokens` conservative.
+5. **Control LLM token spend (usually the #1 bill):** Configure monthly org/project & per-user token/USD budgets, `max_steps`, `max_tokens_per_run`, and `allow_user_model_override` live in **Settings → Limits & Budgets** (`runtime_settings`, never YAML), and add cheaper allowlisted models in **Settings → Models & Providers** (with `config.llm.models.fast` as the bootstrap fast-tier default).
 6. **Keep Artifact Registry, GCS & Cloud Logging lean:**
    - Set an Artifact Registry cleanup policy (keep last 5 tagged images, delete untagged digests > 30 days).
    - Add a GCS lifecycle rule deleting old noncurrent object versions after 30–90 days.
@@ -738,7 +747,7 @@ helm test vernier --namespace vernier --logs
 
 | Symptom | Likely Cause | Fix |
 | :--- | :--- | :--- |
-| **`vernier-core`, `harness`, `worker` stuck at `Init:0/1`** | `wait-for-schema` waiting on `job/vernier-migrate-install` (or Postgres down / failed migration). | `kubectl -n vernier get jobs`; `kubectl -n vernier logs job/vernier-migrate-install`; verify `vernier-pg-0` is `1/1 Running` and `env.expectedSchemaVersion` equals `12`. |
+| **`vernier-core`, `harness`, `worker` stuck at `Init:0/1`** | `wait-for-schema` waiting on `job/vernier-migrate-install` (or Postgres down / failed migration). | `kubectl -n vernier get jobs`; `kubectl -n vernier logs job/vernier-migrate-install`; verify `vernier-pg-0` is `1/1 Running` and `env.expectedSchemaVersion` equals `14`. |
 | **Previous Helm install failed (`STATUS: failed`)** | First install timed out before completing. | `helm list -n vernier` → `helm uninstall vernier -n vernier` → fix cause → re-run `helm upgrade --install`. |
 | **`curl http://127.0.0.1:8000/healthz` returns empty `200`** | `ingress-nginx` intercepts `/healthz` for its own controller check. | Expected. Probe `http://127.0.0.1:8000/readyz` externally or `http://vernier-core:8000/healthz` in-cluster. |
 | **`vernier-core` `/readyz` returns `503`** | Postgres/Redis unreachable, stale worker heartbeat (`worker_age_seconds >= 60`), or `omniReadyzCheckLlm=true` failing. | Read the JSON body of `/readyz` (`db`, `worker`, `redis`, `llm`) and inspect `vernier-worker` logs. |

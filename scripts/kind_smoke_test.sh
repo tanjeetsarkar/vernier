@@ -173,4 +173,70 @@ sleep 2
 "${KUBECTL}" -n "${NAMESPACE}" logs -l app=vernier-harness --tail=50 | grep "plugin.reloaded" || \
   echo "WARN plugin.reloaded log not seen yet (check Harness logs)"
 
+echo "==> Verifying v2.1 runtime settings hot-reload & model allowlist (supports auth or unauth mode)"
+SMOKE_API_KEY="${OMNI_API_KEY:-}" SMOKE_ADMIN_EMAIL="${SMOKE_ADMIN_EMAIL:-}" SMOKE_ADMIN_PASSWORD="${SMOKE_ADMIN_PASSWORD:-}" BASE_URL="${BASE_URL}" python3 - <<'PY'
+import http.cookiejar, json, os, urllib.error, urllib.request
+
+base = os.environ["BASE_URL"].rstrip("/")
+jar = http.cookiejar.CookieJar()
+opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+extra_headers = {}
+if os.environ.get("SMOKE_API_KEY"):
+    extra_headers["X-API-Key"] = os.environ["SMOKE_API_KEY"]
+
+email = os.environ.get("SMOKE_ADMIN_EMAIL", "").strip()
+password = os.environ.get("SMOKE_ADMIN_PASSWORD", "")
+if email and password:
+    req = urllib.request.Request(
+        f"{base}/v1/auth/login",
+        data=json.dumps({"username": email, "password": password}).encode(),
+        headers={"Content-Type": "application/json", **extra_headers},
+        method="POST",
+    )
+    with opener.open(req, timeout=15) as resp:
+        assert resp.status == 200, f"login failed: {resp.status}"
+    print("PASS authenticated smoke session")
+
+def api_req(method, path, payload=None):
+    hdrs = dict(extra_headers)
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode()
+        hdrs["Content-Type"] = "application/json"
+    req = urllib.request.Request(f"{base}{path}", data=data, headers=hdrs, method=method)
+    return opener.open(req, timeout=15)
+
+with api_req("GET", "/v1/admin/settings/limits") as resp:
+    orig = json.loads(resp.read())
+
+updated = dict(orig)
+updated["max_steps"] = 9 if orig.get("max_steps") != 9 else 10
+with api_req("PUT", "/v1/admin/settings/limits", updated) as resp:
+    saved = json.loads(resp.read())
+assert saved["max_steps"] == updated["max_steps"], saved
+
+# Restore original limits immediately
+api_req("PUT", "/v1/admin/settings/limits", orig).close()
+print("PASS updated and restored /v1/admin/settings/limits")
+
+with api_req("GET", "/v1/models/available") as resp:
+    models = json.loads(resp.read())
+assert isinstance(models, list) and len(models) >= 1, models
+print(f"PASS /v1/models/available returned {len(models)} model(s)")
+
+with api_req("POST", "/v1/threads", {"title": "smoke-model-check"}) as resp:
+    thread_id = json.loads(resp.read())["id"]
+
+try:
+    api_req("POST", f"/v1/threads/{thread_id}/runs", {"prompt": "test", "model_id": "disallowed/model"}).close()
+    raise SystemExit("FAIL expected 403 for disallowed model_id")
+except urllib.error.HTTPError as exc:
+    assert exc.code == 403, f"expected 403, got {exc.code}"
+    print("PASS disallowed model_id rejected with HTTP 403")
+PY
+
+sleep 2
+"${KUBECTL}" -n "${NAMESPACE}" logs -l app=vernier-harness --tail=50 | grep "settings.reloaded" || \
+  echo "WARN settings.reloaded log not seen yet (check Harness logs)"
+
 echo "==> kind smoke test complete"

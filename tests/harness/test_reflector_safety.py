@@ -367,3 +367,33 @@ async def test_harness_loop_emits_sql_failure_and_keeps_long_sql_in_tool_call(tm
     sql_detail = next(d["value"] for d in tool_call["details"] if d["label"] == "sql")
     assert len(sql_detail) == len(long_sql)
     assert tool_result["sql_failure"] == "conversion"
+
+
+async def test_load_structured_run_observations_joins_project_sources() -> None:
+    from collections.abc import AsyncIterator
+    from contextlib import asynccontextmanager
+
+    queries: list[str] = []
+
+    class _FakeConn:
+        async def fetchrow(self, sql: str, *_args: Any) -> dict[str, Any]:
+            queries.append(sql)
+            return {"project_id": "prj_default", "status": "completed"}
+
+        async def fetch(self, sql: str, *_args: Any) -> list[dict[str, Any]]:
+            queries.append(sql)
+            if "FROM datasets" in sql:
+                return [{"name": "Sales_Data"}]
+            return []
+
+    class _FakePool:
+        @asynccontextmanager
+        async def acquire(self) -> AsyncIterator[Any]:
+            yield _FakeConn()
+
+    pg = HarnessPgStore(cast(Any, _FakePool()))
+    result = await pg.load_structured_run_observations("run_1")
+    assert result == ("prj_default", [], ["sales_data"])
+    ds_query = next(q for q in queries if "FROM datasets" in q)
+    assert "JOIN project_sources" in ds_query
+    assert "WHERE p.project_id=$1" in ds_query

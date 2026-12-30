@@ -41,8 +41,11 @@ test('upload data, watch a live investigation, approve the export', async ({ pag
   await expect(plan).toContainText('sample_sales')
   await expect(plan).toContainText('quantitative')
 
-  // 4. Live tool steps stream in, a chart renders in InsightStage, and the export waits for approval.
+  // 4. Live tool steps stream in, auto-scroll stays pinned at bottom, chart renders, and export waits for approval.
   await expect(run.locator('[data-testid="timeline-step"][data-kind="tool"]')).toHaveCount(5, { timeout: 30_000 })
+  const railScroll = page.getByTestId('analysis-rail-scroll')
+  await expect.poll(async () => railScroll.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(48)
+  await expect(page.getByTestId('rail-jump-bottom')).toHaveCount(0)
   await expect(page.locator('[data-testid="insight-stage"] [data-testid="view-card"][data-kind="chart"] canvas')).toBeVisible()
   const approval = run.getByTestId('approval-card')
   await expect(approval).toContainText('Exporting the decision brief')
@@ -54,6 +57,14 @@ test('upload data, watch a live investigation, approve the export', async ({ pag
   await expect(approval).toContainText('approved')
   await expect(run.locator('[data-testid="timeline-step"][data-kind="action"]').last()).toContainText('Exported dec_')
   await expect(page.getByTestId('nav-tab-badge-actions')).toHaveCount(0)
+
+  // Scrolling up with the mouse wheel unpins auto-scroll and shows the floating Latest pill; clicking re-pins.
+  await railScroll.hover()
+  await page.mouse.wheel(0, -600)
+  await expect(page.getByTestId('rail-jump-bottom')).toBeVisible()
+  await page.getByTestId('rail-jump-bottom').click()
+  await expect.poll(async () => railScroll.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(48)
+  await expect(page.getByTestId('rail-jump-bottom')).toHaveCount(0)
 
   // 5. Stage mode toggle switches between Report (default), Ontology, and Data.
   await page.getByTestId('stage-mode-ontology').click()

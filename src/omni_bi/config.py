@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 
     omni_data_dir: Path = Path("data")
+    deployment_mode: Literal["hosted", "self_hosted"] = "self_hosted"
     omni_api_key: str | None = None
     omni_host: str = "127.0.0.1"
     omni_port: int = 8000
@@ -49,6 +50,7 @@ class Settings(BaseSettings):
     llm_api_key: str = "ollama"
     llm_model: str = "qwen2.5:3b"
     llm_timeout_seconds: float = 120.0
+    allow_private_llm_hosts: bool = False
     embedding_model: str = "nomic-embed-text"
     embedding_dim: int = 768
     embedding_base_url: str | None = None

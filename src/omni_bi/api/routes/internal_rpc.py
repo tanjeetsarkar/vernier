@@ -21,6 +21,13 @@ from omni_bi.api.deps import ServicesDep
 from omni_bi.harness.auto_visualizer import derive_safe_title, ensure_mandatory_view
 from omni_bi.harness.context_manager import ContextManager
 from omni_bi.harness.events import EventBus, RunEventBus
+from omni_bi.llm_gateway import (
+    LlmGatewayError,
+    ModelNotAllowedError,
+    ProviderNotConfiguredError,
+    execute_gateway_chat,
+    resolve_model_target,
+)
 from omni_bi.models import (
     TERMINAL_STATUSES,
     ApprovalRequest,
@@ -58,6 +65,9 @@ from vernier_contracts.rpc import (
     InternalApprovalCreateRequest,
     InternalApprovalResponse,
     InternalAuditRequest,
+    InternalLlmChatRequest,
+    InternalLlmChatResponse,
+    InternalLlmToolCall,
     InternalToolRequest,
     InternalToolResponse,
     InternalToolSpec,
@@ -662,11 +672,28 @@ async def get_project_intel(
     if project_id != principal.project_id:
         raise HTTPException(status_code=403, detail="project_id does not match principal token")
 
-    await services.require_project(project_id)
+    project = await services.require_project(project_id)
     report = await services.store.get_latest_report(project_id)
     nodes = await services.store.list_ontology_nodes(project_id)
     edges = await services.store.list_ontology_edges(project_id) if nodes else []
     datasets = await services.store.list_datasets(project_id=project_id)
+    documents = await services.store.list_documents(limit=40, project_id=project_id)
+    semantic_entries = await services.store.list_semantic_entries(
+        endorsed_only=True, project_id=project_id
+    )
+    semantic_md = "\n".join(
+        f"- {e.name} [{e.kind}]: {e.description}"
+        + (f" | SQL: {e.sql_expression}" if e.sql_expression else "")
+        for e in semantic_entries[:30]
+    )
+    ws = await services.store.get_workspace_settings()
+    proj_prefs = await services.store.get_runtime_settings(
+        f"project:{project_id}", "preferences"
+    )
+    active_pack_id = str(proj_prefs.get("active_pack_id") or (report.pack_id if report else "general"))
+    packs = await services.store.list_research_packs()
+    matched_pack = next((p for p in packs if p.pack_id == active_pack_id), None)
+    active_pack_dict = matched_pack.model_dump(mode="json") if matched_pack is not None else None
 
     top_nodes, top_edges, _ = rank_subgraph(nodes, edges, limit=15) if nodes else ([], [], 0)
     tier1_text, has_intel = await ContextManager(services.store).build_tier1(project_id)
@@ -689,6 +716,8 @@ async def get_project_intel(
 
     return ProjectIntelSnapshot(
         project_id=project_id,
+        project_name=project.name,
+        deployment_mode=services.settings.deployment_mode,
         report_outline=report_outline,
         covered_facets=covered_facets,
         top_nodes=[n.model_dump(mode="json") for n in top_nodes],
@@ -697,14 +726,88 @@ async def get_project_intel(
             {
                 "id": d.id,
                 "name": d.name,
+                "snapshot_id": d.active_snapshot_path,
                 "row_count": d.row_count,
                 "columns": [{"name": c.name, "dtype": c.dtype} for c in d.columns],
             }
             for d in datasets
         ],
+        documents=[
+            {
+                "id": doc.id,
+                "title": doc.title,
+                "ingested_at": doc.ingested_at.isoformat(),
+            }
+            for doc in documents
+        ],
+        semantic_metrics_md=semantic_md,
+        active_pack=active_pack_dict,
+        web_search_enabled=ws.web_search_enabled,
         has_project_intelligence=has_intel,
         tier1_text=tier1_text,
     )
+
+
+@router.post("/llm/chat", response_model=InternalLlmChatResponse)
+async def gateway_llm_chat(
+    body: InternalLlmChatRequest,
+    services: ServicesDep,
+    principal: InternalPrincipalDep,
+) -> InternalLlmChatResponse:
+    """Zero-trust LLM completion gateway: decrypts keys & enforces SSRF strictly inside Core."""
+    require_capability(principal, "research:run")
+    limits = services.runtime_config.effective_limits()
+    if services.settings.llm_provider == "mock" and not body.model_id:
+        resp = await services.llm.chat(body.messages, body.tools, temperature=body.temperature)
+        return InternalLlmChatResponse(
+            content=resp.content,
+            tool_calls=[
+                InternalLlmToolCall(id=tc.id, name=tc.name, arguments=tc.arguments)
+                for tc in resp.tool_calls
+            ],
+            prompt_tokens=resp.prompt_tokens,
+            completion_tokens=resp.completion_tokens,
+            cached_tokens=0,
+            estimated_cost_usd=0.0,
+            resolved_model_id=services.llm.model,
+            provider_id="mock",
+        )
+    try:
+        target = await resolve_model_target(
+            services.store,
+            services.settings,
+            requested_model_id=body.model_id,
+            user_id=principal.sub,
+            user_role=principal.role,
+            limits=limits,
+            tier=body.tier,
+        )
+    except ModelNotAllowedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ProviderNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    timeout = float(body.timeout_seconds or limits.llm_timeout_seconds)
+    transport = services.extras.get("llm_gateway_transport")
+    resolver = services.extras.get("llm_gateway_resolver")
+    try:
+        return await execute_gateway_chat(
+            target,
+            messages=body.messages,
+            tools=body.tools,
+            temperature=body.temperature,
+            timeout_seconds=timeout,
+            allow_private_hosts=services.settings.allow_private_llm_hosts,
+            transport=transport,
+            resolver=resolver,
+        )
+    except LlmGatewayError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        log.warning("LLM gateway request failed (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=502, detail=redact_text(f"{type(exc).__name__}: {exc}", 300)
+        ) from exc
 
 
 @router.post("/auth/refresh", response_model=TokenRefreshResponse)

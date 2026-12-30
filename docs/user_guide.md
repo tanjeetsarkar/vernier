@@ -46,7 +46,11 @@ docker compose exec vernier-api omni-bi admin export-audit --out /data/audit.jso
 ```
 
 ### Use OpenRouter
-Replace the Ollama values in `.env` and restart Vernier:
+On startup, Vernier automatically seeds two default entries in `llm_providers` (without overwriting existing rows):
+- **`openrouter`** with model **`openrouter/free`** (`enabled: true`, empty key — Vernier boots cleanly without `LLM_API_KEY` set so you can paste your key directly in **Settings → Models & Providers**).
+- **`ollama-local`** with embedding model **`nomic-embed-text`** pointing at `EMBEDDING_BASE_URL` (default `http://localhost:11434/v1`).
+
+Admins can add additional providers (`openai`, `openrouter`, `anthropic`, `gemini`, `azure`, `openai_compat`), models, and Fernet-encrypted API keys from **Settings → Models & Providers** — or configure bootstrap defaults in `.env` and restart:
 
 ```dotenv
 LLM_PROVIDER=openrouter
@@ -56,7 +60,7 @@ EMBEDDING_MODEL=openai/text-embedding-3-small
 EMBEDDING_DIM=1536
 ```
 
-Match `EMBEDDING_DIM` to your embedding model. If you change embedding models, point `OMNI_DATA_DIR` to a fresh directory and re-ingest.
+Match `EMBEDDING_DIM` to your embedding model. If you change embedding models, point `OMNI_DATA_DIR` to a fresh directory and re-ingest. All Harness LLM calls route through Core's zero-trust gateway (`LLM_GATEWAY_MODE=core`, `POST /internal/v1/llm/chat`) so provider API keys never leave `vernier-api`.
 
 ### Demo mode (no model required)
 Replay a scripted investigation to explore the UI offline:
@@ -76,15 +80,16 @@ Ask any question (or click a starter chip) to watch the run stream live. Restart
 
 ![AskSurface idle omnibox](images/workbench-empty.png)
 
-The header has **strictly 3 destinations**, a project switcher, `+ New`, an **Extensions plug icon**, and a Settings menu (`⋮`):
+The header has **strictly 3 primary destinations**, a project switcher, `+ New`, an **Extensions plug icon**, a **Settings gear icon**, and a quick profile/theme menu (`⋮`):
 
 | Area | Purpose |
 | :--- | :--- |
-| **`Workspace`** *(default)* | Ask questions, drop files, paste URLs/RSS, inspect the **Living Report** & **Ontology**, and verify SQL/citations. |
+| **`Workspace`** *(default)* | Ask questions, drop files, paste URLs/RSS, pick an allowlisted model via the **Model Selector pill**, inspect the **Living Report** & **Ontology**, and verify SQL/citations. |
 | **`Data`** | Manage datasets, documents, URLs/feeds, Medallion sync health, DLQ quarantine replay, and **Metrics & Rules**. |
 | **`Actions`** | Approve pending HITL actions, manage recurring **Watches**, audit **Decisions & check-ins**, and view action channels. |
-| **Extensions icon (plug)** | Open **Extensions & Research Packs** to toggle/create domain research packs, check connector readiness, test MCP tool servers, and inspect approval-gated actions. |
-| **Settings menu (`⋮`)** | Rename project, toggle **Include Global Knowledge**, opt in to public web search, switch **Light / Dark** theme, or enter an optional `OMNI_API_KEY`. |
+| **Extensions icon (plug)** | Open **Extensions & Research Packs** (including **Skills & Plugins**) to toggle/create domain research packs, install/approve runtime skills, check connector readiness, test MCP tool servers, and inspect approval-gated actions. |
+| **Settings icon (gear)** | Open the role-gated **Settings workspace**: `My Preferences` (`viewer`+), `Project Settings` (`analyst`+), and Admin-only `Models & Providers`, `Limits & Budgets`, `Users & Quotas`, `Security & Skills`, and `Usage & Audit Log`. |
+| **Quick menu (`⋮`)** | Rename project, toggle **Include Global Knowledge**, opt in to public web search (Admin), switch **Light / Dark** theme, jump to Admin settings, or enter an optional `OMNI_API_KEY`. |
 
 ![Vernier header bar](images/workspace-bar.png)
 
@@ -122,7 +127,7 @@ Each dataset in **`Data`** shows its latest Medallion stage (`ready`, `degraded`
 
 ## 4. Ask and verify
 
-Submitting a question, URL, or file transitions smoothly from the centered omnibox to the split workbench:
+Submitting a question, URL, or file transitions smoothly from the centered omnibox to the split workbench. When an Admin has enabled **Allow user model override** in **Settings → Limits & Budgets**, you can pick any allowlisted chat model per run using the compact **Model Selector pill** (`ModelSelectorPill`) next to the prompt box; disallowed models return `HTTP 403` and unconfigured providers (e.g., OpenRouter before an API key is saved) return `HTTP 503`. External tool payloads (web pages, document snippets, CSV values, and script stdout) are quarantined inside `<untrusted_data>` tags before reaching the model, and prompts follow a 5-layer grounded structure (Constitution → Workspace/Evidence → Living Brief Blueprint → Pack/Skills → Bounded Memory & Constraints) with prompt-cache breakpoints.
 
 - **Left `AnalysisRail` (collapsible):** compact live status pill, **`+ New Research`** button (starts a fresh research thread in the same project while preserving prior history until you submit), **Research angles checklist** (when multi-facet research runs: `✓` covered/done, `⟳` pending, `○` skipped/blocked, plus `+ Add angle`), optional dismissible **domain-pack suggestion pill** (*Enable & enrich* / *Dismiss*), step timeline, concise cited summary, inline approval card, and follow-up box (*"Ask a follow-up to update this report & ontology…"* — supports drag-and-drop).
 - **Right `InsightStage`:** segmented switch for **`Report`** *(default)*, **`Ontology · N`** (with live entity count badge), and **`Data`** (read-only table preview backed by Silver Parquet), plus a **version dropdown** (`v1..vN`) and **Export** (`Markdown` / `HTML`) button.
@@ -220,7 +225,7 @@ Click the **plug icon** (`Extensions & Packs`) in the top-right header bar to op
 
 In addition to built-in Python plugins and Research Packs, Vernier supports installing **Claude Code plugins** (`.claude-plugin/plugin.json`) and **`agentskills.io` / Hermes skills** (`SKILL.md`) at runtime over HTTP with **zero pod restarts**.
 
-> **UI status:** Installing and approving runtime plugins currently uses the REST API (`curl` or interactive Swagger UI at `http://127.0.0.1:8000/docs`). Unifying runtime skills into the Extensions Catalog drawer is planned for Phase 5.
+> **UI status:** You can browse, install (`.zip` or GitHub bundles), inspect diffs, and review learned drafts either from **Extensions → Skills & Plugins** (see [Bulk Batches & Self-Learning Skills](#bulk-batches--self-learning-skills-v20-phase-5)) or via the REST API (`curl` or interactive Swagger UI at `http://127.0.0.1:8000/docs`).
 
 #### 1. Supported package formats
 
@@ -538,7 +543,16 @@ Non-admin users (`viewer`, `analyst`, `approver`) never see API key inputs, LLM 
 
 ![Extensions Catalog — Analyst read-only Admin lockouts](images/extensions-analyst-lockout.png)
 
-Admins open **Settings (`⋮`) → Users, Budgets & Audit Log** to inspect monthly token usage, estimated USD cost, average run latency, DLQ rate, active `primary`/`fast`/`embedding` dual-model routing, and the append-only Audit Log (with one-click JSONL/CSV export).
+Admins can manage users, roles, limits, providers, security policies, and audit logs from the **Settings** workspace (gear icon) — or open **Settings (`⋮`) → Users, Budgets & Audit Log** to inspect monthly token usage, estimated USD cost, average run latency, DLQ rate, active routing models, and the append-only Audit Log (with one-click JSONL/CSV export). All 7 Settings sections are role-gated:
+- **`My Preferences` (`viewer`+):** Theme (`light`/`dark`/`system`, synced live), allowlisted default model, export format defaults, personal MTD token/USD quota bars, and bounded `USER.md` (`≤ 1,375` chars).
+- **`Project Settings` (`analyst`+):** Active Research Pack, enabled project skills, project budget status, and (Admin-only) web search toggle.
+- **`Models & Providers` (`admin`):** Provider catalog (`openrouter` / `openrouter/free` and `ollama-local` / `nomic-embed-text` auto-seeded), Fernet-encrypted API key entry (masked on read), model allowlist flags, and SSRF-safe **Test Connection**.
+- **`Limits & Budgets` (`admin`):** Live DB-backed `max_steps`, `max_tool_calls`, `max_tokens_per_run`, `wall_clock_seconds`, `llm_timeout_seconds`, `sandbox_timeout_seconds`, `max_report_slots`, default org/user monthly token & USD quotas, `warn_at_percent`, and **`allow_user_model_override`**, hot-reloaded across Core & Harness via Redis Pub/Sub (`vernier:control:settings:updated` + 30s safety poll).
+- **`Users & Quotas` (`admin`):** Create local Argon2id users, change roles, lock/unlock, reset passwords, set default allowlisted model, and configure per-user monthly token/USD overrides (`NULL` inherits org default, `0` = unlimited; last active admin protected with `409`).
+- **`Security & Skills` (`admin`):** DB-backed `plugin_allow_auto_activate_tier_a`, `require_hitl_for_actions`, `reflector_enabled`, MCP egress allowlist, and custom SSRF allow/deny lists.
+- **`Usage & Audit Log` (`admin`):** Monthly token/USD telemetry, latency, DLQ rate, and redacted audit export.
+
+When either a project or per-user monthly token/USD cap is reached, new runs return `HTTP 429` with header `X-Vernier-Budget-Scope: project|user`.
 
 ![Admin Console — Usage, Budgets, and Audit Log](images/admin-panel.png)
 
@@ -580,16 +594,13 @@ extensions:
 ```
 
 #### 3. Set monthly token budgets and dual-model routing
-Configure default model routing and monthly caps in `config/llm.yaml` (`models.primary` handles planning/synthesis; `models.fast` handles ontology triple extraction and rolling thread compression):
+Configure default model routing in `config/llm.yaml` (`models.primary` handles planning/synthesis; `models.fast` handles ontology triple extraction and rolling thread compression). **All operational limits, timeouts, and monthly token/USD budgets are managed exclusively by Admins in Settings → Limits & Budgets** (stored in PostgreSQL/SQLite `runtime_settings` and propagated live via Redis Pub/Sub with zero restarts — YAML limit keys are no longer supported):
 
 ```yaml
 models:
   primary: "gpt-4o-mini"
   fast: "qwen2.5:3b"
   embedding: "nomic-embed-text"
-budgets:
-  default_project_monthly_tokens: 2000000
-  warn_at_percent: 80
 ```
 
 Override a specific project's monthly cap with the CLI (`0` = unlimited):
@@ -705,11 +716,13 @@ Vernier uses a **3-layer modular configuration** (precedence: process env > `.en
 | Setting | Default | Purpose |
 | :--- | :--- | :--- |
 | `OMNI_DATA_DIR` | `data` | Data directory (`/data` in Docker). |
+| `DEPLOYMENT_MODE` | `self_hosted` | `self_hosted` or `hosted`; echoed into the Layer 1 system prompt workspace header. |
 | `OMNI_API_KEY` | *(unset)* | Optional static key required in `X-API-Key`. |
 | `OMNI_HOST` / `OMNI_PORT` | `127.0.0.1` / `8000` | Bind host and port for `serve`. |
 | `LLM_PROVIDER` | `openai` | `openai`, `openrouter`, or `mock`. |
 | `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | Ollama / `ollama` / `qwen2.5:3b` | Chat endpoint, key, and tool-capable model. |
-| `LLM_TIMEOUT_SECONDS` | `120` | Per-call model timeout. |
+| `LLM_TIMEOUT_SECONDS` | `120` | Bootstrap per-call model timeout (live runtime overrides are managed in Settings → Limits & Budgets). |
+| `ALLOW_PRIVATE_LLM_HOSTS` | `false` | Allow private/loopback hosts (e.g. Ollama/vLLM) during Admin **Test Connection** probes on `/v1/admin/providers/{id}/test` (enabled automatically in `compose.yaml`; link-local/cloud metadata IPs `169.254.0.0/16` and `fe80::/10` are always blocked). |
 | `EMBEDDING_MODEL` / `EMBEDDING_DIM` | `nomic-embed-text` / `768` | Embedding model and vector size. |
 | `EMBEDDING_BASE_URL` / `EMBEDDING_API_KEY` | *(unset)* | Optional separate OpenAI-compatible embeddings endpoint/key. |
 | `OMNI_MOCK_SCRIPT` / `OMNI_MOCK_DELAY_MS` | *(unset)* / `0` | Mock script path and per-turn delay (ms). |
@@ -770,9 +783,9 @@ Vernier uses a **3-layer modular configuration** (precedence: process env > `.en
 
 In v2.0, `vernier-core` mounts the internal RPC gateway on port `8000` under `/internal/v1/*` (Phase 6 Helm templates can optionally isolate it onto a dedicated internal port `8081`). **Never expose `/internal/v1/*` through a public Ingress or reverse proxy.**
 
-- **Fail-closed auth**: All 10 routes require a valid HS256 `X-Vernier-Principal` JWT signed with `INTERNAL_JWT_SECRET` (`>= 32` chars) plus optional `X-Vernier-Service-Auth` (`INTERNAL_SERVICE_TOKEN`). If the secret is unset or `INTERNAL_RPC_ENABLED=false`, every route returns `503`.
-- **Routes (10 total)**: `GET /internal/v1/tools` (schema discovery so Harness never imports `omni_bi`), `POST /internal/v1/tools/execute`, `POST /internal/v1/actions/execute` (requires approved `approval_id`, constant-time SHA-256 `args_digest`, and atomic CAS replay guard), `POST /internal/v1/runs/{run_id}/commit` (with mandatory `ViewSpec` fallback and Core-side ontology extraction capped at `30s` when `ontology_triples` is omitted), `GET /internal/v1/projects/{project_id}/intel`, `POST /internal/v1/auth/refresh`, `POST /internal/v1/auth/reissue` (service-token-guarded delegated reissue for expired tokens after crash/`XAUTOCLAIM`, `<= 24h` age + active run check), `POST /internal/v1/approvals`, `GET /internal/v1/approvals/{approval_id}`, and `POST /internal/v1/audit/events`.
-- **Standalone Harness (`vernier-harness`)**: Runs from slim `Dockerfile.harness` (no DuckDB/Pandera/PyArrow, no `OMNI_BI_MASTER_KEY`, no `INTERNAL_JWT_SECRET`, no S3 credentials). Set both `INTERNAL_JWT_SECRET` and `INTERNAL_SERVICE_TOKEN` (`>= 32` chars) in `.env` before running `docker compose up -d --build`. `research.max_steps` (`1–100`, default `12`), `research.max_tool_calls` (`1–1000`, default `24`), and `research.max_facets` (`1–25`, default `5`) are read live from `config/agents.yaml`.
+- **Fail-closed auth**: All 12 routes require a valid HS256 `X-Vernier-Principal` JWT signed with `INTERNAL_JWT_SECRET` (`>= 32` chars) plus optional `X-Vernier-Service-Auth` (`INTERNAL_SERVICE_TOKEN`). If the secret is unset or `INTERNAL_RPC_ENABLED=false`, every route returns `503`.
+- **Routes (12 total)**: 11 in `internal_rpc.py` — `GET /internal/v1/tools` (schema discovery so Harness never imports `omni_bi`), `POST /internal/v1/tools/execute`, `POST /internal/v1/actions/execute` (requires approved `approval_id`, constant-time SHA-256 `args_digest`, and atomic CAS replay guard), `POST /internal/v1/runs/{run_id}/commit` (with mandatory `ViewSpec` fallback and Core-side ontology extraction capped at `45s` when `ontology_triples` is omitted), `GET /internal/v1/projects/{project_id}/intel` (enriched with datasets, documents, semantic metrics, active pack, and deployment mode), `POST /internal/v1/llm/chat` (zero-trust Core LLM Gateway — decrypts provider keys and enforces SSRF strictly inside Core when Harness runs with `LLM_GATEWAY_MODE=core`), `POST /internal/v1/auth/refresh`, `POST /internal/v1/auth/reissue` (service-token-guarded delegated reissue for expired tokens after crash/`XAUTOCLAIM`, `<= 24h` age + active run check), `POST /internal/v1/approvals`, `GET /internal/v1/approvals/{approval_id}`, and `POST /internal/v1/audit/events` — plus `GET /internal/v1/plugins/{plugin_id}/bundles/{bundle_sha256}` in `internal_plugins.py`.
+- **Standalone Harness (`vernier-harness`)**: Runs from slim `Dockerfile.harness` (no DuckDB/Pandera/PyArrow, no `OMNI_BI_MASTER_KEY`, no `INTERNAL_JWT_SECRET`, no S3 credentials). By default in `compose.yaml` and Helm, `LLM_GATEWAY_MODE=core` routes all Harness model completions through Core `POST /internal/v1/llm/chat` (no LLM API keys needed in Harness; `direct` is test-only). Set both `INTERNAL_JWT_SECRET` and `INTERNAL_SERVICE_TOKEN` (`>= 32` chars) in `.env` before running `docker compose up -d --build`. Operational limits (`max_steps`, `max_tool_calls`, `max_tokens_per_run`, `wall_clock_seconds`, `llm_timeout_seconds`, `sandbox_timeout_seconds`, `allow_user_model_override`) are read live from DB `runtime_settings` via **Settings → Limits & Budgets** and hot-reloaded on Redis Pub/Sub (`vernier:control:settings:updated`) plus a `30s` safety poll with zero restarts.
 - **Zero-trust scoping**: `project_id`, `sub`, `role`, and `capabilities` are always derived from the verified JWT—never from request bodies—and `web_enabled` is recomputed server-side.
 
 ### Troubleshooting
@@ -786,6 +799,6 @@ In v2.0, `vernier-core` mounts the internal RPC gateway on port `8000` under `/i
 | OpenRouter + local Ollama embeddings | Keep `LLM_PROVIDER=openrouter` and set `EMBEDDING_BASE_URL=http://localhost:11434/v1`, `EMBEDDING_MODEL=nomic-embed-text`, `EMBEDDING_DIM=768`. |
 | `webhook` / `trigger_workflow` / `notify` unavailable | Set `WEBHOOK_URL`, `WORKFLOW_WEBHOOK_URL`, or `APPRISE_URLS` in `.env` and restart. |
 | `docker compose` can't reach host Ollama | Keep `EMBEDDING_BASE_URL` / `LLM_BASE_URL` for local runs, and set `DOCKER_EMBEDDING_BASE_URL=http://host.docker.internal:11434/v1` in `.env` (`compose.yaml` already maps `host.docker.internal:host-gateway`). For chat on host Ollama, set `LLM_BASE_URL=http://host.docker.internal:11434/v1`. |
-| `llm_error: NotFoundError (HTTP 404)` with `openrouter/free` | `openrouter/free` rotates across ephemeral free backends that can fail mid-run or loop tools. `vernier-harness` retries transient upstream `404`s (up to 2 times), strips unsupported `temperature`, and surfaces provider `metadata.raw`; pin `LLM_MODEL` (and `config/llm.yaml` `models.primary` / `models.fast`) to a specific reliable tool-calling model for consistent runs. |
+| `llm_error: NotFoundError (HTTP 404)` with `openrouter/free` | `openrouter/free` rotates across ephemeral free backends that can fail mid-run or loop tools. `vernier-harness` retries transient upstream `404`s (up to 2 times), strips unsupported `temperature`, and surfaces provider `metadata.raw`; configure a pinned reliable tool-calling model in **Settings → Models & Providers** (or `LLM_MODEL` / `config/llm.yaml`). |
 | `vernier-worker` marked `unhealthy` despite active runs | Older Compose healthchecks imported `omni_bi.store.postgres_base` and exceeded `5s`; current `compose.yaml` uses a lightweight stdlib + `asyncpg` check (`timeout: 10s`). Pull/recreate `vernier-worker` if using an older file. |
-| Ontology stays empty in remote mode | Check `docker logs vernier-api` for `ontology triple extraction failed` or `timed out` warnings (`POST /internal/v1/runs/{run_id}/commit` runs Core-side extraction with a `30s` bound when `ontology_triples` is omitted). Note existing completed runs are not backfilled automatically. |
+| Ontology stays empty in remote mode | Check `docker logs vernier-api` for `ontology triple extraction failed` or `timed out` warnings (`POST /internal/v1/runs/{run_id}/commit` runs Core-side extraction with a `45s` bound when `ontology_triples` is omitted). Note existing completed runs are not backfilled automatically. |

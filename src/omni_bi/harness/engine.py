@@ -54,7 +54,9 @@ from omni_bi.security.audit import record_audit_event
 from omni_bi.services import Services, WebPolicy
 from omni_bi.telemetry_usage import (
     ProjectBudgetExceededError,
+    UserBudgetExceededError,
     check_project_budget,
+    check_user_budget,
     record_usage,
     usage_scope,
 )
@@ -84,14 +86,18 @@ class RunEngine:
         if run is None:
             raise KeyError(run_id)
         started = time.monotonic()
-        timeout_seconds = self.services.settings.default_timeout_seconds
+        limits = self.services.runtime_config.effective_limits()
+        timeout_seconds = limits.wall_clock_seconds
         try:
             if resume_approval_id is None:
                 budget = await check_project_budget(
-                    self.store, self.services.settings, run.project_id
+                    self.store, self.services.settings, run.project_id, limits=limits
                 )
                 if budget.exceeded:
                     raise ProjectBudgetExceededError(budget)
+                user_budget = await check_user_budget(self.store, limits, user_id)
+                if user_budget.exceeded:
+                    raise UserBudgetExceededError(user_budget)
             remaining = timeout_seconds - run.active_ms / 1000
             if remaining <= 0:
                 raise TimeoutError
@@ -107,7 +113,7 @@ class RunEngine:
                 )
             )
             raise
-        except ProjectBudgetExceededError as exc:
+        except (ProjectBudgetExceededError, UserBudgetExceededError) as exc:
             await self._end(
                 run_id, started, "failed", "run_failed", error=f"budget_exceeded: {exc}"
             )

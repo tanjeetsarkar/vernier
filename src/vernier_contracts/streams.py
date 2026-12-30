@@ -17,6 +17,7 @@ GROUP_REFLECTOR_WORKERS = "reflector-workers"
 
 CHANNEL_RUN_EVENTS_PREFIX = "vernier:events:run:"
 CHANNEL_PLUGINS_RELOADED = "vernier:control:plugins:reloaded"
+CHANNEL_SETTINGS_UPDATED = "vernier:control:settings:updated"
 
 STREAM_CONSUMER_GROUPS: tuple[tuple[str, str], ...] = (
     (STREAM_HARNESS_RUN, GROUP_HARNESS_WORKERS),

@@ -20,6 +20,21 @@ import type {
   ResearchPack,
 } from './reportTypes'
 import type {
+  AdminUser,
+  AdminUserCreateInput,
+  AdminUserPatchInput,
+  LlmProviderPublic,
+  LlmProviderWriteInput,
+  ModelCatalogItem,
+  MySettingsPatch,
+  MySettingsResponse,
+  ProjectSettingsPatch,
+  ProjectSettingsResponse,
+  ProviderTestResult,
+  RuntimeLimitsConfig,
+  SecuritySettingsConfig,
+} from './settingsTypes'
+import type {
   PluginInstallResponse,
   PluginRecord,
   ScopeKind,
@@ -229,8 +244,11 @@ export const api = {
   },
   createThread: (title: string, projectId?: string) =>
     request<Thread>('POST', '/v1/threads', { title, project_id: projectId }),
-  startRun: (threadId: string, prompt: string, projectId?: string) =>
-    request<Run>('POST', scoped(`/v1/threads/${threadId}/runs`, projectId), { prompt }),
+  startRun: (threadId: string, prompt: string, projectId?: string, modelId?: string) =>
+    request<Run>('POST', scoped(`/v1/threads/${threadId}/runs`, projectId), {
+      prompt,
+      ...(modelId ? { model_id: modelId } : {}),
+    }),
   run: (runId: string, projectId?: string) => request<Run>('GET', scoped(`/v1/runs/${runId}`, projectId)),
   cancel: (runId: string, projectId?: string) =>
     request<Run>('POST', scoped(`/v1/runs/${runId}/cancel`, projectId)),
@@ -409,6 +427,43 @@ export const api = {
     const suffix = qs.toString()
     return request<UsageSummary>('GET', `/v1/admin/usage${suffix ? `?${suffix}` : ''}`)
   },
+  mySettings: () => request<MySettingsResponse>('GET', '/v1/settings/me'),
+  updateMySettings: (patch: MySettingsPatch) =>
+    request<MySettingsResponse>('PATCH', '/v1/settings/me', patch),
+  availableModels: () => request<ModelCatalogItem[]>('GET', '/v1/models/available'),
+  adminLimits: () => request<RuntimeLimitsConfig>('GET', '/v1/admin/settings/limits'),
+  updateAdminLimits: (limits: RuntimeLimitsConfig) =>
+    request<RuntimeLimitsConfig>('PUT', '/v1/admin/settings/limits', limits),
+  adminProviders: () => request<LlmProviderPublic[]>('GET', '/v1/admin/providers'),
+  createAdminProvider: (input: LlmProviderWriteInput) =>
+    request<LlmProviderPublic>('POST', '/v1/admin/providers', input),
+  updateAdminProvider: (providerId: string, input: LlmProviderWriteInput) =>
+    request<LlmProviderPublic>(
+      'PUT',
+      `/v1/admin/providers/${encodeURIComponent(providerId)}`,
+      input,
+    ),
+  deleteAdminProvider: (providerId: string) =>
+    request<void>('DELETE', `/v1/admin/providers/${encodeURIComponent(providerId)}`),
+  testAdminProvider: (providerId: string) =>
+    request<ProviderTestResult>(
+      'POST',
+      `/v1/admin/providers/${encodeURIComponent(providerId)}/test`,
+    ),
+  adminUsers: (month?: string) =>
+    request<AdminUser[]>('GET', `/v1/admin/users${month ? `?month=${encodeURIComponent(month)}` : ''}`),
+  createAdminUser: (input: AdminUserCreateInput) =>
+    request<AdminUser>('POST', '/v1/admin/users', input),
+  updateAdminUser: (userId: string, patch: AdminUserPatchInput) =>
+    request<AdminUser>('PATCH', `/v1/admin/users/${encodeURIComponent(userId)}`, patch),
+  projectSettings: (projectId: string) =>
+    request<ProjectSettingsResponse>('GET', `/v1/settings/projects/${encodeURIComponent(projectId)}`),
+  updateProjectSettings: (projectId: string, patch: ProjectSettingsPatch) =>
+    request<ProjectSettingsResponse>('PATCH', `/v1/settings/projects/${encodeURIComponent(projectId)}`, patch),
+  adminSecuritySettings: () =>
+    request<SecuritySettingsConfig>('GET', '/v1/admin/settings/security'),
+  updateAdminSecuritySettings: (cfg: SecuritySettingsConfig) =>
+    request<SecuritySettingsConfig>('PUT', '/v1/admin/settings/security', cfg),
 }
 
 /** Split an SSE byte stream into complete `data:` payloads; returns the unconsumed remainder. */

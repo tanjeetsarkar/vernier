@@ -1,14 +1,17 @@
-# ARCHITECTURE.md — Vernier (`omni-bi`) Target v2.0 Architecture
+# ARCHITECTURE.md — Vernier (`omni-bi`) v2.0 / v2.1 Distributed Architecture
+
+> **Status:** As-built through **v2.1 Phase 1 & Phase 2** (migrations `0001`–`0012`, `SCHEMA_VERSION = 14`). Blueprint generation/version diffs (`report_blueprints`, `report_version_diffs`) have schema tables ready for Phase 3.
 
 ## 1. Architectural Vision
 
-Vernier v2.0 evolves the v1.2 local-first hybrid BI platform into a **cloud-native, Kubernetes-ready distributed architecture** while preserving 100% of the v1.2 data, analytics, and security core—and keeping single-machine Docker Compose development fast and effortless.
+Vernier v2.x evolves the v1.2 local-first hybrid BI platform into a **cloud-native, Kubernetes-ready distributed architecture** while preserving 100% of the v1.2 data, analytics, and security core—and keeping Docker Compose development fast and effortless (with SQLite/local/memory adapters retained solely for fast offline unit tests).
 
-Three design principles govern v2.0:
+Four design principles govern v2.1:
 
-1. **Protect the Core**: Vernier's Medallion data pipeline (`Bronze -> Pandera -> Silver Parquet`), lock-free sandboxed `:memory:` DuckDB engine, Semantic Layer, Living Reports, Ontology Graph, SSRF-hardened Public Acquisition Pipeline, and Auth/RBAC/Audit plane remain the authoritative **Core Control & Data Plane** (`vernier-core`).
-2. **Extract & Engineer the Harness**: Agent orchestration moves into a dedicated, horizontally scalable **`vernier-harness`** service engineered around **7 explicit pillars**: Agent Loop, Context Management, Tools, Memory, Permission, Verification, and Hermes-style Self-Learning.
-3. **Runtime-Updatable Universal Skills & Plugins (Zero-Restart, Sandboxed)**: Any published **Claude Code plugin** (`.claude-plugin/plugin.json`) or **`agentskills.io` / Hermes skill** (`SKILL.md` + `scripts/` + `references/` + `assets/` + `commands/` + `agents/` + `hooks/` + `.mcp.json`) can be installed, updated, or rolled back at runtime across all Kubernetes replicas without restarting any pod—with all executable code isolated in an ephemeral **Warm Sandbox Pool** (`vernier-sandbox`).
+1. **Protect the Core**: Vernier's Medallion data pipeline (`Bronze -> Pandera -> Silver Parquet`), lock-free sandboxed `:memory:` DuckDB engine, Semantic Layer, Living Reports, Ontology Graph, SSRF-hardened Public Acquisition Pipeline, and Auth/RBAC/Audit plane remain the authoritative **Core Control & Data Plane** (`vernier-api` / `vernier-core`).
+2. **Extract & Engineer the Harness**: Agent orchestration runs in the dedicated, horizontally scalable **`vernier-harness`** service engineered around **7 explicit pillars**: Agent Loop, Context Management, Tools, Memory, Permission, Verification, and Hermes-style Self-Learning.
+3. **Zero-Trust Secret Isolation (Core LLM Gateway)**: Neither `vernier-harness` nor `vernier-sandbox` holds `OMNI_BI_MASTER_KEY`, `INTERNAL_JWT_SECRET`, S3 credentials, or decrypted LLM provider keys. Under `LLM_GATEWAY_MODE=core` (default in Compose and Helm), Harness calls Core `POST /internal/v1/llm/chat`, where Core decrypts keys from `llm_providers`, enforces SSRF checks (`ALLOW_PRIVATE_LLM_HOSTS`), translates Anthropic/Gemini formats, and computes USD cost server-side.
+4. **Runtime-Updatable Universal Skills & Live Settings (Zero-Restart, Sandboxed)**: Any **Claude Code plugin** (`.claude-plugin/plugin.json`) or **`agentskills.io` / Hermes skill** (`SKILL.md`) and any DB-backed limit/provider update propagates live across replicas via Redis Pub/Sub (`vernier:control:plugins:reloaded`, `vernier:control:settings:updated` + `30s` safety poll)—with all executable plugin code isolated inside **`vernier-sandbox`**.
 
 ---
 
@@ -17,23 +20,23 @@ Three design principles govern v2.0:
 ```mermaid
 flowchart TB
     ING["Ingress / TLS Gateway"] --> WEB["Web Workbench (React 19 SPA)"]
-    ING --> CORE["vernier-core (Stateless API + Data/Security Plane)"]
+    ING --> CORE["vernier-core (Stateless API + Data/Security/LLM Gateway)"]
 
-    CORE <-->|"gRPC/HTTP + Signed Principal JWT"| HARN["vernier-harness (7-Pillar Agent Runtime)"]
-    CORE -->|"Enqueue jobs / Read events"| BUS["Redis (Streams Work Queues + Pub/Sub SSE Fan-out)"]
-    HARN <-->|"Claim jobs / Publish events / Skill reload"| BUS
+    HARN["vernier-harness (7-Pillar Agent Runtime)"] -->|"HTTP /internal/v1/* (12 routes, JWT + ServiceAuth)"| CORE
+    CORE -->|"POST /internal/v1/llm/chat -> Provider APIs"| LLM["OpenRouter / OpenAI / Anthropic / Gemini / Ollama"]
+    CORE -->|"Enqueue jobs / Read events"| BUS["Redis (Streams + Pub/Sub SSE & Reload)"]
+    HARN <-->|"Claim jobs / Events / skills & settings reload"| BUS
 
-    CORE -->|"Metadata, Reports, Ontology, RBAC"| PG["PostgreSQL 17 + pgvector (Metadata & Memory)"]
-    HARN -->|"Checkpoints, Memory, Skill Index"| PG
+    CORE -->|"Metadata, Reports, Ontology, RBAC, Settings, Providers"| PG["PostgreSQL 17 + pgvector (62 logical tables)"]
+    HARN <-->|"Checkpoints, Memory, Skill Index, Batches"| PG
 
-    CORE -->|"Bronze Blobs + Silver Parquet + Plugin Bundles"| S3["Object Store (MinIO Local / S3 Prod)"]
+    CORE -->|"Bronze Blobs + Silver Parquet + Plugin Bundles"| S3["Object Store (MinIO Local / S3 or GCS Prod)"]
     CORE -->|"Lock-free :memory: DuckDB over Parquet"| S3
 
-    HARN -->|"Tier B Scripts / Hooks / Bash"| SBX["vernier-sandbox (Warm gVisor Sandbox Pool)"]
-    S3 -.->|"Read-only bundle mount"| SBX
+    HARN -->|"Tier B Scripts / Hooks / Bash (Zero Secrets)"| SBX["vernier-sandbox (Warm gVisor Sandbox Pool)"]
     HARN -->|"Tier C Scoped MCP"| MCP["MCP Gateway / Sidecars"]
 
-    BUS -->|"pipeline_sync, dlq_replay, watch_eval"| WRK["vernier-worker (Data & Watch Worker)"]
+    BUS -->|"bulk_ingest (Redis) + pipeline_sync / dlq_replay / watch_eval (PG worker_jobs)"| WRK["vernier-worker (Data & Watch Worker)"]
     WRK --> PG
     WRK --> S3
 ```
@@ -42,11 +45,11 @@ flowchart TB
 
 | Service / Workload | K8s Kind | Scaling | Primary Responsibilities |
 | :--- | :--- | :--- | :--- |
-| **`vernier-core`** | `Deployment` | Horizontal (`replicas >= 2`) | External `/v1/*` REST API, SSE fan-out gateway, `web/dist` SPA, Auth/RBAC/Secrets/Audit, Medallion ingestion, lock-free `:memory:` DuckDB, Public Acquisition (SSRF/robots/cache), Plugin Registry & Importer, Living Reports & Ontology storage. |
-| **`vernier-harness`** | `Deployment` | Horizontal (HPA on queue depth / CPU) | 7-pillar Agent Runtime: checkpointed state-machine loop, frozen-prefix Context Manager, Tool Router + Claude Code compatibility adapter, Hermes-style bounded Memory, Zero-Trust Permission Gate, Pre-commit Verifier, Reflector self-learning worker, and hot-reloading Level 0–2 Skill Registry. |
-| **`vernier-sandbox`** | `Deployment` (Warm Pool) | Horizontal (HPA on active slots) | Ephemeral, gVisor-isolated (`runtimeClassName: gvisor`) execution of Tier B plugin `scripts/`, `hooks/hooks.json`, and `Bash`/`Read`/`Write` tool calls. Zero secrets, read-only rootfs, default-deny `NetworkPolicy`. |
-| **`vernier-worker`** | `Deployment` | Horizontal | Asynchronous data-plane jobs: `pipeline_sync`, `dlq_replay`, scheduled cron `watch_eval`, and bulk ingestion batches. |
-| **Backing Infrastructure** | `StatefulSet` / Managed | HA / Managed in Prod | **PostgreSQL 17 + `pgvector`** (metadata, checkpoints, memory, skills, audit), **S3 / MinIO** (Bronze blobs, Silver Parquet, immutable plugin tarballs), **Redis** (Redis Streams with AOF for durable work queues & bulk fan-out; Redis Pub/Sub for multi-replica SSE & `vernier:control:plugins:reloaded`). |
+| **`vernier-core`** | `Deployment` | Horizontal (`replicas >= 2`) | External `/v1/*` REST API (incl. 7-section Settings workspace APIs), `/internal/v1/*` (12 routes incl. `POST /internal/v1/llm/chat` zero-trust LLM Gateway), SSE fan-out, `web/dist` SPA, Auth/RBAC/Secrets/Audit, Medallion ingestion, lock-free `:memory:` DuckDB, Public Acquisition, Plugin Registry & Importer, Living Reports & Ontology storage. |
+| **`vernier-harness`** | `Deployment` | Horizontal (HPA on queue depth / CPU) | 7-pillar Agent Runtime: checkpointed state-machine loop, 5-layer grounded prompt + `<untrusted_data>` quarantine, `CoreGatewayHarnessLLM` (`LLM_GATEWAY_MODE=core`), Tool Router + Claude Code alias mapper, Hermes-style bounded Memory, Zero-Trust Permission Gate, Pre-commit Verifier, Reflector self-learning worker, hot-reloading Skill Registry, and `30s`-backed Settings reload. |
+| **`vernier-sandbox`** | `Deployment` (Warm Pool) | Horizontal (HPA on active slots) | Ephemeral, gVisor-isolated (`runtimeClassName: gvisor` in prod) execution of Tier B plugin `scripts/`, `hooks/hooks.json`, and `Bash`/`Read`/`Write`/`Edit`/`Grep`/`Glob` aliases. Zero secrets, read-only rootfs, default-deny `NetworkPolicy`. |
+| **`vernier-worker`** | `Deployment` | Horizontal | Asynchronous data-plane jobs: `pipeline_sync`, `dlq_replay`, scheduled cron `watch_eval` (via `worker_jobs` `FOR UPDATE SKIP LOCKED`), and `bulk_ingest` batches (via Redis Stream `vernier:jobs:worker`). |
+| **Backing Infrastructure** | `StatefulSet` / Managed | HA / Managed in Prod | **PostgreSQL 17 + `pgvector`** (62 logical tables at `schema_version = 14`), **S3 / MinIO / GCS** (Bronze blobs, Silver Parquet, immutable plugin tarballs), **Redis** (AOF Streams + Pub/Sub SSE, `vernier:control:plugins:reloaded`, `vernier:control:settings:updated`). |
 | **Optional Profiles** | `Deployment` | Toggleable in Helm | `searxng` (public web search), `docling-serve` (PDF/DOCX parsing), `n8n` (external workflow automation). |
 
 ---
@@ -61,11 +64,16 @@ All existing v1.2 core guarantees stay inside `vernier-core` behind clean protoc
 4. **Knowledge & BI Artifacts**: Projects, Semantic Layer (`semantic_entries`), Living Reports (`reports/synthesizer.py`, `patcher.py`, `block_matcher.py`), Ontology Graph (`ontology/`), Decisions, and Auto-Digests.
 5. **Security & Governance (`security/`, `telemetry_usage.py`)**: `local` (Argon2id + HMAC cookie), `forward_auth` (CIDR-validated proxy headers), and `oidc` (PKCE + JWKS); hierarchical RBAC (`viewer < analyst < approver < admin`); Fernet-encrypted secrets (`OMNI_BI_MASTER_KEY` stays strictly in `vernier-core` and `vernier-worker`, never in `vernier-harness` or `vernier-sandbox`); immutable audit log; and monthly per-project token budgets.
 
-### Streamlining & Consolidation in v2.0
+### Coexistence & Consolidation Status (v2.1 Reality)
 
-- **Unified Skill Primitive**: `ResearchPack`, `Playbook`, and `AdaptationRecord` are unified into versioned **Skills** (`SKILL.md` + manifest). Built-in domain packs (`general`, `pharma_medicine`, `software_tech`, `finance_market`) ship as pre-installed system skills.
-- **Dual-Backend Storage**: `MetadataStore` gains `PostgresStore` (`asyncpg` + `pgvector` + `tsvector`) alongside `SQLiteStore` (local dev profile); `BlobStore` gains `S3BlobStore` alongside `LocalBlobStore`.
-- **Stateless Core**: In-memory `EventBus` and `app.state` task maps move to Redis (Streams + Pub/Sub) + Postgres so `vernier-core` runs safely at `replicas >= 2`.
+- **Skills Catalog Projection (Not Replaced Yet):** `ResearchPack` (`research_packs`), `Playbook` (`playbooks`), and `AdaptationRecord` (`adaptations`) coexist with runtime `plugins` and `skills` (`SKILL.md`). `src/omni_bi/plugins/builtin_skills.py` projects enabled `ResearchPack`s read-only into the unified Skills Catalog UI (`GET /v1/skills/catalog`).
+- **Dual-Backend Storage:** `MetadataStore` runs `PostgresStore` (21 mixins, `asyncpg` + `pgvector` + `tsvector`) by default alongside test-only `SQLiteStore`; `BlobStore` runs `S3BlobStore` alongside test-only `LocalBlobStore`.
+- **Stateless Core & Live DB Config:** In-memory `EventBus` and task maps live in Redis + Postgres so `vernier-core` scales horizontally. Operational limits (`max_steps`, `max_tool_calls`, `max_tokens_per_run`, `wall_clock_seconds`, `llm_timeout_seconds`, `sandbox_timeout_seconds`, `allow_user_model_override`, monthly token/USD quotas) and LLM provider configs live strictly in `runtime_settings` and `llm_providers` (with `openrouter` / `openrouter/free` and `ollama-local` / `nomic-embed-text` auto-seeded idempotently at startup).
+- **Database Cleanup & Staged Consolidations (`schema_version = 14`, 62 logical tables):**
+  - *Completed (`0012_drop_legacy_v01_entities`):* Dropped dead v0.1 global graph tables `entities` and `edges` (60 Alembic tables + Postgres-only `document_chunks` + SQLite-only `document_chunks_vec` plus 4 `sqlite-vec` shadow tables).
+  - *Active & Ready for Phase 3 (`0011`):* `runtime_settings`, `llm_providers`, and 4 new `local_users` quota/preference columns are active; `report_blueprints` and `report_version_diffs` have schema tables ready with zero runtime CRUD yet.
+  - *Active (not redundant):* `encrypted_secrets` is actively used by `auth.py`, `notify.py`, and `trigger_workflow.py` for Fernet-encrypted connector/Apprise/webhook secrets.
+  - *Deferred / staged consolidations:* (a) 9 manual investigation/transform tables (`canonical_entities`, `project_entities`, `entity_links`, `statements`, `canvas_nodes`, `resolution_judgements`, `transform_jobs`, `transform_job_events`, `transform_cache`) remain until parity gaps with `ontology_nodes`/`ontology_edges` + `batch_jobs` (incl. `bulk_transform` `501`) are closed; (b) `project_memory`, `project_memory_fts`, `project_memory_hits`, and `runs.messages_json` (used by `HARNESS_MODE=inprocess` tests) remain staged; (c) `playbooks`, `workspace_settings`, and `worker_jobs` remain active pending future consolidation.
 
 ---
 
@@ -85,11 +93,14 @@ flowchart LR
     COMMIT -.->|"Async verified traces"| LEARN["7. Hermes-Style Reflector"]
 ```
 
-1. **Agent Loop**: Deterministic state machine (`INIT -> ROUTE -> CONTEXT -> THINK -> GATE -> ACT -> VERIFY -> COMMIT`) enforcing `max_steps`, `max_tool_calls`, wall-clock timeout, and token budget from live runtime config. Every step and tool result is checkpointed to Postgres before advancing.
-2. **Context Management**: Frozen-prefix prompt layout maximizing provider prompt-cache hits: `[System Policy] -> [Frozen Memory Snapshot] -> [Level-0 Skill Catalog] -> [Tier-1 Project Intelligence] -> [Tier-2 Compressed Thread + Recent 3 Turns] -> [Tier-3 Turn Evidence]`.
-3. **Tools**: Unified `ToolRouter` combining Core Data RPC tools (`duckdb_sql`, `doc_search`, `lookup_semantic`, `web_search`, `web_fetch`, `create_view`, `record_decision`), Progressive-Disclosure Skill tools (`load_skill`, `read_skill_file`, `run_skill_script`), Dynamic MCP tools, and a **Claude Code Tool Alias Mapper** (`Bash`/`Read`/`Write`/`Grep` -> Sandbox Pool; `WebSearch`/`WebFetch` -> Core Acquisition).
-4. **Memory**: Postgres-backed Hermes-style memory hierarchy:
-   - *Bounded Working Memory*: Character-capped `project_memory` (2,500 chars) and `user_memory` (1,500 chars) frozen at run start, mutated via `memory_update(add|replace|remove)`.
+1. **Agent Loop (`loop.py`)**: Deterministic state machine (`INIT -> ROUTE -> CONTEXT -> THINK -> GATE -> ACT -> VERIFY -> COMMIT`) enforcing live DB `RuntimeLimitsConfig` (`override_keys` for `max_tokens` capped by `RunJob.monthly_remaining_tokens`), wall-clock timeout, and per-step checkpointing to Postgres before advancing.
+2. **Context Management (`prompts.py`, `context.py`)**: 5-layer grounded prompt split into two system messages for cache hits:
+   - **Slot 0 (cacheable, `_cache_breakpoint: True`):** *Layer 0 Constitution* (7 non-negotiable invariants) + *Layer 1 Workspace & Evidence Snapshot* (`project_name`, `DEPLOYMENT_MODE`, datasets, documents, semantic metrics) + *Layer 2 Active Living Brief Blueprint / Report Outline*.
+   - **Slot 1 (progressive disclosure + dynamic tail):** *Layer 3 Active Research Pack & Level-0 Skills* + *Layer 4 Frozen `USER.md` (`≤ 1,375` chars) / `MEMORY.md` (`≤ 2,200` chars) & Active Model/Run Constraints*.
+   - Core's `llm_gateway.py` translates `_cache_breakpoint` to Anthropic `cache_control: {"type": "ephemeral"}` and strips internal `_` markers for other providers.
+3. **Tools & Core LLM Gateway (`tools.py`, `llm.py`, `llm_gateway.py`)**: Unified `ToolRouter` combining Core RPC tools (`duckdb_sql`, `doc_search`, `lookup_semantic`, `web_search`, `web_fetch`, `create_view`, `record_decision`), Progressive-Disclosure Skill tools (`load_skill`, `read_skill_file`, `run_skill_script`), `delegate_subagent` (`max_depth=1`), Dynamic MCP tools, and Claude Code tool aliases (`Bash`/`Read`/`Write`/`Edit`/`Grep`/`Glob` -> Sandbox Pool). External tool outputs are quarantined inside `<untrusted_data>` tags with `escape_untrusted_tags()`. Model completions route through `CoreGatewayHarnessLLM` → `POST /internal/v1/llm/chat` by default (`LLM_GATEWAY_MODE=core`).
+4. **Memory (`memory.py`, `pg_store.py`)**: Postgres-backed Hermes-style memory hierarchy:
+   - *Bounded Working Memory*: Character-capped `agent_memory` (`project` `≤ 2,500` chars in Harness config / `2,200` prompt tag, `user` `≤ 1,375` chars) frozen at run start with optimistic CAS versioning.
    - *Episodic Memory*: `tsvector` + `pgvector` search over historical runs and decisions.
    - *Structured Memory*: Live queries into Vernier's Semantic Layer and Ontology Graph.
 5. **Permission**: Zero-trust `PermissionGate` verifying the signed `PrincipalContext` JWT minted by Core. Evaluates `ALLOW` / `ASK` (HITL approval bound to SHA-256 `args_digest`) / `DENY` (RBAC, `access.yaml` lockouts, skill `allowed-tools` intersection, budget cap).
@@ -125,5 +136,6 @@ Vernier accepts any published **Claude Code plugin** or **`agentskills.io` / Her
 | :--- | :--- |
 | **Cluster Network** | Kubernetes `NetworkPolicy`: default-deny ingress/egress. Only `vernier-core` (acquisition) and approved LLM/MCP egress gateways reach public internet; `vernier-sandbox` has zero cluster or internet access by default. |
 | **Pod Isolation** | PSS `restricted`: `runAsNonRoot: true`, `readOnlyRootFilesystem: true`, `capabilities.drop: ["ALL"]`, `automountServiceAccountToken: false` on Harness & Sandbox pods. `runtimeClassName: gvisor` on `vernier-sandbox`. |
-| **Secrets Separation** | `OMNI_BI_MASTER_KEY` and connector credentials live only in `vernier-core` and `vernier-worker`. `vernier-harness` holds only LLM keys and internal service signing keys. `vernier-sandbox` holds **zero secrets**. |
-| **Prompt Injection Defense** | Untrusted web/doc content is strictly delimited, never enters `Reflector` self-learning inputs, cannot execute SQL DDL/DML (`sql_guard`), cannot fabricate citations (`observed_ids`), and cannot trigger side effects without HITL `args_digest` verification. |
+| **Secrets Separation** | `OMNI_BI_MASTER_KEY`, S3 credentials, `INTERNAL_JWT_SECRET`, and decrypted LLM provider API keys live **only** in `vernier-core` (and `OMNI_BI_MASTER_KEY`/S3 in `vernier-worker`). Under `LLM_GATEWAY_MODE=core`, `vernier-harness` holds only DB/Redis URLs and `INTERNAL_SERVICE_TOKEN` (no LLM API keys). `vernier-sandbox` holds **zero secrets**. |
+| **Prompt Injection Defense** | External tool results are wrapped inside `<untrusted_data>` tags with breakout-tag escaping (`escape_untrusted_tags()`), never enter `Reflector` self-learning inputs, cannot execute SQL DDL/DML (`sql_guard`), cannot fabricate citations (`observed_ids`), and cannot trigger side effects without HITL `args_digest` verification. |
+| **Admin Governance (`SettingsWorkspace`)** | Role-gated 7-section UI (`My Preferences`, `Project Settings`, `Models & Providers`, `Limits & Budgets`, `Users & Quotas`, `Security & Skills`, `Usage & Audit Log`). `ALLOW_PRIVATE_LLM_HOSTS` gates private/loopback LLM endpoints while unconditionally blocking link-local/cloud metadata IPs (`169.254.0.0/16`, `fe80::/10`). |

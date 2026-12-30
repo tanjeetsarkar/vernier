@@ -15,6 +15,8 @@ from vernier_contracts.rpc import (
     InternalApprovalCreateRequest,
     InternalApprovalResponse,
     InternalAuditRequest,
+    InternalLlmChatRequest,
+    InternalLlmChatResponse,
     InternalToolRequest,
     InternalToolResponse,
     InternalToolSpec,
@@ -215,3 +217,12 @@ class CoreRpcClient:
             timeout_seconds=60.0,
         )
         return resp.content
+
+    async def llm_chat(self, req: InternalLlmChatRequest) -> InternalLlmChatResponse:
+        resp = await self._request(
+            "POST",
+            "/internal/v1/llm/chat",
+            json_body=req.model_dump(mode="json"),
+            timeout_seconds=float((req.timeout_seconds or 120.0) + 15.0),
+        )
+        return InternalLlmChatResponse.model_validate(resp.json())

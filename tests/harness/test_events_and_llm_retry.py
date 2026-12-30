@@ -200,8 +200,16 @@ async def test_harness_loop_closes_verify_before_commit_and_reports_per_run_toke
             recorded.update(kwargs)
 
     class _HeavyLLM(MockHarnessLLM):
-        async def chat(self, messages: Any, tools: Any, *, tier: Any = "primary", temperature: float = 0.2) -> Any:
-            del messages, tools, tier, temperature
+        async def chat(
+            self,
+            messages: Any,
+            tools: Any,
+            *,
+            tier: Any = "primary",
+            temperature: float = 0.2,
+            timeout_seconds: float | None = None,
+        ) -> Any:
+            del messages, tools, tier, temperature, timeout_seconds
             from vernier_harness.llm import HarnessLLMResponse, HarnessToolCall
 
             return HarnessLLMResponse(
@@ -240,8 +248,16 @@ async def test_harness_loop_closes_llm_step_on_error() -> None:
         events.append((event_type, payload))
 
     class _FailingLLM(MockHarnessLLM):
-        async def chat(self, messages: Any, tools: Any, *, tier: Any = "primary", temperature: float = 0.2) -> Any:
-            del messages, tools, tier, temperature
+        async def chat(
+            self,
+            messages: Any,
+            tools: Any,
+            *,
+            tier: Any = "primary",
+            temperature: float = 0.2,
+            timeout_seconds: float | None = None,
+        ) -> Any:
+            del messages, tools, tier, temperature, timeout_seconds
             raise HarnessLLMError("NotFoundError (HTTP 404): Provider returned error")
 
     loop = HarnessLoop(

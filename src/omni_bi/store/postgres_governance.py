@@ -19,14 +19,37 @@ from omni_bi.telemetry_usage import (
     compute_budget_status,
 )
 
+_UNSET: Any = object()
+
+
+def _parse_prefs(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return dict(raw)
+    if isinstance(raw, str) and raw:
+        try:
+            loaded = json.loads(raw)
+            return loaded if isinstance(loaded, dict) else {}
+        except json.JSONDecodeError:
+            return {}
+    return {}
+
 
 def _row_to_user(row: asyncpg.Record) -> dict[str, Any]:
+    keys = set(row.keys())
+    token_lim = row["monthly_token_limit"] if "monthly_token_limit" in keys else None
+    usd_lim = row["monthly_usd_limit"] if "monthly_usd_limit" in keys else None
+    default_model = row["default_model_id"] if "default_model_id" in keys else None
+    prefs_raw = row["preferences_json"] if "preferences_json" in keys else {}
     return {
         "user_id": str(row["user_id"]),
         "email": str(row["email"]),
         "password_hash": str(row["password_hash"]),
         "role": str(row["role"]),
         "disabled": bool(row["disabled"]),
+        "monthly_token_limit": int(token_lim) if token_lim is not None else None,
+        "monthly_usd_limit": float(usd_lim) if usd_lim is not None else None,
+        "default_model_id": str(default_model) if default_model is not None else None,
+        "preferences": _parse_prefs(prefs_raw),
         "created_at": str(row["created_at"]),
         "updated_at": str(row["updated_at"]),
     }
@@ -56,23 +79,38 @@ def _row_to_audit(row: asyncpg.Record) -> AuditEvent:
 
 class PostgresGovernanceMixin(PostgresBase):
     async def create_local_user(
-        self, email: str, password_hash: str, role: str
+        self,
+        email: str,
+        password_hash: str,
+        role: str,
+        *,
+        monthly_token_limit: int | None = None,
+        monthly_usd_limit: float | None = None,
+        default_model_id: str | None = None,
+        preferences: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         normalized = email.strip().lower()
         if not normalized:
             raise ValueError("email cannot be empty")
         now = utcnow().isoformat()
         user_id = f"usr_{uuid.uuid4().hex[:12]}"
+        prefs_json = json.dumps(preferences or {})
         async with self._acquire() as conn:
             try:
                 row = await conn.fetchrow(
                     """INSERT INTO local_users
-                    (user_id, email, password_hash, role, disabled, created_at, updated_at)
-                    VALUES ($1, $2, $3, $4, 0, $5, $6) RETURNING *""",
+                    (user_id, email, password_hash, role, disabled,
+                     monthly_token_limit, monthly_usd_limit, default_model_id,
+                     preferences_json, created_at, updated_at)
+                    VALUES ($1, $2, $3, $4, 0, $5, $6, $7, $8::jsonb, $9, $10) RETURNING *""",
                     user_id,
                     normalized,
                     password_hash,
                     role,
+                    monthly_token_limit,
+                    monthly_usd_limit,
+                    default_model_id,
+                    prefs_json,
                     now,
                     now,
                 )
@@ -81,11 +119,70 @@ class PostgresGovernanceMixin(PostgresBase):
         assert row is not None
         return _row_to_user(row)
 
+    async def get_local_user_by_id(self, user_id: str) -> dict[str, Any] | None:
+        async with self._acquire() as conn:
+            row = await conn.fetchrow("SELECT * FROM local_users WHERE user_id=$1", user_id)
+        return _row_to_user(row) if row is not None else None
+
     async def get_local_user_by_email(self, email: str) -> dict[str, Any] | None:
         normalized = email.strip().lower()
         async with self._acquire() as conn:
             row = await conn.fetchrow("SELECT * FROM local_users WHERE email=$1", normalized)
         return _row_to_user(row) if row is not None else None
+
+    async def update_local_user(
+        self,
+        user_id: str,
+        *,
+        role: Any = _UNSET,
+        disabled: Any = _UNSET,
+        password_hash: Any = _UNSET,
+        monthly_token_limit: Any = _UNSET,
+        monthly_usd_limit: Any = _UNSET,
+        default_model_id: Any = _UNSET,
+        preferences: Any = _UNSET,
+    ) -> dict[str, Any] | None:
+        sets: list[str] = []
+        params: list[Any] = []
+        if role is not _UNSET:
+            params.append(str(role))
+            sets.append(f"role=${len(params)}")
+        if disabled is not _UNSET:
+            params.append(1 if disabled else 0)
+            sets.append(f"disabled=${len(params)}")
+        if password_hash is not _UNSET:
+            params.append(str(password_hash))
+            sets.append(f"password_hash=${len(params)}")
+        if monthly_token_limit is not _UNSET:
+            params.append(int(monthly_token_limit) if monthly_token_limit is not None else None)
+            sets.append(f"monthly_token_limit=${len(params)}")
+        if monthly_usd_limit is not _UNSET:
+            params.append(float(monthly_usd_limit) if monthly_usd_limit is not None else None)
+            sets.append(f"monthly_usd_limit=${len(params)}")
+        if default_model_id is not _UNSET:
+            params.append(str(default_model_id) if default_model_id is not None else None)
+            sets.append(f"default_model_id=${len(params)}")
+        if preferences is not _UNSET:
+            params.append(json.dumps(preferences or {}))
+            sets.append(f"preferences_json=${len(params)}::jsonb")
+        if not sets:
+            return await self.get_local_user_by_id(user_id)
+        params.append(utcnow().isoformat())
+        sets.append(f"updated_at=${len(params)}")
+        params.append(user_id)
+        async with self._acquire() as conn:
+            row = await conn.fetchrow(
+                f"UPDATE local_users SET {', '.join(sets)} WHERE user_id=${len(params)} RETURNING *",
+                *params,
+            )
+        return _row_to_user(row) if row is not None else None
+
+    async def count_active_admins(self) -> int:
+        async with self._acquire() as conn:
+            val = await conn.fetchval(
+                "SELECT COUNT(*) FROM local_users WHERE role='admin' AND disabled=0"
+            )
+        return int(val or 0)
 
     async def set_local_user_role(self, email: str, role: str) -> dict[str, Any] | None:
         normalized = email.strip().lower()
@@ -102,10 +199,40 @@ class PostgresGovernanceMixin(PostgresBase):
     async def list_local_users(self) -> list[dict[str, Any]]:
         async with self._acquire() as conn:
             rows = await conn.fetch(
-                "SELECT user_id, email, '' AS password_hash, role, disabled, created_at, updated_at "
-                "FROM local_users ORDER BY email"
+                "SELECT user_id, email, '' AS password_hash, role, disabled, "
+                "monthly_token_limit, monthly_usd_limit, default_model_id, preferences_json, "
+                "created_at, updated_at FROM local_users ORDER BY email"
             )
         return [{k: v for k, v in _row_to_user(r).items() if k != "password_hash"} for r in rows]
+
+    async def sum_user_usage_for_month(self, user_id: str, month: str) -> tuple[int, float]:
+        async with self._acquire() as conn:
+            row = await conn.fetchrow(
+                """SELECT COALESCE(SUM(total_tokens), 0) AS t,
+                    COALESCE(SUM(estimated_cost_usd), 0.0) AS cost
+                FROM usage_telemetry
+                WHERE user_id=$1 AND month=$2 AND event_kind='llm'""",
+                user_id,
+                month,
+            )
+        assert row is not None
+        return int(row["t"] or 0), round(float(row["cost"] or 0.0), 8)
+
+    async def list_user_usage_by_month(self, month: str) -> dict[str, tuple[int, float]]:
+        async with self._acquire() as conn:
+            rows = await conn.fetch(
+                """SELECT user_id,
+                    COALESCE(SUM(total_tokens), 0) AS t,
+                    COALESCE(SUM(estimated_cost_usd), 0.0) AS cost
+                FROM usage_telemetry
+                WHERE month=$1 AND event_kind='llm'
+                GROUP BY user_id""",
+                month,
+            )
+        return {
+            str(r["user_id"]): (int(r["t"] or 0), round(float(r["cost"] or 0.0), 8))
+            for r in rows
+        }
 
     async def get_project_monthly_budget(self, project_id: str) -> int | None:
         async with self._acquire() as conn:

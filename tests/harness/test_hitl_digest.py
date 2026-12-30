@@ -147,7 +147,16 @@ async def test_hitl_pause_frees_worker_slot_and_enforces_digest(
                 # Run first step only via loop + create decision, then call export_report using real dec_id.
                 # Easiest: have a tiny wrapper LLM that reads the dec_id returned by record_decision.
                 class _DynamicExportLLM(MockHarnessLLM):
-                    async def chat(self, messages, tools, *, tier="primary", temperature=0.2):
+                    async def chat(
+                        self,
+                        messages: Any,
+                        tools: Any,
+                        *,
+                        tier: Any = "primary",
+                        temperature: float = 0.2,
+                        timeout_seconds: float | None = None,
+                    ) -> Any:
+                        del timeout_seconds
                         if self.call_count == 0:
                             self.call_count += 1
                             return await dec_llm.chat(messages, tools, tier=tier, temperature=temperature)

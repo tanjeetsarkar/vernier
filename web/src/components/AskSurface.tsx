@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { api } from '../api/client'
 import type { Dataset, DocumentSummary, KpiItem, StarterQuestion, StarterState } from '../api/types'
 import { VernierLogo } from './VernierLogo'
+import { ModelSelectorPill } from './ModelSelectorPill'
 import { KpiStripView } from './views/KpiStripView'
 
 const DATA_EXT_RE = /\.(csv|tsv|parquet|json|jsonl|ndjson|xml|rss|atom)$/i
@@ -24,8 +25,12 @@ interface Props {
   busy: boolean
   prompt: string
   onPromptChange: (value: string) => void
+  modelId?: string
+  onModelIdChange?: (value: string) => void
   onAsk: (prompt: string) => Promise<void>
   onSourcesChanged: () => void
+  error?: string | null
+  errorStatus?: number | null
 }
 
 function looksLikeFeed(url: string): boolean {
@@ -46,8 +51,12 @@ export function AskSurface({
   busy,
   prompt,
   onPromptChange,
+  modelId = '',
+  onModelIdChange,
   onAsk,
   onSourcesChanged,
+  error = null,
+  errorStatus = null,
 }: Props) {
   const [starters, setStarters] = useState<StarterState | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -245,15 +254,45 @@ export function AskSurface({
               )}
             </div>
 
-            <button
-              type="submit"
-              disabled={busy || Boolean(ingesting) || !prompt.trim()}
-              className="h-8 shrink-0 rounded-[var(--radius-control)] bg-brand px-4 text-sm font-medium text-white transition-colors hover:bg-brand-hover disabled:opacity-40"
-            >
-              {busy ? 'Starting…' : 'Ask'}
-            </button>
+            <div className="flex items-center gap-2">
+              {onModelIdChange && (
+                <ModelSelectorPill
+                  value={modelId}
+                  onChange={onModelIdChange}
+                  disabled={busy || Boolean(ingesting)}
+                  refreshKey={refreshKey}
+                />
+              )}
+              <button
+                type="submit"
+                disabled={busy || Boolean(ingesting) || !prompt.trim()}
+                className="h-8 shrink-0 rounded-[var(--radius-control)] bg-brand px-4 text-sm font-medium text-white transition-colors hover:bg-brand-hover disabled:opacity-40"
+              >
+                {busy ? 'Starting…' : 'Ask'}
+              </button>
+            </div>
           </div>
         </form>
+
+        {error && (
+          <div
+            role="alert"
+            data-testid={errorStatus === 429 ? 'budget-exceeded-banner' : 'ask-error-banner'}
+            className={`rounded-[var(--radius-control)] border px-3 py-2 text-xs ${
+              errorStatus === 429
+                ? 'border-warn/40 bg-warn-soft text-warn'
+                : 'border-danger/30 bg-danger-soft text-danger'
+            }`}
+          >
+            {errorStatus === 429 ? (
+              <span>
+                <strong>Monthly quota reached:</strong> {error}. Review your usage or ask an Admin to adjust limits in Settings.
+              </span>
+            ) : (
+              error
+            )}
+          </div>
+        )}
 
         {/* Subtle single context pill */}
         <div className="flex justify-center">

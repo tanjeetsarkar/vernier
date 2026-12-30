@@ -17,6 +17,7 @@ from omni_bi.store.sqlite_reports import ReportsMixin
 from omni_bi.store.sqlite_runs import RunStateMixin
 from omni_bi.store.sqlite_security import SecurityMixin
 from omni_bi.store.sqlite_semantic import SemanticMixin
+from omni_bi.store.sqlite_settings import SettingsMixin
 from omni_bi.store.sqlite_skills import SkillsMixin
 from omni_bi.store.sqlite_telemetry import TelemetryMixin
 from omni_bi.store.sqlite_transform_jobs import TransformJobMixin
@@ -40,6 +41,7 @@ class SQLiteStore(
     WatchesMixin,
     SecurityMixin,
     GovernanceMixin,
+    SettingsMixin,
     ReportsMixin,
     OntologyMixin,
     PacksMixin,

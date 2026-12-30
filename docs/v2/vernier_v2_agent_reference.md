@@ -1,13 +1,18 @@
-# Vernier v2.0 — Coding-Agent Reference (Contracts, Plugin Importer & Helm Blueprint)
+# Vernier v2.0 / v2.1 — Coding-Agent Reference (Contracts, Plugin Importer & Helm Blueprint)
 
 **Audience:** Coding Agents (Helium / Hydrogen) & Platform Engineers  
-**Purpose:** Machine-actionable schemas, RPC contracts, Redis Streams & Pub/Sub topology, Claude Code / `agentskills.io` parser rules, Helm chart blueprint, and verification gates to implement Vernier v2.0 without ambiguity.
+**Purpose:** Machine-actionable schemas, RPC contracts, Redis Streams & Pub/Sub topology, Claude Code / `agentskills.io` parser rules, Helm chart blueprint, and verification gates to implement Vernier v2.x without ambiguity.
 
-> **As-Built Reconciliation Note (Phases 1–5):** The implemented codebase uses `status="draft"` (not `"pending_approval"`) per migration `0010`, root `Dockerfile` (not `Dockerfile.core`) for Core/Worker, `/plugins/<plugin_id>/<bundle_sha256>` (not `/mnt/plugins/...`) inside `vernier-sandbox`, and `SandboxInlineFile` (zero S3 credentials in Sandbox) rather than `WorkspaceFileRef`.
+> **As-Built Reconciliation Note (v2.0 Phases 1–5 + v2.1 Phases 1–2):**
+> - Shared contracts live at **`src/vernier_contracts/`** (not `packages/vernier_contracts/`), including `settings_v2.py` (`RuntimeLimitsConfig`, `SecuritySettingsConfig`, `ModelCatalogItem`, `LlmProviderPublic`, `UserPreferences`, `SettingsUpdatedEvent`).
+> - Migrations run through **`0012_drop_legacy_v01_entities`** (`SCHEMA_VERSION = 14`; `entities`/`edges` dropped; `0011` added `report_blueprints`, `report_version_diffs`, `runtime_settings`, `llm_providers`, and `local_users` quota/pref columns).
+> - Uses `status="draft"` (not `"pending_approval"`), root `Dockerfile` (not `Dockerfile.core`) for Core/Worker, `/plugins/<plugin_id>/<bundle_sha256>` (not `/mnt/plugins/...`) inside `vernier-sandbox`, and `SandboxInlineFile` (zero S3 credentials in Sandbox).
+> - **v2.1 Zero-Trust LLM Gateway:** Default `LLM_GATEWAY_MODE=core` (`CoreGatewayHarnessLLM` → `POST /internal/v1/llm/chat` → `src/omni_bi/llm_gateway.py`). Harness holds no LLM API keys; `openrouter` (`openrouter/free`) and `ollama-local` (`nomic-embed-text`) are seeded idempotently at startup (`ensure_default_providers()`).
+> - **v2.1 5-Layer Prompt:** `src/vernier_harness/prompts.py` (`LAYER_0_CONSTITUTION`–`LAYER_4_DYNAMIC_TEMPLATE`, Slot 0 `_cache_breakpoint: True` after Layer 2) plus `<untrusted_data>` quarantine with `escape_untrusted_tags()`.
 
 ---
 
-## 1. Shared Contracts Package (`packages/vernier_contracts/`)
+## 1. Shared Contracts Package (`src/vernier_contracts/`)
 
 All cross-service payloads between `vernier-core`, `vernier-harness`, and `vernier-sandbox` MUST import their Pydantic v2 models from `vernier_contracts` (zero duplicated dataclasses).
 
@@ -31,8 +36,9 @@ class PrincipalClaims(BaseModel):
     exp: datetime
 ```
 
-- **Header**: `X-Vernier-Principal: Bearer <HS256/EdDSA JWT>` (TTL: `300s`, refreshed by Harness via Core `/internal/v1/auth/refresh` on long runs).
-- **Rule**: `vernier-harness` MUST pass this header verbatim on every `/internal/v1/*` call to Core and MUST NEVER trust `user_id` or `org_id` from LLM tool arguments.
+- **Header**: `X-Vernier-Principal: Bearer <HS256 JWT>` (default `INTERNAL_JWT_TTL_SECONDS=900`, refreshed by Harness via Core `POST /internal/v1/auth/refresh`, or reissued via `POST /internal/v1/auth/reissue` with `X-Vernier-Service-Auth`).
+- **Rule**: `vernier-harness` MUST pass this header verbatim on every `/internal/v1/*` call to Core and MUST NEVER trust `user_id` or `org_id`/`project_id` from LLM tool arguments.
+- **v2.1 additions in `jobs.py` / `settings_v2.py`:** `RunJob` includes `model_id: str | None = None` and `monthly_remaining_tokens: int | None = None`. `RuntimeLimitsConfig` includes `allow_user_model_override: bool = True`.
 
 ### 1.2 Run Dispatch & Checkpointing (`runs.py`)
 
@@ -103,20 +109,24 @@ class SandboxExecResponse(BaseModel):
 
 ---
 
-## 2. Core Internal RPC Specification (`/internal/v1/*`)
+## 2. Core Internal RPC Specification (`/internal/v1/*` — As-Built 12 Routes)
 
-`vernier-core` exposes these routes on port `8000` alongside the public API, **blocked at Ingress** and restricted by Kubernetes `NetworkPolicy` (an optional future split can move them onto a dedicated port `8081`). Every endpoint requires `X-Vernier-Principal` JWT (plus `X-Vernier-Service-Auth`, required for `/internal/v1/auth/reissue`).
+`vernier-core` exposes **12 routes** on port `8000` (11 in `src/omni_bi/api/routes/internal_rpc.py` + 1 in `src/omni_bi/api/routes/internal_plugins.py`), **blocked at Ingress** and restricted by Kubernetes `NetworkPolicy`. Every endpoint requires `X-Vernier-Principal` JWT (plus optional `X-Vernier-Service-Auth`, **mandatory** for `/internal/v1/auth/reissue`).
 
-| Method & Path | Purpose | Request Body / Params | Response & Guarantees |
-| :--- | :--- | :--- | :--- |
-| `POST /internal/v1/sql/query` | Execute read-only SQL over Silver Parquet via ephemeral `:memory:` DuckDB. | `{dataset_id, sql, limit}` | `{columns, rows, row_count, snapshot_id, execution_ms}`. Enforces `sql_guard.py` + `allowed_paths`. |
-| `GET /internal/v1/datasets` | List accessible datasets & schemas for the principal's `org_id`. | `?ids=...` | `{datasets: [{id, name, snapshot_id, schema, row_count}]}` |
-| `POST /internal/v1/reports/{id}/blocks` | Apply verified Living Report block updates via `block_matcher.py`. | `{run_id, blocks, citations}` | `{report_id, updated_blocks, version}` |
-| `POST /internal/v1/ontology/search` | Query Semantic Layer metrics, terms, and entity graph. | `{query, top_k}` | `{matches: [{entity_id, kind, definition, sql_expr}]}` |
-| `POST /internal/v1/acquire/fetch` | SSRF-safe web search or URL fetch (`WebSearch` / `WebFetch` alias). | `{mode: "search"\|"fetch", query_or_url}` | `{status, content_text, source_url, fetched_at}`. Blocks RFC1918, loopback, link-local, metadata IPs. |
-| `POST /internal/v1/approvals` | Create a HITL approval gate bound to `args_digest`. | `{run_id, tool_name, args_digest, summary}` | `{approval_id, status: "PENDING"}` |
-| `GET /internal/v1/approvals/{id}` | Poll or verify approval decision + `args_digest` match. | — | `{approval_id, status, decided_by, args_digest}` |
-| `POST /internal/v1/audit/events` | Append immutable audit event for tool call, approval, or skill install. | `{run_id, actor, action, resource, metadata}` | `202 Accepted` |
+| Method & Path | Purpose | Guarantees / Key Contract |
+| :--- | :--- | :--- |
+| `GET /internal/v1/tools` | List offered Core tool/action JSON schemas. | Filtered by server `web_policy()` so slim Harness never imports `omni_bi`. |
+| `POST /internal/v1/tools/execute` | Execute one non-action Core tool (`duckdb_sql`, `doc_search`, `web_search`, `web_fetch`, `lookup_semantic`, `create_view`, `record_decision`, etc.). | Scoped to JWT `project_id`; verifies `observed_ids` in DB; records decision source yield; `sql_guard.py` + `:memory:` DuckDB. |
+| `POST /internal/v1/actions/execute` | Execute one HITL-approved Action plugin. | Constant-time SHA-256 `args_digest` check + atomic CAS `claim_approval_execution()` (`409` on replay). |
+| `POST /internal/v1/runs/{run_id}/commit` | Persist views, patch `LivingReport`, extract ontology (`45s` fallback), complete run. | Scrubs unverified IDs; mandatory `ViewSpec` fallback; publishes `run_completed`. |
+| `GET /internal/v1/projects/{project_id}/intel` | Fetch enriched Tier-1 `ProjectIntelSnapshot`. | Includes `project_name`, `deployment_mode`, `datasets`, `documents`, `semantic_metrics_md`, `active_pack`, `web_search_enabled`. `403` on project mismatch. |
+| `POST /internal/v1/llm/chat` | Zero-trust Core LLM Gateway (`LLM_GATEWAY_MODE=core`). | `InternalLlmChatRequest` → `InternalLlmChatResponse`. Resolves allowed model (`403`/`503`), decrypts key Core-only, enforces SSRF (`ALLOW_PRIVATE_LLM_HOSTS`), translates Anthropic `_cache_breakpoint` / Gemini, returns `cached_tokens` & `estimated_cost_usd`. |
+| `POST /internal/v1/auth/refresh` | Re-mint short-lived `X-Vernier-Principal` JWT. | Checks project membership override. |
+| `POST /internal/v1/auth/reissue` | Reissue JWT after crash/PEL expiry (`reissue_router`). | Requires `X-Vernier-Service-Auth`, HS256 sig, `<= 24h` age, and `run.status in {"queued", "running"}`. |
+| `POST /internal/v1/approvals` | Create pending HITL `ApprovalRequest`. | Server computes `args_digest`; returns `201`. |
+| `GET /internal/v1/approvals/{approval_id}` | Read approval status & digest. | Scoped to JWT `project_id`. |
+| `POST /internal/v1/audit/events` | Append sanitized `AuditEvent`. | Forces `actor_id`, `actor_role`, `project_id` from JWT; returns `202`. |
+| `GET /internal/v1/plugins/{plugin_id}/bundles/{bundle_sha256}` | Stream immutable plugin `.tar.gz` bundle (`internal_plugins.py`). | Authorized against `active_sha256` / `version_history` and `project_id`/`global`; keeps S3 creds inside Core. |
 
 ---
 
@@ -133,6 +143,7 @@ Initialize all Redis Streams and consumer groups idempotently on startup (`XGROU
 | **Stream** | `vernier:learning:completed` | `reflector-workers` | `MAXLEN ~ 20000` | Async verified-trace self-learning jobs. |
 | **Pub/Sub** | `vernier:events:run:<run_id>` | — (ephemeral) | Fire-and-forget (Postgres `RunEvent` backs `Last-Event-ID` replay) | Real-time multi-replica SSE streaming from Harness -> Core -> UI. |
 | **Pub/Sub** | `vernier:control:plugins:reloaded` | — (broadcast) | Fire-and-forget to all subscribed Harness pods | Instant zero-restart Skill/Plugin cache invalidation. |
+| **Pub/Sub** | `vernier:control:settings:updated` | — (broadcast) | Fire-and-forget + `30.0s` periodic safety poll (`orchestrator.py`) | Zero-restart DB `runtime_settings` / `llm_providers` hot-reload (`settings.reloaded`). |
 
 **Consumer & Crash-Recovery Rules (`redis.asyncio`):**
 - Each Harness pod uses its Kubernetes Pod name (`HOSTNAME`) as the consumer ID in `XREADGROUP GROUP harness-workers <pod_name> COUNT 1 BLOCK 5000 STREAMS vernier:jobs:harness:run vernier:jobs:harness:batch > >`.
@@ -172,11 +183,11 @@ When an imported Claude Code skill declares `allowed-tools` or instructs the mod
 
 | Claude Code Tool Name | Vernier v2.0 Target | Policy Enforcement |
 | :--- | :--- | :--- |
-| `WebSearch`, `WebFetch` | Core `POST /internal/v1/acquire/fetch` | SSRF protection + audit log |
+| `WebSearch`, `WebFetch` | Core `POST /internal/v1/tools/execute` (`web_search` / `web_fetch`) | SSRF protection + `<untrusted_data>` quarantine + audit log |
 | `Bash` | Sandbox `POST /exec` (`/bin/sh -c ...`) | Tier B gVisor, zero secrets, deny-all NetPol |
 | `Read`, `Glob`, `Grep` | Sandbox read-only helper over `${CLAUDE_PLUGIN_ROOT}` & `/workspace` | Path-jailed to run workspace & bundle |
 | `Write`, `Edit` | Sandbox `/workspace/out` writer | Scoped to ephemeral run workspace only |
-| `SQL` / `VernierQuery` | Core `POST /internal/v1/sql/query` | `sql_guard.py` + `:memory:` DuckDB |
+| `SQL` / `VernierQuery` | Core `POST /internal/v1/tools/execute` (`duckdb_sql`) | `sql_guard.py` + `:memory:` DuckDB |
 
 ---
 
@@ -196,13 +207,15 @@ charts/vernier/
     ├── statefulset-redis.yaml     # Optional local redis:7.4-alpine (AOF) StatefulSet + Service + PVC
     ├── statefulset-minio.yaml     # Optional local MinIO StatefulSet + Service + PVC
     ├── job-migrate.yaml           # regular Job on install (no --wait deadlock); pre-upgrade hook on upgrade
-    ├── deployment-core.yaml       # vernier-core (:8000; wait-for-schema initContainer)
+    ├── deployment-core.yaml       # vernier-core (:8000; wait-for-schema >= 14; DEPLOYMENT_MODE)
     ├── service-core.yaml          # ClusterIP exposing 8000
     ├── deployment-worker.yaml     # vernier-worker (`omni-bi worker` + core batch consumer)
-    ├── deployment-harness.yaml    # vernier-harness (:8082; terminationGracePeriodSeconds: 45)
+    ├── deployment-harness.yaml    # vernier-harness (:8082; terminationGracePeriodSeconds: 45; LLM_GATEWAY_MODE=core)
     ├── service-harness.yaml       # ClusterIP exposing 8082 for probes
     ├── deployment-sandbox.yaml    # vernier-sandbox warm pool (:8090; readOnlyRootFilesystem: true, zero secrets)
     ├── service-sandbox.yaml       # Internal ClusterIP exposing 8090
+    ├── deployment-searxng.yaml    # Optional SearXNG (:8080) Deployment + ConfigMap
+    ├── deployment-docling.yaml    # Optional Docling Serve (:5001) Deployment
     ├── hpa.yaml                   # HPAs for harness & sandbox (+ optional KEDA ScaledObject, default off)
     ├── ingress.yaml               # Routes / -> vernier-core:8000 (blocks /internal, SSE buffering off)
     ├── networkpolicy.yaml         # Default-deny egress on sandbox; least-privilege rules for core/harness/worker
@@ -217,10 +230,10 @@ charts/vernier/
 
 ### 6.1 Strict "Do Not Break" Rules for Helium / Hydrogen
 1. **Never weaken `sql_guard.py` or DuckDB isolation**: Keep ephemeral `:memory:` connections, `enable_external_access=false`, `lock_configuration=true`, and single `SELECT` AST validation intact.
-2. **Never pass secrets to Harness or Sandbox**: Fernet decryption stays exclusively in `vernier-core`.
+2. **Never pass secrets or provider keys to Harness or Sandbox**: Fernet decryption stays exclusively in `vernier-core`; under `LLM_GATEWAY_MODE=core`, Harness calls `POST /internal/v1/llm/chat` and never receives `llm_providers` API keys.
 3. **Never let `Reflector` auto-activate skills**: Self-learned `SKILL.md` proposals MUST default to `status="draft"` and require an explicit `approver`/`admin` API call to activate.
-4. **Never break single-node dev**: Keep `STORE_BACKEND=sqlite` passing all existing v1.2 unit tests.
-5. **Enforce budgets at the engine level**: `RunEngine` MUST check `step_index < budget.max_steps`, `tokens_used < budget.max_tokens`, and `elapsed < budget.wall_clock_seconds` on every loop iteration (fixing the v1.2 `max_steps` gap).
+4. **Never break single-node dev**: Keep `STORE_BACKEND=sqlite` passing all existing unit tests.
+5. **Enforce DB-backed budgets at the engine level**: Operational limits (`max_steps`, `max_tool_calls`, `max_tokens_per_run`, `wall_clock_seconds`, `llm_timeout_seconds`, `sandbox_timeout_seconds`, `allow_user_model_override`) come strictly from `runtime_settings` (Admin UI), never YAML. `loop.py` enforces `override_keys` for `max_tokens` capped by `RunJob.monthly_remaining_tokens`.
 
 ### 6.2 Phase-by-Phase Automated Verification Matrix
 

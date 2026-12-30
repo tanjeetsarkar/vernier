@@ -13,9 +13,11 @@ import { useSheet } from '../lib/sheet'
 import { liveStatusLabel } from '../lib/timeline'
 import type { RunEntry, useProjectThread } from '../lib/useProjectThread'
 import type { RunSession } from '../lib/useRun'
+import { useStickToBottom } from '../lib/useStickToBottom'
 import { getCachedWorkspace, saveCachedWorkspace } from '../lib/workspaceSession'
 import { OntologyCanvas } from './investigation/OntologyCanvas'
 import { ReportCanvas } from './ReportCanvas'
+import { ModelSelectorPill } from './ModelSelectorPill'
 import { RunCard } from './RunCard'
 import { TrustDetails } from './TrustDrawer'
 import { TableView } from './views/TableView'
@@ -421,9 +423,24 @@ export function WorkspaceSplit({
     })
   }
 
+  const railScroll = useStickToBottom({
+    pinKey: `${runs.length}:${railCollapsed}:${railSheetOpen}`,
+  })
+
   const railBody = (
     <div className="flex h-full min-h-0 flex-col" data-testid="analysis-rail">
-      <div className="flex-1 space-y-3 overflow-y-auto p-3">
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={railScroll.scrollRef}
+          onScroll={railScroll.onScroll}
+          onWheel={railScroll.onWheel}
+          onTouchStart={railScroll.onTouchStart}
+          onPointerDown={railScroll.onPointerDown}
+          onKeyDown={railScroll.onKeyDown}
+          data-testid="analysis-rail-scroll"
+          className="flex-1 overflow-y-auto p-3"
+        >
+          <div ref={railScroll.contentRef} className="space-y-3">
         {current?.researchPlan && (
           <div
             data-testid="research-plan-checklist"
@@ -511,6 +528,19 @@ export function WorkspaceSplit({
             )
           )
         })}
+          </div>
+        </div>
+        {!railScroll.isAtBottom && (
+          <button
+            type="button"
+            data-testid="rail-jump-bottom"
+            onClick={() => railScroll.scrollToBottom('smooth')}
+            className="absolute bottom-3 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-border-strong bg-surface px-3 py-1 text-xs font-medium text-ink shadow-md transition-opacity hover:border-brand hover:text-brand"
+          >
+            <span aria-hidden>↓</span>
+            <span>Latest</span>
+          </button>
+        )}
       </div>
 
       <form
@@ -543,15 +573,37 @@ export function WorkspaceSplit({
             placeholder="Ask a follow-up to update this report & ontology…"
             className="min-w-0 flex-1 resize-none rounded-[var(--radius-control)] border border-border bg-canvas px-2.5 py-1.5 text-sm text-ink placeholder:text-ink-subtle focus:border-brand focus:outline-none"
           />
-          <button
-            type="submit"
-            disabled={thread.busy || !thread.prompt.trim()}
-            className="self-end rounded-[var(--radius-control)] bg-brand px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-hover disabled:opacity-40"
-          >
-            Ask
-          </button>
+          <div className="flex flex-col gap-1.5">
+            <ModelSelectorPill
+              value={thread.modelId}
+              onChange={thread.setModelId}
+              disabled={thread.busy}
+              refreshKey={keyRevision}
+            />
+            <button
+              type="submit"
+              disabled={thread.busy || !thread.prompt.trim()}
+              className="self-end rounded-[var(--radius-control)] bg-brand px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-hover disabled:opacity-40"
+            >
+              Ask
+            </button>
+          </div>
         </div>
-        {thread.error && <p className="mt-1 text-xs text-danger">{thread.error}</p>}
+        {thread.error && (
+          <div
+            role="alert"
+            data-testid={thread.errorStatus === 429 ? 'budget-exceeded-banner' : 'thread-error-banner'}
+            className={`mt-1.5 rounded-[var(--radius-control)] px-2.5 py-1.5 text-xs ${
+              thread.errorStatus === 429
+                ? 'border border-warn/40 bg-warn-soft text-warn'
+                : 'text-danger'
+            }`}
+          >
+            {thread.errorStatus === 429
+              ? `Monthly quota reached: ${thread.error}. Adjust limits in Settings.`
+              : thread.error}
+          </div>
+        )}
       </form>
     </div>
   )

@@ -43,6 +43,8 @@ spec:
               value: /config
             - name: CORE_INTERNAL_URL
               value: {{ printf "http://vernier-core:%v" .Values.core.port | quote }}
+            - name: LLM_GATEWAY_MODE
+              value: {{ .Values.env.llmGatewayMode | quote }}
             - name: SANDBOX_URL
               value: {{ printf "http://vernier-sandbox:%v" .Values.sandbox.port | quote }}
             - name: HARNESS_HEALTH_HOST

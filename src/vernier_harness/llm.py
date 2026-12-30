@@ -93,6 +93,9 @@ class HarnessLLMResponse(BaseModel):
     tool_calls: list[HarnessToolCall] = Field(default_factory=list)
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    cached_tokens: int = 0
+    estimated_cost_usd: float = 0.0
+    resolved_model_id: str | None = None
 
     @property
     def total_tokens(self) -> int:
@@ -114,6 +117,7 @@ class HarnessLLMClient(Protocol):
         *,
         tier: ModelTier = "primary",
         temperature: float = 0.2,
+        timeout_seconds: float | None = None,
     ) -> HarnessLLMResponse: ...
 
 
@@ -146,6 +150,7 @@ class OpenAIHarnessLLM:
         *,
         tier: ModelTier = "primary",
         temperature: float = 0.2,
+        timeout_seconds: float | None = None,
     ) -> HarnessLLMResponse:
         chosen = self.fast_model if tier == "fast" else self.model
         kwargs: dict[str, Any] = {
@@ -156,11 +161,16 @@ class OpenAIHarnessLLM:
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = "auto"
+        client = (
+            self._client.with_options(timeout=timeout_seconds)
+            if timeout_seconds is not None and timeout_seconds > 0
+            else self._client
+        )
         retries_used = 0
         dropped_temp = False
         while True:
             try:
-                resp = await self._client.chat.completions.create(**kwargs)
+                resp = await client.chat.completions.create(**kwargs)
                 break
             except Exception as exc:
                 display, lower_msg, param = _format_provider_error(exc)
@@ -238,8 +248,9 @@ class MockHarnessLLM:
         *,
         tier: ModelTier = "primary",
         temperature: float = 0.2,
+        timeout_seconds: float | None = None,
     ) -> HarnessLLMResponse:
-        del tools, tier, temperature
+        del tools, tier, temperature, timeout_seconds
         self.seen_messages.append([dict(m) for m in messages])
         idx = self.call_count
         self.call_count += 1
@@ -266,6 +277,60 @@ class MockHarnessLLM:
             tool_calls=calls,
             prompt_tokens=sum(len(str(m.get("content") or "")) for m in messages) // 4 + 1,
             completion_tokens=(len(turn.content or "") // 4) + len(calls) * 8 + 1,
+        )
+
+
+class CoreGatewayHarnessLLM:
+    """Zero-trust LLM client proxying through Core `/internal/v1/llm/chat` (zero keys in Harness)."""
+
+    def __init__(
+        self,
+        rpc: Any,
+        *,
+        model: str,
+        fast_model: str | None = None,
+    ) -> None:
+        self._rpc = rpc
+        self.model = model
+        self.fast_model = (fast_model or "").strip() or model
+
+    async def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        tier: ModelTier = "primary",
+        temperature: float = 0.2,
+        timeout_seconds: float | None = None,
+    ) -> HarnessLLMResponse:
+        from vernier_contracts.rpc import InternalLlmChatRequest
+        from vernier_harness.tools import CoreRpcError
+
+        req = InternalLlmChatRequest(
+            messages=messages,
+            tools=tools,
+            model_id=self.model if tier == "primary" else self.fast_model,
+            tier=tier,
+            temperature=temperature,
+            timeout_seconds=timeout_seconds,
+        )
+        try:
+            resp = await self._rpc.llm_chat(req)
+        except CoreRpcError as exc:
+            raise HarnessLLMError(f"LLM gateway HTTP {exc.status_code}: {exc.detail}") from exc
+        if resp.resolved_model_id:
+            self.model = resp.resolved_model_id
+        return HarnessLLMResponse(
+            content=resp.content,
+            tool_calls=[
+                HarnessToolCall(id=tc.id, name=tc.name, arguments=tc.arguments)
+                for tc in resp.tool_calls
+            ],
+            prompt_tokens=resp.prompt_tokens,
+            completion_tokens=resp.completion_tokens,
+            cached_tokens=resp.cached_tokens,
+            estimated_cost_usd=resp.estimated_cost_usd,
+            resolved_model_id=resp.resolved_model_id or self.model,
         )
 
 
