@@ -58,6 +58,39 @@ def _safe_excerpt(text: str, limit: int = 240) -> str:
     return " ".join((text or "").split())[:limit]
 
 
+def _matching_sql_lineage(
+    sql_results: Sequence[dict[str, Any]], source_ids: Sequence[str]
+) -> tuple[str | None, str | None]:
+    """Return `(backing_sql, snapshot_id)` best matching `source_ids` (or latest entry)."""
+    wanted = set(source_ids)
+    fallback_sql: str | None = None
+    fallback_snap: str | None = None
+    for entry in reversed(sql_results):
+        if not isinstance(entry, dict):
+            continue
+        sql = str(entry.get("sql") or "").strip() or None
+        snap = str(entry.get("snapshot_id") or "").strip() or None
+        if not snap:
+            for ds in entry.get("datasets") or []:
+                if isinstance(ds, dict) and ds.get("snapshot_id"):
+                    snap = str(ds["snapshot_id"]).strip() or None
+                    if snap:
+                        break
+        if fallback_sql is None and sql:
+            fallback_sql = sql
+        if fallback_snap is None and snap:
+            fallback_snap = snap
+        entry_sids = {str(s) for s in (entry.get("source_ids") or [])}
+        entry_sids |= {
+            str(ds.get("id"))
+            for ds in (entry.get("datasets") or [])
+            if isinstance(ds, dict) and ds.get("id")
+        }
+        if wanted and entry_sids and (wanted & entry_sids):
+            return (sql or fallback_sql), (snap or fallback_snap)
+    return fallback_sql, fallback_snap
+
+
 def views_to_rich_viz_specs(
     views: Sequence[ViewSpec],
     sql_results: Sequence[dict[str, Any]] = (),
@@ -66,28 +99,27 @@ def views_to_rich_viz_specs(
 ) -> list[RichVizSpec]:
     """Convert Core `ViewSpec` charts/matrices/KPIs + SQL rows into validated `RichVizSpec`s."""
     specs: list[RichVizSpec] = []
-    latest_sql = ""
-    for entry in reversed(sql_results):
-        if isinstance(entry, dict) and entry.get("sql"):
-            latest_sql = str(entry["sql"])
-            break
 
     for view in views:
         sids = [
             s for s in view.source_ids if verified_source_ids is None or s in verified_source_ids
         ]
+        matched_sql, matched_snap = _matching_sql_lineage(sql_results, sids)
         if view.kind == "chart":
             opt = view.spec or {}
             if isinstance(opt.get("rich_viz"), dict):
                 try:
                     rv = RichVizSpec.model_validate(opt["rich_viz"])
+                    rv_sids = [
+                        s for s in rv.source_ids if verified_source_ids is None or s in verified_source_ids
+                    ] or sids
+                    rv_sql, rv_snap = _matching_sql_lineage(sql_results, rv_sids)
                     specs.append(
                         rv.model_copy(
                             update={
-                                "source_ids": [
-                                    s for s in rv.source_ids if verified_source_ids is None or s in verified_source_ids
-                                ] or sids,
-                                "backing_sql": rv.backing_sql or latest_sql or None,
+                                "source_ids": rv_sids,
+                                "backing_sql": rv.backing_sql or rv_sql or matched_sql,
+                                "snapshot_id": rv.snapshot_id or rv_snap or matched_snap,
                             }
                         )
                     )
@@ -129,7 +161,8 @@ def views_to_rich_viz_specs(
                         title=view.title or "Chart",
                         data=data_rows,
                         encoding={"x": "category", "y": series_names or ["value"]},
-                        backing_sql=latest_sql or None,
+                        backing_sql=matched_sql,
+                        snapshot_id=matched_snap,
                         source_ids=sids,
                     )
                 )
@@ -140,7 +173,8 @@ def views_to_rich_viz_specs(
                     viz_type="kpi_sparkline_grid",
                     title=view.title or "Key Metrics",
                     data=list(view.spec["items"]),
-                    backing_sql=latest_sql or None,
+                    backing_sql=matched_sql,
+                    snapshot_id=matched_snap,
                     source_ids=sids,
                 )
             )

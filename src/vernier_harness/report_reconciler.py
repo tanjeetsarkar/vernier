@@ -255,21 +255,43 @@ def _score_slot(slot: SectionSlot, query_tokens: set[str], answer_tokens: set[st
     return score
 
 
+_VALID_BLOCK_KINDS = frozenset(
+    {
+        "executive_summary",
+        "kpi_strip",
+        "comparison_matrix",
+        "chart",
+        "pros_cons",
+        "narrative_section",
+        "ontology_snapshot",
+    }
+)
+
+
 async def _llm_route_slot(
     llm: HarnessLLMClient,
     slots: Sequence[SectionSlot],
     prompt: str,
     answer: str,
+    *,
+    max_slots: int = 10,
 ) -> tuple[str | None, str, BlueprintEvolutionPatch | None]:
-    """Optional `tier="fast"` structured routing choosing the best existing `slot_id`."""
+    """Optional `tier="fast"` router choosing an existing slot or bounded `add_slot`/`consolidate_slots`."""
     slot_lines = "\n".join(
         f"- {s.slot_id}: title={s.title!r}; purpose={s.purpose[:120]!r}; locked={s.locked}"
         for s in slots
     )
     sys_msg = (
-        "You are BlueprintRouter. Route the analyst's follow-up finding into the SINGLE best "
-        "existing slot_id to prevent duplicate report sections. Reply strictly with JSON: "
-        '{"slot_id": "<existing_slot_id>", "reason": "<short reason>"}.'
+        "You are BlueprintRouter. Prevent duplicate report sections.\n"
+        "Rule 1 (Merge First): Route the finding into the SINGLE best existing slot_id whenever "
+        "it fits that slot's purpose.\n"
+        f"Rule 2 (Controlled Expansion): Currently {len(slots)}/{max_slots} slots exist. "
+        "Emit evolution_patch op='add_slot' ONLY when the finding introduces a genuinely orthogonal "
+        "dimension uncovered by every existing slot AND slot count < max_slots. "
+        "If at max_slots, merge into the closest slot or emit op='consolidate_slots' (never remove locked slots).\n"
+        "Reply strictly with JSON: "
+        '{"slot_id": "<existing_or_new_slot_id>", "reason": "<short reason>", '
+        '"evolution_patch": null | {"op": "add_slot", "slot": {"slot_id": "...", "title": "...", "purpose": "...", "allowed_block_kinds": ["narrative_section", "chart"]}, "reason": "..."}}.'
     )
     user_msg = (
         f"SLOTS:\n{slot_lines}\n\n"
@@ -289,9 +311,54 @@ async def _llm_route_slot(
     parsed = _extract_json_obj(resp.content or "")
     if not parsed:
         return None, "", None
-    raw_sid = str(parsed.get("slot_id") or "").strip()
     reason = str(parsed.get("reason") or "")[:300]
     valid_ids = {s.slot_id for s in slots}
+    locked_ids = {s.slot_id for s in slots if s.locked}
+    raw_evo = parsed.get("evolution_patch")
+    if isinstance(raw_evo, dict):
+        op = str(raw_evo.get("op") or "").strip()
+        evo_reason = str(raw_evo.get("reason") or reason or "Orthogonal finding.")[:400]
+        if op == "add_slot" and len(slots) < max_slots and isinstance(raw_evo.get("slot"), dict):
+            s_raw = raw_evo["slot"]
+            raw_slug = str(s_raw.get("slot_id") or "").strip().lower()
+            slug = re.sub(r"[^a-z0-9_-]+", "_", raw_slug).strip("_-")[:60]
+            if slug and slug[0].isalnum() and slug not in valid_ids:
+                kinds = [
+                    str(k)
+                    for k in (s_raw.get("allowed_block_kinds") or ["narrative_section", "chart"])
+                    if str(k) in _VALID_BLOCK_KINDS
+                ] or ["narrative_section"]
+                try:
+                    new_slot = SectionSlot(
+                        slot_id=slug,
+                        title=str(s_raw.get("title") or slug.replace("_", " ").title())[:120],
+                        purpose=str(s_raw.get("purpose") or evo_reason)[:500],
+                        order=len(slots),
+                        allowed_block_kinds=kinds,
+                    )
+                    evo = BlueprintEvolutionPatch(op="add_slot", slot=new_slot, reason=evo_reason)
+                    return new_slot.slot_id, evo_reason, evo
+                except Exception:
+                    pass
+        elif op == "consolidate_slots":
+            tgt = str(raw_evo.get("target_slot_id") or "").strip()
+            srcs = [
+                str(x).strip()
+                for x in (raw_evo.get("source_slot_ids") or [])
+                if str(x).strip() in valid_ids
+                and str(x).strip() != tgt
+                and str(x).strip() not in locked_ids
+            ]
+            if tgt in valid_ids and srcs:
+                evo = BlueprintEvolutionPatch(
+                    op="consolidate_slots",
+                    target_slot_id=tgt,
+                    source_slot_ids=srcs,
+                    reason=evo_reason,
+                )
+                return tgt, evo_reason, evo
+
+    raw_sid = str(parsed.get("slot_id") or "").strip()
     if raw_sid in valid_ids:
         return raw_sid, reason, None
     return None, "", None
@@ -394,25 +461,31 @@ async def reconcile_for_commit(
     # Narrative routing: optional fast-tier LLM router -> deterministic fallback.
     routed_slot_id: str | None = None
     routed_reason = ""
+    effective_slots = list(slots)
+    max_slots = int(blueprint.get("max_slots") or 10)
     if llm is not None and not isinstance(llm, MockHarnessLLM):
-        routed_slot_id, routed_reason, evo = await _llm_route_slot(llm, slots, prompt, answer)
+        routed_slot_id, routed_reason, evo = await _llm_route_slot(
+            llm, slots, prompt, answer, max_slots=max_slots
+        )
         if evo is not None:
             evolution.append(evo)
+            if evo.op == "add_slot" and evo.slot is not None:
+                effective_slots.append(evo.slot)
 
     if routed_slot_id is None:
         lower_combo = f"{prompt} {answer}".lower()
         if any(t in lower_combo for t in _RISK_TERMS):
-            risk_slot = next((s for s in slots if "pros_cons" in s.allowed_block_kinds or s.slot_id == "strengths_and_risks"), None)
+            risk_slot = next((s for s in effective_slots if "pros_cons" in s.allowed_block_kinds or s.slot_id == "strengths_and_risks"), None)
             if risk_slot is not None:
                 routed_slot_id = risk_slot.slot_id
                 routed_reason = f"Matched risk/strength framing in '{prompt[:80]}'."
         if routed_slot_id is None:
-            pool = [s for s in slots if "narrative_section" in s.allowed_block_kinds and s.slot_id != "exec_summary"] or slots
+            pool = [s for s in effective_slots if "narrative_section" in s.allowed_block_kinds and s.slot_id != "exec_summary"] or effective_slots
             best = max(pool, key=lambda s: _score_slot(s, q_tokens, a_tokens, "narrative_section"))
             routed_slot_id = best.slot_id
             routed_reason = f"Merged follow-up into canonical slot '{best.title}'."
 
-    target_slot = next((s for s in slots if s.slot_id == routed_slot_id), slots[0])
+    target_slot = next((s for s in effective_slots if s.slot_id == routed_slot_id), effective_slots[0])
     target_kind = "pros_cons" if "pros_cons" in target_slot.allowed_block_kinds and any(t in f"{prompt} {answer}".lower() for t in _RISK_TERMS) else "narrative_section"
     payload: dict[str, Any] = {}
     if target_kind == "pros_cons":

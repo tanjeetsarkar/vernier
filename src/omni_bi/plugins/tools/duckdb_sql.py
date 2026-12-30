@@ -70,7 +70,13 @@ class DuckdbSqlTool(ToolBase):
             "sql": params.sql,
             "snapshot_id": referenced[0].active_snapshot_path if referenced else None,
             "datasets": [
-                {"id": d.id, "name": d.name, "blob_hash": d.blob_hash} for d in referenced
+                {
+                    "id": d.id,
+                    "name": d.name,
+                    "blob_hash": d.blob_hash,
+                    "snapshot_id": d.active_snapshot_path,
+                }
+                for d in referenced
             ],
         }
         return ToolResult(

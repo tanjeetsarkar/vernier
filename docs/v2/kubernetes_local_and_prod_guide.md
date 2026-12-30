@@ -395,6 +395,7 @@ kubectl -n vernier get events --sort-by=.lastTimestamp | tail -n 30
 | Bulk `bulk_research` batch has `dlq` items | `vernier-harness` + `vernier-redis` | Inspect `GET /v1/batches/{batch_id}` item `.error` field and `vernier:jobs:dlq`. |
 | Learned `SKILL.md` draft missing | `vernier-harness` (`reflector-workers`) | Grep Harness logs for `reflector.drafted`; inspect `vernier:learning:completed`. Remember Reflector only creates `draft` entries — never auto-activates. |
 | Core `/readyz` returns `503` | `vernier-core` / `vernier-worker` / `vernier-pg` / `vernier-redis` | `kubectl -n vernier exec deploy/vernier-core -- python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/readyz').read().decode())"` (read `db`, `worker`, `worker_age_seconds`, `redis`, `llm` fields). |
+| PDF/DOCX report export fails or times out (`504`) | `vernier-core` | PDF/DOCX exports run offline in-process via **WeasyPrint + CairoSVG + `python-docx`** (no Chromium, no `/dev/shm`, zero outbound egress; Fontconfig caches write to `XDG_CACHE_HOME=/tmp/.cache`). Verify `EXPORT_TIMEOUT_SECONDS`, `EXPORT_MAX_CONCURRENCY`, `EXPORT_MAX_CHART_ROWS`, and check pod memory/logs. |
 
 ### Copy-Pasteable Diagnostic One-Liners
 

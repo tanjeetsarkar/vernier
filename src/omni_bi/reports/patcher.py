@@ -10,6 +10,8 @@ from typing import Any
 
 from omni_bi.models import utcnow
 from omni_bi.reports.block_matcher import resolve_patch_operation
+from omni_bi.reports.chart_svg import render_legacy_chart_svg, render_rich_viz_svg
+from omni_bi.reports.fact_check import FactCheckAppendix
 from omni_bi.reports.models import (
     BlockKind,
     LivingReport,
@@ -470,7 +472,62 @@ def _md_block(block: ReportBlock) -> list[str]:
     return lines
 
 
-def export_report_markdown(report: LivingReport) -> str:
+def _appendix_markdown(appendix: FactCheckAppendix) -> list[str]:
+    lines = ["---", "", f"## {appendix.title}", ""]
+    if appendix.latest_diff_summary:
+        lines.extend([f"**Latest Change Summary:** {appendix.latest_diff_summary}", ""])
+    if appendix.uncertainty_flags:
+        lines.extend(
+            [f"**Coverage & Caveat Flags:** {', '.join(f'`{f}`' for f in appendix.uncertainty_flags)}", ""]
+        )
+    if appendix.runs:
+        lines.extend(["### Run Lineage", "", "| Version | Run ID | Prompt | Rows | Sampled |", "| :--- | :--- | :--- | :--- | :--- |"])
+        for run in appendix.runs:
+            ver = f"v{run.version}" if run.version is not None else "—"
+            rows = f"{run.rows_analyzed}/{run.total_rows}" if run.rows_analyzed is not None or run.total_rows is not None else "—"
+            lines.append(f"| {ver} | `{run.run_id}` | {run.prompt.replace('|', '/')} | {rows} | {'Yes' if run.sampled else 'No'} |")
+        lines.append("")
+    if appendix.queries:
+        lines.extend(["### SQL Queries & Backing Snapshots", ""])
+        for idx, q in enumerate(appendix.queries, 1):
+            meta_bits: list[str] = []
+            if q.snapshot_id:
+                meta_bits.append(f"Snapshot: `{q.snapshot_id}`")
+            if q.source_ids:
+                meta_bits.append(f"Sources: {', '.join(f'`{s}`' for s in q.source_ids)}")
+            if q.sections:
+                meta_bits.append(f"Sections: {', '.join(q.sections)}")
+            if q.row_count is not None:
+                meta_bits.append(f"Rows: {q.row_count}")
+            lines.append(f"**Query {idx}**" + (f" — {' · '.join(meta_bits)}" if meta_bits else ""))
+            lines.extend(["", "```sql", q.sql, "```", ""])
+    if appendix.citations:
+        lines.extend(["### Cited Sources & Archived Excerpts", "", "| ID | Kind | Title | Snapshot / Hash | Source URL | Fetched (UTC) | Sections |", "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |"])
+        for c in appendix.citations:
+            ref_hash = c.snapshot_id or (c.content_hash[:12] if c.content_hash else "—")
+            url_str = c.source_uri or "—"
+            fetched = c.ingested_at or "—"
+            secs = ", ".join(c.sections) if c.sections else "—"
+            lines.append(
+                f"| `{c.citation_id}` | {c.kind} | {c.title.replace('|', '/')} | `{ref_hash}` | {url_str.replace('|', '/')} | {fetched} | {secs.replace('|', '/')} |"
+            )
+        lines.append("")
+        quoted = [c for c in appendix.citations if c.excerpt]
+        for c in quoted:
+            snippet = (c.excerpt or "").strip().replace("\n", " ")[:400]
+            lines.append(f"- **`{c.citation_id}`** ({c.title}): > {snippet}")
+        if quoted:
+            lines.append("")
+    if not appendix.queries and not appendix.citations and not appendix.runs:
+        lines.extend(["_No SQL queries, snapshots, or cited sources recorded for this version._", ""])
+    return lines
+
+
+def export_report_markdown(
+    report: LivingReport,
+    *,
+    appendix: FactCheckAppendix | None = None,
+) -> str:
     """Render a `LivingReport` to portable, human-readable GitHub-Flavored Markdown."""
     lines = [
         f"# {report.title}",
@@ -483,6 +540,8 @@ def export_report_markdown(report: LivingReport) -> str:
         lines.extend([f"**Covered facets:** {', '.join(report.covered_facets)}", ""])
     for block in _reindex(report.blocks):
         lines.extend(_md_block(block))
+    if appendix is not None:
+        lines.extend(_appendix_markdown(appendix))
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -490,7 +549,14 @@ def _esc(value: Any) -> str:
     return html.escape("" if value is None else str(value), quote=True)
 
 
-def _html_block(block: ReportBlock) -> str:
+def _safe_href(uri: str | None) -> str | None:
+    if not uri:
+        return None
+    stripped = uri.strip()
+    return stripped if stripped.startswith(("http://", "https://")) else None
+
+
+def _html_block(block: ReportBlock, *, max_chart_rows: int = 100) -> str:
     p = block.payload
     parts: list[str] = [f'<section class="block" id="block-{_esc(block.block_id)}">']
     parts.append(
@@ -534,21 +600,25 @@ def _html_block(block: ReportBlock) -> str:
                     parts.append(f"<tr><td>{_esc(row.get('label'))}</td>{tds}</tr>")
                 parts.append("</tbody></table>")
     elif block.kind == BlockKind.CHART:
-        categories = [str(c) for c in (p.get("categories") or [])]
+        if not block.rich_viz_specs:
+            legacy_svg = render_legacy_chart_svg(block.title, p)
+            if legacy_svg:
+                parts.append(f'<div class="viz-frame">{legacy_svg}</div>')
+        categories = [str(c) for c in (p.get("categories") or (p.get("xAxis") or {}).get("data") or [])]
         series = [s for s in (p.get("series") or []) if isinstance(s, dict)]
-        if categories and series:
+        if categories and series and not block.rich_viz_specs:
             headers = [str(p.get("x_label") or "Category"), *(str(s.get("name") or "Series") for s in series)]
             ths = "".join(f"<th>{_esc(h)}</th>" for h in headers)
             parts.append(f"<table><thead><tr>{ths}</tr></thead><tbody>")
-            for i, cat in enumerate(categories):
+            for i, cat in enumerate(categories[:50]):
                 tds = []
                 for s in series:
-                    vals = s.get("values") or []
+                    vals = s.get("values") or s.get("data") or []
                     val = vals[i] if i < len(vals) else None
                     tds.append(f"<td>{_esc('—' if val is None else val)}</td>")
                 parts.append(f"<tr><td>{_esc(cat)}</td>{''.join(tds)}</tr>")
             parts.append("</tbody></table>")
-        elif p.get("summary"):
+        elif p.get("summary") and not block.rich_viz_specs:
             parts.append(f"<p>{_esc(p['summary'])}</p>")
     elif block.kind == BlockKind.PROS_CONS:
         pros = [_item_text(x) for x in (p.get("pros") or p.get("strengths") or []) if _item_text(x)]
@@ -569,15 +639,124 @@ def _html_block(block: ReportBlock) -> str:
         )
         parts.append(f"<ul>{lis}</ul>")
 
+    # Render Phase 3 RichVizSpecs inline as crisp zero-JS vector SVGs (fixes Phase 3 HTML gap).
+    visible_specs = (
+        [rv for rv in block.rich_viz_specs if rv.viz_type != "kpi_sparkline_grid"]
+        if block.kind == BlockKind.KPI_STRIP
+        else [rv for rv in block.rich_viz_specs if rv.viz_type != "comparison_matrix"]
+        if block.kind == BlockKind.COMPARISON_MATRIX
+        else list(block.rich_viz_specs)
+    )
+    for rv in visible_specs:
+        svg = render_rich_viz_svg(rv, max_rows=max_chart_rows)
+        meta_bits: list[str] = [f"type: {rv.viz_type}"]
+        if rv.snapshot_id:
+            meta_bits.append(f"snapshot: {rv.snapshot_id}")
+        if rv.source_ids:
+            meta_bits.append(f"sources: {', '.join(rv.source_ids)}")
+        parts.append(
+            f'<figure class="viz-frame">{svg}'
+            f'<figcaption class="viz-cap">{_esc(" · ".join(meta_bits))}</figcaption></figure>'
+        )
+
     if block.source_ids:
         parts.append(f'<div class="sources">Sources: {_esc(", ".join(block.source_ids))}</div>')
     parts.append("</section>")
     return "\n".join(parts)
 
 
-def export_report_html(report: LivingReport) -> str:
-    """Render a `LivingReport` to self-contained, XSS-escaped editorial HTML."""
-    blocks_html = "\n".join(_html_block(b) for b in _reindex(report.blocks))
+def render_appendix_html(appendix: FactCheckAppendix) -> str:
+    """Render an XSS-escaped Fact-Check Appendix HTML section (reusable for Living Brief & Decision)."""
+    parts = ['<section class="block appendix" id="fact-check-appendix">']
+    parts.append(f'<div class="block-head"><h2>{_esc(appendix.title)}</h2><span class="badge">Verification</span></div>')
+    if appendix.latest_diff_summary:
+        parts.append(f"<p><strong>Latest Change Summary:</strong> {_esc(appendix.latest_diff_summary)}</p>")
+    if appendix.uncertainty_flags:
+        flags_html = " ".join(f'<span class="flag">{_esc(f)}</span>' for f in appendix.uncertainty_flags)
+        parts.append(f'<p><strong>Caveats:</strong> {flags_html}</p>')
+
+    if appendix.runs:
+        parts.append("<h3>Run Lineage</h3><table><thead><tr><th>Version</th><th>Run ID</th><th>Prompt</th><th>Rows</th><th>Sampled</th></tr></thead><tbody>")
+        for run in appendix.runs:
+            ver = f"v{run.version}" if run.version is not None else "—"
+            rows = f"{run.rows_analyzed}/{run.total_rows}" if run.rows_analyzed is not None or run.total_rows is not None else "—"
+            parts.append(
+                f"<tr><td>{_esc(ver)}</td><td><code>{_esc(run.run_id)}</code></td>"
+                f"<td>{_esc(run.prompt)}</td><td>{_esc(rows)}</td><td>{'Yes' if run.sampled else 'No'}</td></tr>"
+            )
+        parts.append("</tbody></table>")
+
+    if appendix.queries:
+        parts.append("<h3>SQL Queries &amp; Backing Snapshots</h3>")
+        for idx, q in enumerate(appendix.queries, 1):
+            meta_bits: list[str] = []
+            if q.snapshot_id:
+                meta_bits.append(f"Snapshot: {q.snapshot_id}")
+            if q.source_ids:
+                meta_bits.append(f"Sources: {', '.join(q.source_ids)}")
+            if q.sections:
+                meta_bits.append(f"Sections: {', '.join(q.sections)}")
+            if q.row_count is not None:
+                meta_bits.append(f"Rows: {q.row_count}")
+            meta_line = f' <span class="sources">{_esc(" · ".join(meta_bits))}</span>' if meta_bits else ""
+            parts.append(f'<div class="query-item"><p><strong>Query {idx}</strong>{meta_line}</p><pre class="sql-box">{_esc(q.sql)}</pre></div>')
+
+    if appendix.citations:
+        parts.append("<h3>Cited Sources &amp; Archived Excerpts</h3><table><thead><tr><th>ID</th><th>Kind</th><th>Title</th><th>Snapshot / Hash</th><th>Fetched (UTC)</th><th>Sections</th></tr></thead><tbody>")
+        for c in appendix.citations:
+            ref_hash = c.snapshot_id or (c.content_hash[:12] if c.content_hash else "—")
+            href = _safe_href(c.source_uri)
+            title_html = f'<a href="{_esc(href)}" target="_blank" rel="noreferrer">{_esc(c.title)}</a>' if href else _esc(c.title)
+            parts.append(
+                f"<tr><td><code>{_esc(c.citation_id)}</code></td><td>{_esc(c.kind)}</td>"
+                f"<td>{title_html}</td><td><code>{_esc(ref_hash)}</code></td>"
+                f"<td>{_esc(c.ingested_at or '—')}</td><td>{_esc(', '.join(c.sections) or '—')}</td></tr>"
+            )
+        parts.append("</tbody></table>")
+        quoted = [c for c in appendix.citations if c.excerpt]
+        for c in quoted:
+            parts.append(
+                f'<blockquote class="excerpt"><strong>{_esc(c.citation_id)}</strong> ({_esc(c.title)}): {_esc((c.excerpt or "")[:400])}</blockquote>'
+            )
+
+    if not appendix.queries and not appendix.citations and not appendix.runs:
+        parts.append("<p class=\"sources\">No SQL queries, snapshots, or cited sources recorded for this version.</p>")
+    parts.append("</section>")
+    return "\n".join(parts)
+
+
+def export_report_html(
+    report: LivingReport,
+    *,
+    appendix: FactCheckAppendix | None = None,
+    for_pdf: bool = False,
+    max_chart_rows: int = 100,
+) -> str:
+    """Render a `LivingReport` to self-contained, XSS-escaped editorial HTML (with inline SVGs)."""
+    blocks_html = "\n".join(
+        _html_block(b, max_chart_rows=max_chart_rows) for b in _reindex(report.blocks)
+    )
+    appendix_html = render_appendix_html(appendix) if appendix is not None else ""
+    safe_title_css = report.title.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+    page_css = (
+        f"""
+  @page {{
+    size: A4;
+    margin: 18mm 14mm 18mm 14mm;
+    @top-left {{ content: "{safe_title_css} · v{report.version}"; font-size: 8pt; color: #57606a; }}
+    @bottom-left {{ content: "Vernier Fact-Check Export"; font-size: 8pt; color: #57606a; }}
+    @bottom-right {{ content: "Page " counter(page) " of " counter(pages); font-size: 8pt; color: #57606a; }}
+  }}
+  body {{ background: #ffffff; padding: 0; font-size: 10pt; }}
+  main {{ max-width: none; }}
+  .block {{ break-inside: avoid; page-break-inside: avoid; border-color: #d0d7de; }}
+  .viz-frame svg {{ width: 100%; height: auto; }}
+  thead {{ display: table-header-group; }}
+  tr {{ break-inside: avoid; page-break-inside: avoid; }}
+  .appendix {{ break-before: page; page-break-before: always; }}"""
+        if for_pdf
+        else ""
+    )
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -585,27 +764,35 @@ def export_report_html(report: LivingReport) -> str:
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{_esc(report.title)}</title>
 <style>
-  body {{ font-family: system-ui, -apple-system, sans-serif; color: #1a1f24; background: #f8f9fa; margin: 0; padding: 32px 16px; line-height: 1.55; }}
+  body {{ font-family: "Liberation Sans", "DejaVu Sans", system-ui, -apple-system, sans-serif; color: #1a1f24; background: #f8f9fa; margin: 0; padding: 32px 16px; line-height: 1.5; }}
   main {{ max-width: 960px; margin: 0 auto; }}
-  header {{ margin-bottom: 24px; border-bottom: 1px solid #d8dee4; padding-bottom: 16px; }}
-  .meta {{ color: #57606a; font-size: 0.9rem; }}
-  .block {{ background: #fff; border: 1px solid #d8dee4; border-radius: 10px; padding: 20px; margin-bottom: 16px; }}
-  .block-head {{ display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 12px; }}
-  .block-head h2 {{ margin: 0; font-size: 1.15rem; }}
-  .badge {{ font-size: 0.75rem; color: #6e5210; background: #f5ecd6; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }}
-  .kpi-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }}
-  .kpi {{ border: 1px solid #e5e9ee; border-radius: 8px; padding: 12px; }}
-  .kpi-label {{ font-size: 0.8rem; color: #57606a; }}
-  .kpi-value {{ font-size: 1.35rem; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 4px; }}
-  .kpi-note {{ font-size: 0.78rem; color: #57606a; margin-top: 2px; }}
-  table {{ width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 0.92rem; }}
-  th, td {{ border-bottom: 1px solid #e5e9ee; text-align: left; padding: 8px 10px; }}
-  th {{ color: #57606a; font-weight: 600; }}
-  .pros-cons {{ display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }}
-  .pros {{ border-left: 3px solid #1a7f37; padding-left: 12px; }}
-  .cons {{ border-left: 3px solid #cf222e; padding-left: 12px; }}
-  .sources {{ margin-top: 12px; font-size: 0.8rem; color: #57606a; }}
-  @media (max-width: 640px) {{ .pros-cons {{ grid-template-columns: 1fr; }} }}
+  header {{ margin-bottom: 20px; border-bottom: 2px solid #0f766e; padding-bottom: 12px; }}
+  header h1 {{ margin: 0 0 6px 0; font-size: 1.6rem; color: #1a1f24; }}
+  .meta {{ color: #57606a; font-size: 0.88rem; }}
+  .block {{ background: #fff; border: 1px solid #d8dee4; border-radius: 8px; padding: 16px 18px; margin-bottom: 14px; }}
+  .block-head {{ display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 10px; }}
+  .block-head h2 {{ margin: 0; font-size: 1.12rem; color: #1a1f24; }}
+  .badge {{ font-size: 0.72rem; color: #6e5210; background: #f5ecd6; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }}
+  .flag {{ font-size: 0.72rem; color: #9a3412; background: #ffedd5; padding: 2px 7px; border-radius: 999px; font-family: monospace; }}
+  .kpi-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }}
+  .kpi {{ border: 1px solid #e5e9ee; border-radius: 6px; padding: 10px; background: #fcfcfd; }}
+  .kpi-label {{ font-size: 0.78rem; color: #57606a; }}
+  .kpi-value {{ font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 3px; }}
+  .kpi-note {{ font-size: 0.75rem; color: #57606a; margin-top: 2px; }}
+  .viz-frame {{ margin: 12px 0; padding: 0; }}
+  .viz-frame svg {{ display: block; max-width: 100%; height: auto; }}
+  .viz-cap {{ font-size: 0.74rem; color: #57606a; margin-top: 4px; font-family: monospace; }}
+  table {{ width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 0.85rem; table-layout: fixed; word-wrap: break-word; }}
+  th, td {{ border-bottom: 1px solid #e5e9ee; text-align: left; padding: 6px 8px; vertical-align: top; }}
+  th {{ color: #57606a; font-weight: 600; background: #f6f8fa; }}
+  code {{ font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: 0.82em; background: #f3f4f6; padding: 1px 4px; border-radius: 3px; }}
+  .sql-box {{ background: #f6f8fa; border: 1px solid #d8dee4; border-radius: 6px; padding: 8px 10px; font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: 0.78rem; white-space: pre-wrap; word-break: break-word; }}
+  .excerpt {{ margin: 6px 0; border-left: 3px solid #0f766e; background: #f8fafc; padding: 6px 10px; font-size: 0.82rem; color: #374151; }}
+  .pros-cons {{ display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }}
+  .pros {{ border-left: 3px solid #1a7f37; padding-left: 10px; }}
+  .cons {{ border-left: 3px solid #cf222e; padding-left: 10px; }}
+  .sources {{ margin-top: 10px; font-size: 0.76rem; color: #57606a; word-break: break-word; }}
+  @media (max-width: 640px) {{ .pros-cons {{ grid-template-columns: 1fr; }} }}{page_css}
 </style>
 </head>
 <body>
@@ -615,6 +802,7 @@ def export_report_html(report: LivingReport) -> str:
   <div class="meta">Subject: {_esc(report.subject)} &middot; Pack: {_esc(report.pack_id)} &middot; Version v{report.version} &middot; Updated {_esc(f"{report.updated_at:%Y-%m-%d %H:%M} UTC")}</div>
 </header>
 {blocks_html}
+{appendix_html}
 </main>
 </body>
 </html>

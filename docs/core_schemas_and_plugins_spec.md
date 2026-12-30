@@ -348,7 +348,7 @@ class Action(Protocol):
 | **Tool** | `web_fetch` | Live on-demand web fetch for filling knowledge gaps; optionally ingests fetched page as a `Document` for provenance. |
 | **Tool** | `create_view` | Invokes a `Visualizer` (`chart`, `table`, `graph`, `brief`) to emit and persist a `ViewSpec`. |
 | **Tool** | `record_decision` | Persists a structured `Decision` linked to cited `doc_*`, `ds_*`, and `viz_*` IDs. |
-| **Action** | `export_report` | Writes a self-contained Markdown or HTML decision brief to `data/exports/` (`requires_approval=True`). |
+| **Action** | `export_report` | Writes a self-contained Markdown, HTML, PDF, or DOCX decision brief (+ optional Fact-Check Appendix) to `data/exports/` (`requires_approval=True`). |
 | **Action** | `webhook` | Sends a JSON payload with decision summary to a configured URL (`requires_approval=True`). |
 
 ## 5. Harness State Machine & SSE Contract (`src/omni_bi/harness/engine.py`)
@@ -475,7 +475,8 @@ Public web search is used only when a provider is configured (`WEB_SEARCH_PROVID
 | `POST /v1/pipelines/dlq/{dlq_id}/replay` | Enqueues an async `dlq_replay` job on `SQLiteJobQueue` and returns `202` (`404` unknown, `409` already replayed). |
 | `GET /v1/projects/{project_id}/report` | Returns the latest `LivingReport` for the project (optional `?version=` snapshot; `404` if none exists). |
 | `GET /v1/projects/{project_id}/report/versions` | Lists version summaries (`version`, `changed_block_ids`, `patch_summary`, `run_id`, `created_at`) for the project's report (`[]` if none). |
-| `POST /v1/projects/{project_id}/report/export` | Exports the latest (or specified `version`) `LivingReport` as downloadable Markdown or XSS-escaped HTML (`{"format": "markdown" | "html", "version": int | null}`). |
+| `GET /v1/projects/{project_id}/report/blocks/{block_id}/provenance` | Returns persistent block-level claim provenance (`sql_queries`, Silver Parquet `snapshots` with 5-row previews, `documents` with fetch timestamps/hashes/page hints/quotes, `rich_viz_backing`, `passages`, and `version_runs`). |
+| `POST /v1/projects/{project_id}/report/export` | Exports the latest (or specified `version`) `LivingReport` as downloadable PDF, DOCX, Markdown, or XSS-escaped HTML with inline SVG/2× PNG charts and optional Fact-Check Appendix (`{"format": "pdf" \| "docx" \| "markdown" \| "html", "version": int \| null, "include_fact_check_appendix": true}`). |
 | `GET /v1/projects/{project_id}/ontology` | Returns the ranked typed ontology subgraph (`limit=25`, `types`, `focal_node_id`, `include_cross_project`) plus `total_nodes`, `showing_count`, and `cross_project_links`. |
 | `POST /v1/projects/{project_id}/ontology/{node_id}/expand` | Enqueues a targeted follow-up research run (`202`) expanding the selected ontology entity (optional `thread_id` in body). |
 | `GET /v1/extensions` | Lists Research Packs, Data Connectors, MCP servers, and Actions with plain-English status and approval flags. |

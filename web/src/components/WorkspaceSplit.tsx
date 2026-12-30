@@ -4,6 +4,7 @@ import { api } from '../api/client'
 import type {
   LivingReport,
   OntologyExpandResponse,
+  ReportExportFormat,
   ReportVersionSummary,
   ResearchPack,
   StageMode,
@@ -194,6 +195,10 @@ export function WorkspaceSplit({
     ids: new Set(),
   })
   const [exportOpen, setExportOpen] = useState(false)
+  const [exportBusy, setExportBusy] = useState(false)
+  const [exportError, setExportError] = useState<string | null>(null)
+  const [defaultExportFormat, setDefaultExportFormat] = useState<ReportExportFormat>('pdf')
+  const [includeAppendix, setIncludeAppendix] = useState(true)
   const [showDiff, setShowDiff] = useState(false)
   const [bpRevision, setBpRevision] = useState(0)
   const [pendingSuggestionSlots, setPendingSuggestionSlots] = useState<Set<string>>(new Set())
@@ -400,20 +405,44 @@ export function WorkspaceSplit({
     }
   }
 
-  const handleExport = async (format: 'markdown' | 'html') => {
+  // Load user export defaults from My Preferences (Phase 1 -> Phase 4 link).
+  useEffect(() => {
+    let live = true
+    api.mySettings().then(
+      (me) => {
+        if (!live) return
+        setDefaultExportFormat(me.preferences.default_export_format)
+        setIncludeAppendix(me.preferences.include_fact_check_appendix)
+      },
+      () => {
+        // leave defaults when settings endpoint is unavailable
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [keyRevision])
+
+  const handleExport = async (format: ReportExportFormat) => {
     setExportOpen(false)
+    setExportError(null)
     if (!report) return
+    setExportBusy(true)
     try {
-      const file = await api.exportReport(projectId, format, selectedVersion)
-      const blob = new Blob([file.content], { type: file.contentType })
-      const url = URL.createObjectURL(blob)
+      const file = await api.exportReport(projectId, format, {
+        version: selectedVersion,
+        includeFactCheckAppendix: includeAppendix,
+      })
+      const url = URL.createObjectURL(file.blob)
       const a = document.createElement('a')
       a.href = url
       a.download = file.filename
       a.click()
       URL.revokeObjectURL(url)
-    } catch {
-      // handled silently if no report
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setExportBusy(false)
     }
   }
 
@@ -766,30 +795,51 @@ export function WorkspaceSplit({
                 <button
                   type="button"
                   data-testid="report-export-button"
+                  disabled={exportBusy}
                   onClick={() => setExportOpen((o) => !o)}
-                  className="whitespace-nowrap rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:bg-surface-subtle max-sm:px-2"
+                  className="whitespace-nowrap rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:bg-surface-subtle disabled:opacity-50 max-sm:px-2"
                 >
-                  Export
+                  {exportBusy ? 'Exporting…' : 'Export'}
                 </button>
                 {exportOpen && (
                   <div
                     role="menu"
-                    className="absolute right-0 z-20 mt-1 w-32 rounded-[var(--radius-control)] border border-border bg-surface p-1 text-xs shadow-md"
+                    data-testid="report-export-menu"
+                    className="absolute right-0 z-20 mt-1 w-56 rounded-[var(--radius-control)] border border-border bg-surface p-1.5 text-xs shadow-md"
                   >
-                    <button
-                      type="button"
-                      onClick={() => void handleExport('markdown')}
-                      className="block w-full rounded px-2 py-1.5 text-left text-ink hover:bg-surface-subtle"
-                    >
-                      Markdown
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleExport('html')}
-                      className="block w-full rounded px-2 py-1.5 text-left text-ink hover:bg-surface-subtle"
-                    >
-                      HTML
-                    </button>
+                    <label className="mb-1 flex cursor-pointer items-center gap-2 border-b border-border px-2 py-1.5 text-[11px] text-ink-muted">
+                      <input
+                        type="checkbox"
+                        data-testid="export-appendix-toggle"
+                        checked={includeAppendix}
+                        onChange={(e) => setIncludeAppendix(e.target.checked)}
+                        className="accent-brand"
+                      />
+                      <span>Include Fact-Check Appendix</span>
+                    </label>
+                    {(
+                      [
+                        ['pdf', 'PDF Document'],
+                        ['docx', 'Word (.docx)'],
+                        ['markdown', 'Markdown (.md)'],
+                        ['html', 'HTML Report'],
+                      ] as const
+                    ).map(([fmt, label]) => (
+                      <button
+                        key={fmt}
+                        type="button"
+                        data-testid={`export-format-${fmt}`}
+                        onClick={() => void handleExport(fmt)}
+                        className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-ink hover:bg-surface-subtle"
+                      >
+                        <span>{label}</span>
+                        {defaultExportFormat === fmt && (
+                          <span className="rounded bg-brand-soft px-1.5 py-0.5 text-[10px] font-medium text-brand">
+                            Default
+                          </span>
+                        )}
+                      </button>
+                    ))}
                   </div>
                 )}
               </div>
@@ -822,6 +872,23 @@ export function WorkspaceSplit({
           className="min-h-0 flex-1 overflow-y-auto p-4 max-md:p-3 max-md:pb-[calc(7.5rem+env(safe-area-inset-bottom))]"
         >
           <div key={stageMode} className="v-stage-transition">
+            {exportError && stageMode === 'report' && (
+              <div
+                role="alert"
+                data-testid="report-export-error"
+                className="mb-3 flex items-center justify-between gap-2 rounded-[var(--radius-control)] border border-danger/30 bg-danger-soft px-3 py-2 text-xs text-danger"
+              >
+                <span>Export failed: {exportError}</span>
+                <button
+                  type="button"
+                  aria-label="Dismiss export error"
+                  onClick={() => setExportError(null)}
+                  className="font-semibold hover:underline"
+                >
+                  ×
+                </button>
+              </div>
+            )}
             {stageMode === 'report' && showDiff && report ? (
               <ReportDiffView
                 projectId={projectId}
@@ -831,6 +898,7 @@ export function WorkspaceSplit({
               />
             ) : stageMode === 'report' ? (
               <ReportCanvas
+                projectId={projectId}
                 report={report}
                 loading={reportLoading}
                 highlightedBlockIds={highlightedBlockIds}

@@ -21,6 +21,7 @@ from omni_bi.api.deps import ServicesDep
 from omni_bi.harness.auto_visualizer import derive_safe_title, ensure_mandatory_view
 from omni_bi.harness.context_manager import ContextManager
 from omni_bi.harness.events import EventBus, RunEventBus
+from omni_bi.harness.provenance import harvest_provenance_from_tool_outputs
 from omni_bi.llm_gateway import (
     LlmGatewayError,
     LlmGatewayTimeoutError,
@@ -417,13 +418,21 @@ async def commit_run(
         answer = answer.replace(bad, "unverified-source")
 
     try:
-        provenance = (
+        seed_provenance = (
             ExecutionProvenance.model_validate(body.provenance)
             if body.provenance
             else ExecutionProvenance()
         )
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=redact_text(str(exc), 400)) from exc
+    provenance = await harvest_provenance_from_tool_outputs(
+        services.store,
+        principal.project_id,
+        seed=seed_provenance,
+        sql_results=body.sql_results,
+        doc_snippets=body.doc_snippets,
+        verified_ids=verified_observed,
+    )
     if unverified_ids and "unverified_claim" not in provenance.uncertainty_flags:
         provenance.uncertainty_flags.append("unverified_claim")
 

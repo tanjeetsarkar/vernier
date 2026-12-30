@@ -258,3 +258,92 @@ def apply_locked_suggestion_to_report(
         update={"version": next_version, "blocks": blocks, "updated_at": now or utcnow()}
     )
     return updated_report, target_diff.model_copy(update={"status": "applied"})
+
+
+def merge_locked_suggestion_diffs(
+    existing_blocks: Sequence[BlockDiff],
+    incoming_blocks: Sequence[BlockDiff],
+) -> tuple[list[BlockDiff], str]:
+    """Merge consecutive locked-slot-only diffs at the same `from_version == to_version`.
+
+    Prevents losing an earlier run's pending `locked_suggestion` when `report_version_diffs`'s
+    `UNIQUE (report_id, from_version, to_version)` constraint is hit.
+    """
+    from omni_bi.reports.patcher import _merge_pros_cons
+
+    merged: list[BlockDiff] = [b.model_copy(deep=True) for b in existing_blocks]
+    for inc in incoming_blocks:
+        if inc.change_type != "locked_suggestion":
+            merged.append(inc.model_copy(deep=True))
+            continue
+        match_idx = next(
+            (
+                i
+                for i, cur in enumerate(merged)
+                if cur.slot_id == inc.slot_id
+                and cur.change_type == "locked_suggestion"
+                and cur.status == "pending"
+            ),
+            None,
+        )
+        if match_idx is None:
+            merged.append(inc.model_copy(deep=True))
+            continue
+
+        cur = merged[match_idx]
+        combined_sources = list(dict.fromkeys([*cur.new_source_ids, *inc.new_source_ids]))
+        combined_viz = list(cur.proposed_rich_viz)
+        seen_viz = {v.viz_id for v in combined_viz}
+        for rv in inc.proposed_rich_viz:
+            if rv.viz_id not in seen_viz:
+                combined_viz.append(rv.model_copy(deep=True))
+                seen_viz.add(rv.viz_id)
+
+        combined_payload = copy.deepcopy(cur.proposed_payload or {})
+        inc_payload = inc.proposed_payload or {}
+        if any(k in (cur.proposed_payload or {}) for k in ("pros", "cons", "strengths", "risks")) or any(
+            k in inc_payload for k in ("pros", "cons", "strengths", "risks")
+        ):
+            combined_payload = _merge_pros_cons(combined_payload, inc_payload)
+        else:
+            old_md = str(combined_payload.get("markdown") or "").strip()
+            new_md = str(inc_payload.get("markdown") or "").strip()
+            if old_md and new_md and new_md not in old_md:
+                combined_payload["markdown"] = f"{old_md}\n\n---\n\n{new_md}"
+            elif new_md and not old_md:
+                combined_payload["markdown"] = new_md
+            for k, v in inc_payload.items():
+                if k != "markdown":
+                    combined_payload[k] = copy.deepcopy(v)
+
+        old_ex = (cur.after_excerpt or "").strip()
+        new_ex = (inc.after_excerpt or "").strip()
+        combined_ex = old_ex
+        if new_ex and new_ex not in old_ex:
+            combined_ex = f"{old_ex} | {new_ex}" if old_ex else new_ex
+
+        old_why = cur.why_changed.strip()
+        new_why = inc.why_changed.strip()
+        combined_why = old_why
+        if new_why and new_why not in old_why:
+            combined_why = f"{old_why}; {new_why}"[:400] if old_why else new_why[:400]
+
+        merged[match_idx] = cur.model_copy(
+            update={
+                "after_excerpt": combined_ex[:500] if combined_ex else None,
+                "new_source_ids": combined_sources,
+                "proposed_payload": combined_payload or None,
+                "proposed_rich_viz": combined_viz,
+                "why_changed": combined_why,
+            }
+        )
+
+    pending = sum(1 for d in merged if d.change_type == "locked_suggestion" and d.status == "pending")
+    non_lock = sum(1 for d in merged if d.change_type != "locked_suggestion")
+    parts: list[str] = []
+    if non_lock:
+        parts.append(f"{non_lock} section update(s)")
+    if pending:
+        parts.append(f"staged {pending} suggestion(s) for locked section(s)")
+    summary = "; ".join(parts) if parts else "No changes detected."
+    return merged, summary[:400]

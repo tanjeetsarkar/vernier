@@ -80,6 +80,7 @@ it('renders multi-block LivingReport, Updated in vN badge, and callbacks', () =>
   render(
     <SheetProvider>
       <ReportCanvas
+        projectId="prj_default"
         report={sampleReport}
         loading={false}
         highlightedBlockIds={new Set(['matrix'])}
@@ -94,6 +95,7 @@ it('renders multi-block LivingReport, Updated in vN badge, and callbacks', () =>
   )
 
   expect(screen.getByTestId('report-canvas')).toBeTruthy()
+  expect(screen.getByTestId('verify-block-exec_summary')).toBeTruthy()
   expect(screen.getByTestId('report-version-label').textContent).toBe('v2')
   expect(screen.getByTestId('kpi-strip')).toBeTruthy()
   expect(screen.getByTestId('comparison-matrix')).toBeTruthy()

@@ -10,7 +10,18 @@ RUN npm run build
 FROM python:3.12-slim AS runtime
 WORKDIR /app
 
-RUN pip install --no-cache-dir uv \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libcairo2 \
+        libffi8 \
+        libgdk-pixbuf-2.0-0 \
+        libglib2.0-0 \
+        libpango-1.0-0 \
+        libpangocairo-1.0-0 \
+        libpangoft2-1.0-0 \
+        fonts-dejavu-core \
+        fonts-liberation \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir uv \
     && groupadd --gid 1000 vernier \
     && useradd --uid 1000 --gid 1000 --create-home vernier \
     && mkdir -p /data \
@@ -29,6 +40,8 @@ COPY --from=web-builder /app/web/dist ./web/dist
 
 ENV OMNI_DATA_DIR=/data \
     OMNI_CONFIG_DIR=/app/config \
+    XDG_CACHE_HOME=/tmp/.cache \
+    XDG_CONFIG_HOME=/tmp/.config \
     PATH="/app/.venv/bin:$PATH"
 
 USER vernier

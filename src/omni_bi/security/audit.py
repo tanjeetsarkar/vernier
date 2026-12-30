@@ -36,6 +36,7 @@ AuditAction = Literal[
     "plugin.disabled",
     "plugin.rolled_back",
     "plugin.deleted",
+    "report.exported",
 ]
 AuditOutcome = Literal["ok", "denied", "error"]
 

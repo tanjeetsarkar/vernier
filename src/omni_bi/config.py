@@ -89,6 +89,11 @@ class Settings(BaseSettings):
     docling_url: str | None = None
     docling_timeout_seconds: float = 60.0
 
+    # --- v2.1 Phase 4: Fact-Check Report Exports (WeasyPrint / CairoSVG / DOCX) ---
+    export_timeout_seconds: float = Field(default=45.0, ge=5.0, le=300.0)
+    export_max_concurrency: int = Field(default=2, ge=1, le=8)
+    export_max_chart_rows: int = Field(default=100, ge=10, le=500)
+
     omni_bi_auth_mode: Literal["local", "forward_auth", "oidc"] = Field(
         default="local",
         validation_alias=AliasChoices("OMNI_BI_AUTH_MODE", "OMNI_AUTH_MODE", "omni_bi_auth_mode"),

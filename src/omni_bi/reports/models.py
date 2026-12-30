@@ -43,6 +43,8 @@ class BlockProvenanceResponse(BaseModel):
     snapshots: list[dict[str, Any]] = Field(default_factory=list)
     documents: list[dict[str, Any]] = Field(default_factory=list)
     rich_viz_backing: list[dict[str, Any]] = Field(default_factory=list)
+    passages: list[dict[str, Any]] = Field(default_factory=list)
+    version_runs: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class LivingReport(BaseModel):
@@ -84,5 +86,6 @@ class ReportPatchResult(BaseModel):
 class ReportExportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    format: Literal["markdown", "html"]
+    format: Literal["pdf", "docx", "markdown", "html"]
     version: int | None = Field(default=None, ge=1)
+    include_fact_check_appendix: bool = True

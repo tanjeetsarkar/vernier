@@ -19,6 +19,7 @@ import type {
   ProjectSessionStatePatch,
   ReportBlueprint,
   ReportBlueprintUpdateRequest,
+  ReportExportFormat,
   ReportVersionDiff,
   ReportVersionSummary,
   ResearchPack,
@@ -332,22 +333,41 @@ export const api = {
     ),
   exportReport: async (
     projectId: string,
-    format: 'markdown' | 'html',
-    version?: number,
-  ): Promise<{ content: string; filename: string; contentType: string }> => {
+    format: ReportExportFormat,
+    opts?: { version?: number; includeFactCheckAppendix?: boolean },
+  ): Promise<{ blob: Blob; filename: string; contentType: string }> => {
+    const payload: Record<string, unknown> = {
+      format,
+      include_fact_check_appendix: opts?.includeFactCheckAppendix ?? true,
+    }
+    if (opts?.version !== undefined) payload.version = opts.version
     const response = await fetch(`${projectPath(projectId)}/report/export`, {
       method: 'POST',
       headers: headers({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(version !== undefined ? { format, version } : { format }),
+      body: JSON.stringify(payload),
     })
-    if (!response.ok) throw new ApiError(response.status, response.statusText)
+    if (!response.ok) {
+      const msg = (await response.text().catch(() => '')) || response.statusText
+      throw new ApiError(response.status, msg)
+    }
     const disp = response.headers.get('content-disposition') ?? ''
     const match = disp.match(/filename="([^"]+)"/)
-    const ext = format === 'html' ? 'html' : 'md'
+    const extMap: Record<ReportExportFormat, string> = {
+      pdf: 'pdf',
+      docx: 'docx',
+      html: 'html',
+      markdown: 'md',
+    }
+    const fallbackType: Record<ReportExportFormat, string> = {
+      pdf: 'application/pdf',
+      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      html: 'text/html',
+      markdown: 'text/markdown',
+    }
     return {
-      content: await response.text(),
-      filename: match?.[1] ?? `report.${ext}`,
-      contentType: response.headers.get('content-type') ?? (format === 'html' ? 'text/html' : 'text/markdown'),
+      blob: await response.blob(),
+      filename: match?.[1] ?? `report.${extMap[format]}`,
+      contentType: response.headers.get('content-type') ?? fallbackType[format],
     }
   },
   projectOntology: (

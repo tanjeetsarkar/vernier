@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Annotated, Any
 
@@ -16,6 +17,8 @@ from omni_bi.reports.blueprints import (
     refresh_slot_summaries,
 )
 from omni_bi.reports.diff_engine import apply_locked_suggestion_to_report, compute_report_diff
+from omni_bi.reports.exporters import export_report_docx, export_report_pdf
+from omni_bi.reports.fact_check import build_block_provenance, build_fact_check_appendix
 from omni_bi.reports.models import (
     BlockProvenanceResponse,
     LivingReport,
@@ -33,6 +36,14 @@ from vernier_contracts.reports_v2 import (
 )
 
 router = APIRouter(tags=["reports"])
+
+
+def _export_semaphore(services: ServicesDep) -> asyncio.Semaphore:
+    sem = services.extras.get("export_semaphore")
+    if not isinstance(sem, asyncio.Semaphore):
+        sem = asyncio.Semaphore(services.settings.export_max_concurrency)
+        services.extras["export_semaphore"] = sem
+    return sem
 
 
 def _safe_filename(title: str, version: int, ext: str) -> str:
@@ -336,7 +347,7 @@ async def dismiss_locked_slot_suggestion(
 async def get_block_provenance(
     project_id: str, block_id: str, services: ServicesDep
 ) -> BlockProvenanceResponse:
-    """Return exact SQL, Parquet snapshot IDs, and documents backing one report block."""
+    """Return exact SQL, Silver Parquet snapshots (+ sample rows), documents, and run lineage backing one block."""
     await services.require_project(project_id)
     latest = await services.store.get_latest_report(project_id)
     if latest is None:
@@ -344,56 +355,8 @@ async def get_block_provenance(
     block = next((b for b in latest.blocks if b.block_id == block_id), None)
     if block is None:
         raise HTTPException(404, f"block '{block_id}' not found")
-
-    snapshots: list[dict[str, Any]] = []
-    documents: list[dict[str, Any]] = []
-    for sid in block.source_ids:
-        if sid.startswith("ds_"):
-            ds = await services.store.get_dataset(sid, project_id=project_id)
-            if ds is not None:
-                snapshots.append(
-                    {
-                        "dataset_id": ds.id,
-                        "name": ds.name,
-                        "snapshot_id": ds.active_snapshot_path,
-                        "row_count": ds.row_count,
-                    }
-                )
-        elif sid.startswith("doc_"):
-            doc = await services.store.get_document(sid, project_id=project_id)
-            if doc is not None:
-                documents.append(
-                    {
-                        "doc_id": doc.id,
-                        "title": doc.title,
-                        "source_uri": doc.source_uri,
-                        "excerpt": doc.content_md[:360],
-                    }
-                )
-    sql_queries = [
-        rv.backing_sql for rv in block.rich_viz_specs if rv.backing_sql
-    ]
-    rich_viz_backing = [
-        {
-            "viz_id": rv.viz_id,
-            "viz_type": rv.viz_type,
-            "title": rv.title,
-            "backing_sql": rv.backing_sql,
-            "snapshot_id": rv.snapshot_id,
-            "source_ids": rv.source_ids,
-            "row_count": len(rv.data),
-        }
-        for rv in block.rich_viz_specs
-    ]
-    return BlockProvenanceResponse(
-        block_id=block.block_id,
-        slot_id=block.slot_id,
-        title=block.title,
-        source_ids=block.source_ids,
-        sql_queries=list(dict.fromkeys(sql_queries)),
-        snapshots=snapshots,
-        documents=documents,
-        rich_viz_backing=rich_viz_backing,
+    return await build_block_provenance(
+        services, project_id, latest, block, include_sample_rows=True
     )
 
 
@@ -412,17 +375,79 @@ async def export_project_report(
     )
     if report is None:
         raise HTTPException(404, f"report version {body.version} not found")
-    if body.format == "html":
-        content = export_report_html(report)
-        media_type = "text/html; charset=utf-8"
-        ext = "html"
-    else:
-        content = export_report_markdown(report)
-        media_type = "text/markdown; charset=utf-8"
-        ext = "md"
+
+    appendix = (
+        await build_fact_check_appendix(services, project_id, report)
+        if body.include_fact_check_appendix
+        else None
+    )
+    max_rows = services.settings.export_max_chart_rows
+    timeout_s = services.settings.export_timeout_seconds
+    sem = _export_semaphore(services)
+
+    try:
+        async with sem:
+            if body.format == "pdf":
+                content: bytes | str = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        export_report_pdf,
+                        report,
+                        appendix=appendix,
+                        max_chart_rows=max_rows,
+                    ),
+                    timeout=timeout_s,
+                )
+                media_type = "application/pdf"
+                ext = "pdf"
+            elif body.format == "docx":
+                content = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        export_report_docx,
+                        report,
+                        appendix=appendix,
+                        max_chart_rows=max_rows,
+                    ),
+                    timeout=timeout_s,
+                )
+                media_type = (
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                )
+                ext = "docx"
+            elif body.format == "html":
+                content = export_report_html(
+                    report, appendix=appendix, max_chart_rows=max_rows
+                )
+                media_type = "text/html; charset=utf-8"
+                ext = "html"
+            else:
+                content = export_report_markdown(report, appendix=appendix)
+                media_type = "text/markdown; charset=utf-8"
+                ext = "md"
+    except TimeoutError as exc:
+        raise HTTPException(
+            504, f"report export timed out after {timeout_s:g}s"
+        ) from exc
+
+    await record_audit_event(
+        services.store,
+        action="report.exported",
+        actor_id="viewer",
+        actor_role="viewer",
+        target_type="living_report",
+        target_id=report.report_id,
+        project_id=project_id,
+        details={
+            "format": body.format,
+            "version": report.version,
+            "include_fact_check_appendix": body.include_fact_check_appendix,
+        },
+    )
     filename = _safe_filename(report.title, report.version, ext)
     return Response(
         content=content,
         media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
     )

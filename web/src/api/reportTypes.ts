@@ -111,14 +111,37 @@ export interface ReportVersionDiff {
   created_at: string
 }
 
+export type ReportExportFormat = 'pdf' | 'docx' | 'markdown' | 'html'
+
 export interface BlockProvenanceResponse {
   block_id: string
   slot_id?: string | null
   title: string
   source_ids: string[]
   sql_queries: string[]
-  snapshots: { dataset_id: string; name: string; snapshot_id?: string | null; row_count: number }[]
-  documents: { doc_id: string; title: string; source_uri: string; excerpt: string }[]
+  snapshots: {
+    dataset_id: string
+    name: string
+    snapshot_id?: string | null
+    blob_hash?: string | null
+    row_count: number
+    ingested_at?: string | null
+    columns?: string[]
+    sample_rows?: unknown[][]
+    preview_note?: string | null
+  }[]
+  documents: {
+    doc_id: string
+    title: string
+    source_uri: string
+    archived_url?: string | null
+    ingested_at?: string | null
+    published_at?: string | null
+    content_hash?: string | null
+    page_count?: number | null
+    page_hint?: string | null
+    excerpt: string
+  }[]
   rich_viz_backing: {
     viz_id: string
     viz_type: VizType
@@ -127,6 +150,25 @@ export interface BlockProvenanceResponse {
     snapshot_id?: string | null
     source_ids: string[]
     row_count: number
+  }[]
+  passages?: {
+    citation_index: number
+    source_id: string
+    source_title: string
+    source_uri: string
+    ingested_at?: string | null
+    excerpt: string
+  }[]
+  version_runs?: {
+    run_id: string
+    version?: number | null
+    prompt: string
+    created_at?: string | null
+    rows_analyzed?: number | null
+    total_rows?: number | null
+    sampled?: boolean
+    filters_applied?: string[]
+    uncertainty_flags?: string[]
   }[]
 }
 

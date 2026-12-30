@@ -257,4 +257,26 @@ sleep 2
 "${KUBECTL}" -n "${NAMESPACE}" logs -l app=vernier-harness --tail=50 | grep "settings.reloaded" || \
   echo "WARN settings.reloaded log not seen yet (check Harness logs)"
 
+echo "==> Verifying Phase 4 PDF/DOCX/SVG export stack inside vernier-core (readOnlyRootFilesystem)"
+"${KUBECTL}" -n "${NAMESPACE}" exec -i deploy/vernier-core -- python - <<'PY'
+import cairosvg, docx, weasyprint
+from omni_bi.reports.chart_svg import render_rich_viz_svg, svg_to_png_bytes
+from omni_bi.reports.exporters import render_html_to_pdf_bytes
+from vernier_contracts.reports_v2 import RichVizSpec
+
+spec = RichVizSpec(
+    viz_id="rv_smoke",
+    viz_type="bar",
+    title="Smoke",
+    data=[{"category": "A", "value": 10}, {"category": "B", "value": 25}],
+    source_ids=[],
+)
+svg = render_rich_viz_svg(spec)
+png = svg_to_png_bytes(svg)
+pdf = render_html_to_pdf_bytes(f"<html><body>{svg}</body></html>")
+assert png.startswith(b"\x89PNG"), "invalid PNG"
+assert pdf.startswith(b"%PDF-"), "invalid PDF"
+print(f"PASS Phase 4 export stack ready (png={len(png)}B, pdf={len(pdf)}B)")
+PY
+
 echo "==> kind smoke test complete"

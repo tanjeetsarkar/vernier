@@ -4,6 +4,7 @@ import { useSheet } from '../lib/sheet'
 import { CitedMarkdown } from './CitedMarkdown'
 import { FreshnessStrip } from './FreshnessStrip'
 import { TrustDetails } from './TrustDrawer'
+import { VerifyClaimDrawer } from './VerifyClaimDrawer'
 import { ViewCard } from './ViewCard'
 import { ChartView } from './views/ChartView'
 import { ComparisonMatrixView } from './views/ComparisonMatrixView'
@@ -12,6 +13,7 @@ import { ProsConsCard, type ProsConsEntry } from './views/ProsConsCard'
 import { RichChartRenderer } from './views/RichChartRenderer'
 
 interface Props {
+  projectId?: string
   report: LivingReport | null
   loading: boolean
   highlightedBlockIds: ReadonlySet<string>
@@ -51,6 +53,7 @@ function chartOption(payload: Record<string, unknown>): Record<string, unknown> 
  * - Displays any unembedded active-run ViewSpecs below the report for full desktop/mobile continuity.
  */
 export function ReportCanvas({
+  projectId,
   report,
   loading,
   highlightedBlockIds,
@@ -106,6 +109,18 @@ export function ReportCanvas({
   )
 
   const openVerify = (block: ReportBlock) => {
+    if (projectId) {
+      sheet.open(
+        `Verify "${block.title}"`,
+        <VerifyClaimDrawer
+          projectId={projectId}
+          blockId={block.block_id}
+          blockTitle={block.title}
+          fallbackProvenance={provenance}
+        />,
+      )
+      return
+    }
     if (!provenance) return
     const filtered =
       block.source_ids.length > 0
@@ -313,11 +328,12 @@ export function ReportCanvas({
                   ) : (
                     <span>Sources: {block.source_ids.length}</span>
                   )}
-                  {provenance && (
+                  {(projectId || provenance) && (
                     <>
                       <span>·</span>
                       <button
                         type="button"
+                        data-testid={`verify-block-${block.block_id}`}
                         onClick={() => openVerify(block)}
                         className="font-medium text-brand hover:underline"
                       >

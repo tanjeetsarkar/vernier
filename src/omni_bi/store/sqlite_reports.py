@@ -364,6 +364,24 @@ class ReportsMixin(SQLiteBase):
                 ),
             )
             if diff is not None and diff.block_diffs:
+                diff_id = diff.id
+                diff_summary = diff.summary
+                diff_blocks = list(diff.block_diffs)
+                if not changed and diff.from_version == diff.to_version:
+                    existing_diff_row = conn.execute(
+                        "SELECT id, block_diffs_json FROM report_version_diffs "
+                        "WHERE report_id=? AND from_version=? AND to_version=?",
+                        (diff.report_id, diff.from_version, diff.to_version),
+                    ).fetchone()
+                    if existing_diff_row is not None:
+                        from omni_bi.reports.diff_engine import merge_locked_suggestion_diffs
+
+                        prior_raw = json.loads(existing_diff_row["block_diffs_json"] or "[]")
+                        prior_blocks = [BlockDiff.model_validate(x) for x in prior_raw]
+                        diff_blocks, diff_summary = merge_locked_suggestion_diffs(
+                            prior_blocks, diff_blocks
+                        )
+                        diff_id = str(existing_diff_row["id"])
                 conn.execute(
                     """INSERT INTO report_version_diffs (
                         id, report_id, from_version, to_version, run_id,
@@ -377,14 +395,14 @@ class ReportsMixin(SQLiteBase):
                         block_diffs_json=excluded.block_diffs_json,
                         created_at=excluded.created_at""",
                     (
-                        diff.id,
+                        diff_id,
                         diff.report_id,
                         diff.from_version,
                         diff.to_version,
                         diff.run_id,
                         diff.trigger_reason,
-                        diff.summary,
-                        json.dumps([d.model_dump(mode="json") for d in diff.block_diffs]),
+                        diff_summary,
+                        json.dumps([d.model_dump(mode="json") for d in diff_blocks]),
                         _iso(diff.created_at),
                     ),
                 )
@@ -442,7 +460,11 @@ class ReportsMixin(SQLiteBase):
             updated_blocks: list[BlockDiff] = []
             matched = False
             for blk in diff.block_diffs:
-                if blk.slot_id == slot_id and blk.change_type == "locked_suggestion":
+                if (
+                    blk.slot_id == slot_id
+                    and blk.change_type == "locked_suggestion"
+                    and blk.status == "pending"
+                ):
                     updated_blocks.append(blk.model_copy(update={"status": status}))
                     matched = True
                 else:
