@@ -67,6 +67,8 @@ class DuckdbSqlTool(ToolBase):
         ]
         data = {
             **result.model_dump(),
+            "sql": params.sql,
+            "snapshot_id": referenced[0].active_snapshot_path if referenced else None,
             "datasets": [
                 {"id": d.id, "name": d.name, "blob_hash": d.blob_hash} for d in referenced
             ],

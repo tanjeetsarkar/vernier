@@ -66,6 +66,9 @@ class RunCommitRequest(BaseModel):
     doc_snippets: list[dict[str, Any]] = Field(default_factory=list)
     ontology_triples: list[dict[str, Any]] = Field(default_factory=list)
     update_living_report: bool = True
+    report_reconciliation: dict[str, Any] | None = None
+    rich_viz_specs: list[dict[str, Any]] = Field(default_factory=list)
+    trigger_reason: Literal["user_run", "watch", "batch", "manual_edit"] = "user_run"
 
 
 class RunCommitResponse(BaseModel):
@@ -77,6 +80,8 @@ class RunCommitResponse(BaseModel):
     view_spec_ids: list[str] = Field(default_factory=list)
     unverified_ids: list[str] = Field(default_factory=list)
     report_version: int | None = None
+    blueprint_version: int | None = None
+    diff_id: str | None = None
     ontology_nodes_added: int = 0
     ontology_edges_added: int = 0
 

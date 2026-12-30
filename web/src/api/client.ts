@@ -6,6 +6,7 @@ import type {
 } from './investigationTypes'
 import type { AdaptationRecord, AdaptationStatus, Playbook, SourceTelemetry } from './learningTypes'
 import type {
+  BlockProvenanceResponse,
   CustomPackCreateInput,
   ExtensionsCatalogResponse,
   LivingReport,
@@ -16,6 +17,9 @@ import type {
   PackUpdateInput,
   ProjectSessionState,
   ProjectSessionStatePatch,
+  ReportBlueprint,
+  ReportBlueprintUpdateRequest,
+  ReportVersionDiff,
   ReportVersionSummary,
   ResearchPack,
 } from './reportTypes'
@@ -298,6 +302,34 @@ export const api = {
     ),
   reportVersions: (projectId: string) =>
     request<ReportVersionSummary[]>('GET', `${projectPath(projectId)}/report/versions`),
+  reportBlueprint: (projectId: string) =>
+    request<ReportBlueprint>('GET', `${projectPath(projectId)}/report/blueprint`),
+  updateReportBlueprint: (projectId: string, body: ReportBlueprintUpdateRequest) =>
+    request<ReportBlueprint>('PUT', `${projectPath(projectId)}/report/blueprint`, body),
+  reportDiffs: (projectId: string, limit = 30) =>
+    request<ReportVersionDiff[]>('GET', `${projectPath(projectId)}/report/diffs?limit=${limit}`),
+  reportDiff: (projectId: string, fromVersion?: number, toVersion?: number) => {
+    const params = new URLSearchParams()
+    if (fromVersion !== undefined) params.set('from_version', String(fromVersion))
+    if (toVersion !== undefined) params.set('to_version', String(toVersion))
+    const qs = params.toString()
+    return request<ReportVersionDiff>('GET', `${projectPath(projectId)}/report/diff${qs ? `?${qs}` : ''}`)
+  },
+  applyLockedSuggestion: (projectId: string, diffId: string, slotId: string) =>
+    request<LivingReport>(
+      'POST',
+      `${projectPath(projectId)}/report/diffs/${encodeURIComponent(diffId)}/suggestions/${encodeURIComponent(slotId)}/apply`,
+    ),
+  dismissLockedSuggestion: (projectId: string, diffId: string, slotId: string) =>
+    request<ReportVersionDiff>(
+      'POST',
+      `${projectPath(projectId)}/report/diffs/${encodeURIComponent(diffId)}/suggestions/${encodeURIComponent(slotId)}/dismiss`,
+    ),
+  blockProvenance: (projectId: string, blockId: string) =>
+    request<BlockProvenanceResponse>(
+      'GET',
+      `${projectPath(projectId)}/report/blocks/${encodeURIComponent(blockId)}/provenance`,
+    ),
   exportReport: async (
     projectId: string,
     format: 'markdown' | 'html',

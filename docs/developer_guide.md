@@ -275,6 +275,9 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `omni_bi/reports/models.py` | `BlockKind`, `ReportBlock`, `LivingReport`, `ReportPatch`, `ReportVersionSummary`, `ReportExportRequest`. |
 | `omni_bi/reports/patcher.py` | Pure-Python `apply_report_patches()` (with smart block merging), `export_report_markdown()`, and XSS-safe `export_report_html()`. |
 | `omni_bi/reports/block_matcher.py` | Deterministic `resolve_patch_operation()` preventing duplicate singleton and overlapping-title report blocks. |
+| `omni_bi/reports/blueprints.py` | Canonical `ReportBlueprint` defaults per Research Pack, legacy report backfill, `max_slots`-bounded evolution, and Layer-2 slot summary refresh. |
+| `omni_bi/reports/diff_engine.py` | Structured `ReportVersionDiff` / `BlockDiff` computation (KPI deltas, new sources) and `apply_locked_suggestion_to_report()`. |
+| `omni_bi/reports/reconciler.py` | Two-stage Blueprint reconciler (`reconcile_turn_into_report()`), singleton `kpi_sparkline_grid` dedupe, locked-slot staging, and grounded `preferred_viz_types` derivation. |
 | `omni_bi/reports/synthesizer.py` | Deterministic Turn 1 report builder, follow-up `ReportPatch` generator, and optional LLM JSON patch parser. |
 | `omni_bi/api/routes/investigation.py` | Canvas, evidence, reversible judgement, clip, and job/stream routes. |
 | `omni_bi/api/routes/learning.py` | Adaptation review, source reliability, playbooks, and decision outcomes. |
@@ -327,6 +330,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `vernier_contracts/skills.py` | `PluginManifest`, `SkillSpec`, `SkillVersion`, `SkillCommandSpec`, `SubagentSpec`, `HookSpec`, and reload events. |
 | `vernier_contracts/streams.py` | Canonical Redis Streams, consumer groups, and Pub/Sub channel constants (`plugins:reloaded`, `settings:updated`). |
 | `vernier_contracts/settings_v2.py` | Shared v2.1 `RuntimeLimitsConfig` (`allow_user_model_override`), `SecuritySettingsConfig`, `ModelCatalogItem`, `LlmProviderPublic`, `UserPreferences`, and `SettingsUpdatedEvent`. |
+| `vernier_contracts/reports_v2.py` | Shared v2.1 Phase 3 contracts (`VizType`, `RichVizSpec`, `SectionSlot`, `ReportBlueprint`, `BlueprintEvolutionPatch`, `BlockDiff`, `ReportVersionDiff`, `ReportReconciliationBundle`). |
 | `vernier_harness/__init__.py` | Standalone 7-pillar Harness package version. |
 | `vernier_harness/app.py` | FastAPI `/healthz` + `/readyz` entrypoint owning `HarnessOrchestrator` lifespan. |
 | `vernier_harness/config.py` | Environment and DB-backed runtime config loader (`llm_gateway_mode: core\|direct`) for `vernier-harness`. |
@@ -343,6 +347,7 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `vernier_harness/skills_runtime.py` | Hot-reloading `SkillRegistryCache`, pinned `SKILL.md` frontmatter/resources loader, and hook runner. |
 | `vernier_harness/subagents.py` | Bounded plugin subagent executor (`max_depth=1`) enforcing `PermissionGate` and shared budgets. |
 | `vernier_harness/loop.py` | Pillar 1: Checkpointed state-machine agent loop (`SessionStart`/`Stop` hooks, `PreToolUse`/`PostToolUse`). |
+| `vernier_harness/report_reconciler.py` | Two-stage `BlueprintRouter` + `SectionMerger` emitting `SlotUpdateProposal` and `RichVizSpec` charts honoring slot `preferred_viz_types` (zero `omni_bi` imports). |
 | `vernier_harness/batch_runner.py` | `bulk_research` fan-out consumer for `vernier:jobs:harness:batch` with backoff retries and DLQ. |
 | `vernier_harness/reflector.py` | Pillar 7: Prompt-injection-safe `ReflectorWorker` drafting `origin='learned'`, `status='draft'` `SKILL.md`s. |
 | `vernier_harness/orchestrator.py` | Redis Streams consumer group orchestrator (`XAUTOCLAIM`, DLQ, hot-reload Pub/Sub, batch & Reflector tasks). |
@@ -357,7 +362,9 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `web/src/main.tsx` | React entry; wraps the app in `SheetProvider`. |
 | `web/src/App.tsx` | Workspace-wide settings, header, and project workbench selection. |
 | `web/src/api/reportTypes.ts` | TypeScript mirrors for Living Reports, Domain Ontology, Research Packs, and Extensions Catalog APIs. |
-| `web/src/components/ReportCanvas.tsx` | Editorial 12-column Living Report canvas with `Updated in vN` badges, block Verify/Ask footers, and live view fallback. |
+| `web/src/components/ReportCanvas.tsx` | Editorial 12-column Living Report canvas with `Updated in vN` badges, locked-slot suggestion banners, `RichChartRenderer` integration, block Verify/Ask footers, and live view fallback. |
+| `web/src/components/ReportBlueprintDrawer.tsx` | Outline & Blueprint editor supporting drag/button slot reordering, rename, purpose edit, lock/unlock, merge policy, and pinned `preferred_viz_types` chips. |
+| `web/src/components/ReportDiffView.tsx` | "What Changed & Why" version diff view displaying KPI delta badges, before/after excerpts, new sources, and Apply/Dismiss buttons for locked suggestions. |
 | `web/src/components/views/ProsConsCard.tsx` | Balanced 2-column Strengths vs. Risks/Cons card using semantic ok/danger tokens. |
 | `web/src/components/investigation/OntologyNodeCard.tsx` | Compact 2-line type-coded ontology node card for `@xyflow/react`. |
 | `web/src/components/investigation/OntologyCanvas.tsx` | Focal radial ontology graph (max 25 nodes, filter pills, Cross-Topic links, node inspector + deep-expand trigger). |
@@ -412,6 +419,8 @@ Every module has a docstring stating its single responsibility. `tests/unit/test
 | `web/src/components/TrustDrawer.tsx` | "How was this calculated?": exact SQL with Copy, coverage, filters, cited passages and caveats; `PassageCard`. |
 | `web/src/components/ViewCard.tsx` | `ViewCard` dispatcher for all 9 `ViewSpec.kind`s (with freshness strip, trust drawer, and compact graph/ego summary cards). |
 | `web/src/components/views/ChartView.tsx` | ECharts renderer: 180/300 px height, confined tooltip, a fixed readout bar instead of the tooltip below 640px, legend chips above 6 series. |
+| `web/src/components/views/RichChartRenderer.tsx` | ECharts 6 renderer for all 27 Phase 3 rich visualization types (including lazy-loaded offline GeoJSON maps, confidence intervals, and Inspect Data sheet trigger). |
+| `web/src/lib/richVizOptions.ts` | Pure ECharts option builders and schema/data guards mapping `RichVizSpec` contracts to ECharts options (including lazy `worldMini.json` registration). |
 | `web/src/components/views/TableView.tsx` | TanStack Table renderer: cards + row sheet below 640px, toggle to a sticky-first-column table (≤4 columns plus picker on phones). |
 | `web/src/components/views/KpiStripView.tsx` | KPI strip: value, delta pill, tone and sparkline. |
 | `web/src/components/views/Sparkline.tsx` | Monochrome SVG trend line. |

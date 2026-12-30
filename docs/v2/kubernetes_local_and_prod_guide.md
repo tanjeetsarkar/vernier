@@ -105,6 +105,22 @@ flowchart TB
 ### Fast Path — One Script Does Everything
 
 ```bash
+### Fast Path — Lifecycle Scripts (`kind_up.sh`, `kind_status.sh`, `kind_down.sh`, `kind_smoke_test.sh`)
+```
+
+| Task | Command |
+| :--- | :--- |
+| **Start / build / deploy** (creates `kind` cluster, `ingress-nginx`, secrets, Helm release) | `bash scripts/kind_up.sh` |
+| **Re-deploy after values/chart edits only** | `bash scripts/kind_up.sh --skip-build --no-load` |
+| **Check cluster, pods, `/readyz`, queues, or logs** | `bash scripts/kind_status.sh` *(add `--queues` or `--logs --tail 60`)* |
+| **Pause app safely** (scales Deployments to `0`; keeps DB/Redis/MinIO/PVCs) | `bash scripts/kind_down.sh` *(add `--include-stateful` to pause StatefulSets too)* |
+| **Stop `kind` node container** (frees all CPU/RAM; preserves disk state) | `bash scripts/kind_down.sh --stop-cluster` |
+| **Fast resume** after `--pause` or `--stop-cluster` | `bash scripts/kind_up.sh --resume` |
+| **Uninstall Helm release** (keeps PVCs & Secrets) | `bash scripts/kind_down.sh --uninstall` |
+| **Wipe PVCs / delete cluster** (destructive; asks confirmation unless `--yes`) | `bash scripts/kind_down.sh --wipe-data` / `--delete-cluster` |
+| **Full end-to-end smoke test** (hot-reload, settings reload, model allowlist) | `bash scripts/kind_smoke_test.sh` *(or `kind_up.sh --with-smoke`)* |
+
+```bash
 # Builds 3 images, creates/reuses kind cluster, installs ingress-nginx, loads images,
 # creates split least-privilege secrets, deploys Helm, runs `helm test`, verifies sandbox
 # zero-secret + egress block, verifies zero-restart plugin hot-reload, and checks v2.1
@@ -330,12 +346,13 @@ helm rollback vernier <REVISION> -n vernier --wait
 
 | Goal | Command | Data Kept? |
 | :--- | :--- | :--- |
-| **Pause app temporarily** (free CPU/RAM; restart in seconds) | `kubectl -n vernier scale deploy vernier-core vernier-worker vernier-harness vernier-sandbox --replicas=0` | Yes (all pods come back with `--replicas=1` / `2`) |
+| **Pause app temporarily** (free CPU/RAM; restart in seconds) | `bash scripts/kind_down.sh` *(or `kubectl -n vernier scale deploy vernier-core vernier-worker vernier-harness vernier-sandbox --replicas=0`)* | Yes (resume via `bash scripts/kind_up.sh --resume`) |
+| **Stop entire local `kind` node container** | `bash scripts/kind_down.sh --stop-cluster` | Yes (resume via `bash scripts/kind_up.sh --resume`) |
 | **Restart one service** (after Secret edit or hang) | `kubectl -n vernier rollout restart deploy/vernier-harness` | Yes |
-| **Uninstall Vernier Helm release** (keeps Secrets & PVCs) | `helm uninstall vernier -n vernier` | Yes (PVCs & Secrets persist) |
-| **Wipe database/Redis/MinIO data inside namespace** | `kubectl -n vernier delete pvc --all` | **No — destroys all data** |
-| **Reset a failed first Helm install** | `helm uninstall vernier -n vernier` then re-run `helm upgrade --install` | PVCs persist unless deleted |
-| **Delete entire local `kind` cluster** (reclaim all Docker disk/RAM) | `kind delete cluster --name vernier-local` | **No — wipes local cluster** |
+| **Uninstall Vernier Helm release** (keeps Secrets & PVCs) | `bash scripts/kind_down.sh --uninstall` | Yes (PVCs & Secrets persist) |
+| **Wipe database/Redis/MinIO data inside namespace** | `bash scripts/kind_down.sh --wipe-data` | **No — destroys all data** |
+| **Reset a failed first Helm install** | `bash scripts/kind_down.sh --uninstall` then `bash scripts/kind_up.sh --skip-build` | PVCs persist unless deleted |
+| **Delete entire local `kind` cluster** (reclaim all Docker disk/RAM) | `bash scripts/kind_down.sh --delete-cluster` | **No — wipes local cluster** |
 
 ---
 

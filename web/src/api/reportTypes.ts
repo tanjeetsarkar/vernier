@@ -9,12 +9,136 @@ export type BlockKind =
   | 'narrative_section'
   | 'ontology_snapshot'
 
+export type VizType =
+  | 'line' | 'multi_line' | 'area' | 'stacked_area' | 'step_line'
+  | 'bar' | 'grouped_bar' | 'stacked_bar' | 'horizontal_bar' | 'lollipop' | 'bullet'
+  | 'treemap' | 'sunburst' | 'sankey' | 'waterfall' | 'funnel'
+  | 'scatter' | 'bubble' | 'heatmap' | 'boxplot' | 'histogram'
+  | 'network_graph' | 'geo_choropleth' | 'geo_point_map' | 'timeline_gantt'
+  | 'kpi_sparkline_grid' | 'comparison_matrix'
+
+export const ALL_VIZ_TYPES: readonly VizType[] = [
+  'line', 'multi_line', 'area', 'stacked_area', 'step_line',
+  'bar', 'grouped_bar', 'stacked_bar', 'horizontal_bar', 'lollipop', 'bullet',
+  'treemap', 'sunburst', 'sankey', 'waterfall', 'funnel',
+  'scatter', 'bubble', 'heatmap', 'boxplot', 'histogram',
+  'network_graph', 'geo_choropleth', 'geo_point_map', 'timeline_gantt',
+  'kpi_sparkline_grid', 'comparison_matrix',
+] as const
+
+export interface RichVizSpec {
+  viz_id: string
+  viz_type: VizType
+  title: string
+  subtitle?: string | null
+  data: Record<string, unknown>[]
+  encoding?: Record<string, unknown>
+  options?: Record<string, unknown>
+  backing_sql?: string | null
+  snapshot_id?: string | null
+  source_ids: string[]
+}
+
+export type MergePolicy = 'merge_in_place' | 'append_subpoint' | 'replace'
+export type SlotStatus = 'empty' | 'populated' | 'updated'
+export type DiffChangeType = 'added' | 'updated' | 'removed' | 'locked_suggestion'
+export type SuggestionStatus = 'applied' | 'pending' | 'dismissed'
+export type TriggerReason = 'user_run' | 'watch' | 'batch' | 'manual_edit'
+
+export interface SectionSlot {
+  slot_id: string
+  title: string
+  purpose: string
+  order: number
+  allowed_block_kinds: string[]
+  preferred_viz_types: VizType[]
+  merge_policy: MergePolicy
+  locked: boolean
+  status: SlotStatus
+  summary?: string
+  updated_in_version?: number
+}
+
+export interface ReportBlueprint {
+  report_id: string
+  project_id: string
+  title: string
+  pack_id: string
+  version: number
+  max_slots: number
+  slots: SectionSlot[]
+  evolution_log: Record<string, unknown>[]
+  updated_at: string
+}
+
+export interface ReportBlueprintUpdateRequest {
+  title?: string
+  max_slots?: number
+  slots: SectionSlot[]
+}
+
+export interface KpiDelta {
+  label: string
+  before: unknown
+  after: unknown
+  delta_pct: number | null
+}
+
+export interface BlockDiff {
+  slot_id: string
+  block_id: string
+  title: string
+  change_type: DiffChangeType
+  before_excerpt?: string | null
+  after_excerpt?: string | null
+  kpi_deltas: KpiDelta[]
+  new_source_ids: string[]
+  proposed_payload?: Record<string, unknown> | null
+  proposed_rich_viz?: RichVizSpec[]
+  why_changed: string
+  status: SuggestionStatus
+}
+
+export interface ReportVersionDiff {
+  id: string
+  report_id: string
+  from_version: number
+  to_version: number
+  run_id?: string | null
+  trigger_reason: TriggerReason
+  summary: string
+  block_diffs: BlockDiff[]
+  created_at: string
+}
+
+export interface BlockProvenanceResponse {
+  block_id: string
+  slot_id?: string | null
+  title: string
+  source_ids: string[]
+  sql_queries: string[]
+  snapshots: { dataset_id: string; name: string; snapshot_id?: string | null; row_count: number }[]
+  documents: { doc_id: string; title: string; source_uri: string; excerpt: string }[]
+  rich_viz_backing: {
+    viz_id: string
+    viz_type: VizType
+    title: string
+    backing_sql?: string | null
+    snapshot_id?: string | null
+    source_ids: string[]
+    row_count: number
+  }[]
+}
+
 export interface ReportBlock {
   block_id: string
   kind: BlockKind
   title: string
   order: number
+  slot_id?: string | null
+  locked?: boolean
   payload: Record<string, unknown>
+  rich_viz_specs?: RichVizSpec[]
   source_ids: string[]
   updated_in_version: number
 }

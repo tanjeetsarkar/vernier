@@ -16,7 +16,9 @@ import type { RunSession } from '../lib/useRun'
 import { useStickToBottom } from '../lib/useStickToBottom'
 import { getCachedWorkspace, saveCachedWorkspace } from '../lib/workspaceSession'
 import { OntologyCanvas } from './investigation/OntologyCanvas'
+import { ReportBlueprintDrawer } from './ReportBlueprintDrawer'
 import { ReportCanvas } from './ReportCanvas'
+import { ReportDiffView } from './ReportDiffView'
 import { ModelSelectorPill } from './ModelSelectorPill'
 import { RunCard } from './RunCard'
 import { TrustDetails } from './TrustDrawer'
@@ -192,6 +194,9 @@ export function WorkspaceSplit({
     ids: new Set(),
   })
   const [exportOpen, setExportOpen] = useState(false)
+  const [showDiff, setShowDiff] = useState(false)
+  const [bpRevision, setBpRevision] = useState(0)
+  const [pendingSuggestionSlots, setPendingSuggestionSlots] = useState<Set<string>>(new Set())
   const [ontologyCount, setOntologyCount] = useState<number | null>(null)
   const [packs, setPacks] = useState<ResearchPack[]>([])
   const [dismissedPacks, setDismissedPacks] = useState<Set<string>>(new Set())
@@ -223,7 +228,7 @@ export function WorkspaceSplit({
   const statusPill = current ? liveStatusLabel(current) : null
   const provenance = current?.provenance ?? views.find((v) => v.provenance)?.provenance ?? null
   const reportPatchSeq = `${current?.lastReportPatch?.version ?? 0}:${current?.status ?? ''}`
-  const reportFetchKey = `${projectId}:${keyRevision}:${reportPatchSeq}:${selectedVersion ?? 'latest'}`
+  const reportFetchKey = `${projectId}:${keyRevision}:${bpRevision}:${reportPatchSeq}:${selectedVersion ?? 'latest'}`
   const report =
     reportState?.key === reportFetchKey
       ? reportState.report
@@ -294,15 +299,25 @@ export function WorkspaceSplit({
     }, 150)
   }
 
-  // Load latest LivingReport (or chosen historical snapshot) + versions.
+  // Load latest LivingReport (or chosen historical snapshot) + versions + pending locked suggestions.
   useEffect(() => {
     let live = true
     Promise.all([
       api.projectReport(projectId, selectedVersion).catch(() => null),
       api.reportVersions(projectId).catch(() => [] as ReportVersionSummary[]),
-    ]).then(([rep, vers]) => {
+      api.reportDiffs(projectId, 10).catch(() => []),
+    ]).then(([rep, vers, diffs]) => {
       if (!live) return
       setReportState({ key: reportFetchKey, report: rep, versions: vers })
+      const pending = new Set<string>()
+      for (const d of diffs) {
+        for (const bd of d.block_diffs) {
+          if (bd.change_type === 'locked_suggestion' && bd.status === 'pending') {
+            pending.add(bd.slot_id)
+          }
+        }
+      }
+      setPendingSuggestionSlots(pending)
     })
     return () => {
       live = false
@@ -692,6 +707,40 @@ export function WorkspaceSplit({
           </div>
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5 max-sm:gap-1">
+            {stageMode === 'report' && (
+              <button
+                type="button"
+                data-testid="report-outline-button"
+                onClick={() =>
+                  sheet.open(
+                    'Report Outline & Blueprint',
+                    <ReportBlueprintDrawer
+                      projectId={projectId}
+                      onSaved={() => setBpRevision((n) => n + 1)}
+                      onClose={sheet.close}
+                    />,
+                  )
+                }
+                className="whitespace-nowrap rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1 text-xs font-medium text-ink-muted hover:border-brand hover:text-brand max-sm:px-2"
+              >
+                Outline
+              </button>
+            )}
+            {report && stageMode === 'report' && (
+              <button
+                type="button"
+                data-testid="report-diff-toggle"
+                aria-pressed={showDiff}
+                onClick={() => setShowDiff((d) => !d)}
+                className={`whitespace-nowrap rounded-[var(--radius-control)] border px-2.5 py-1 text-xs font-medium max-sm:px-2 ${
+                  showDiff
+                    ? 'border-brand bg-brand-soft text-brand'
+                    : 'border-border bg-surface text-ink-muted hover:border-brand hover:text-brand'
+                }`}
+              >
+                Changes{pendingSuggestionSlots.size > 0 ? ` · ${pendingSuggestionSlots.size}` : ''}
+              </button>
+            )}
             {versions.length > 0 && stageMode === 'report' && (
               <select
                 aria-label="Report version"
@@ -773,7 +822,14 @@ export function WorkspaceSplit({
           className="min-h-0 flex-1 overflow-y-auto p-4 max-md:p-3 max-md:pb-[calc(7.5rem+env(safe-area-inset-bottom))]"
         >
           <div key={stageMode} className="v-stage-transition">
-            {stageMode === 'report' && (
+            {stageMode === 'report' && showDiff && report ? (
+              <ReportDiffView
+                projectId={projectId}
+                versions={versions}
+                latestVersion={report.version}
+                onSuggestionChanged={() => setBpRevision((n) => n + 1)}
+              />
+            ) : stageMode === 'report' ? (
               <ReportCanvas
                 report={report}
                 loading={reportLoading}
@@ -786,8 +842,10 @@ export function WorkspaceSplit({
                 onAsk={onAsk}
                 onOpenOntology={() => selectStageMode('ontology')}
                 onPinWatch={onOpenActions}
+                pendingSuggestionSlots={pendingSuggestionSlots}
+                onOpenDiff={() => setShowDiff(true)}
               />
-            )}
+            ) : null}
 
             {stageMode === 'ontology' && (
               <div className="h-[calc(100vh-11rem)] min-h-[420px]">

@@ -57,7 +57,12 @@ class HarnessContextManager:
         tier2_max_tokens: int = 500,
         max_context_tokens: int = 12_000,
     ) -> None:
-        self.planner_rules = (planner_rules or DEFAULT_ANALYST_RULES).rstrip()
+        constitution = LAYER_0_CONSTITUTION.rstrip()
+        extra = (planner_rules or "").strip()
+        if extra and extra != constitution:
+            self.planner_rules = f"{constitution}\n\n=== ADDITIONAL WORKSPACE RULES ===\n{extra}"
+        else:
+            self.planner_rules = constitution
         self.tier1_max_tokens = tier1_max_tokens
         self.tier2_max_tokens = tier2_max_tokens
         self.max_context_tokens = max_context_tokens

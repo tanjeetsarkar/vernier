@@ -63,6 +63,7 @@ from omni_bi.reports.models import LivingReport, ReportVersionSummary
 from omni_bi.watch_models import Watch
 from vernier_contracts.batches import BatchJobCounts
 from vernier_contracts.jobs import BatchJob, BatchJobStatus, SubJob, SubJobStatus
+from vernier_contracts.reports_v2 import ReportBlueprint, ReportVersionDiff
 
 
 class SqlSecurityError(ValueError):
@@ -382,6 +383,30 @@ class MetadataStore(Protocol):
     ) -> LivingReport | None: ...
     async def list_report_versions(self, report_id: str) -> list[ReportVersionSummary]: ...
     async def get_report_version(self, report_id: str, version: int) -> LivingReport | None: ...
+    async def get_report_blueprint(self, project_id: str) -> ReportBlueprint | None: ...
+    async def save_report_blueprint(self, blueprint: ReportBlueprint) -> ReportBlueprint: ...
+    async def save_report_with_blueprint_and_diff(
+        self,
+        report: LivingReport,
+        blueprint: ReportBlueprint,
+        diff: ReportVersionDiff | None = None,
+        *,
+        changed_block_ids: list[str] | None = None,
+        patch_summary: list[dict[str, Any]] | None = None,
+        run_id: str | None = None,
+    ) -> LivingReport: ...
+    async def get_report_version_diff(
+        self, report_id: str, from_version: int, to_version: int
+    ) -> ReportVersionDiff | None: ...
+    async def get_report_version_diff_by_id(
+        self, diff_id: str, *, project_id: str
+    ) -> ReportVersionDiff | None: ...
+    async def list_report_version_diffs(
+        self, report_id: str, *, limit: int = 30
+    ) -> list[ReportVersionDiff]: ...
+    async def update_diff_suggestion_status(
+        self, diff_id: str, slot_id: str, status: Literal["applied", "dismissed"]
+    ) -> ReportVersionDiff | None: ...
 
     # Domain ontology & rolling thread memory
     async def upsert_ontology_graph(

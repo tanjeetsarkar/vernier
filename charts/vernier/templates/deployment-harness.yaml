@@ -92,12 +92,14 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secrets.harnessSecretName }}
                   key: INTERNAL_SERVICE_TOKEN
+            {{- if eq .Values.env.llmGatewayMode "direct" }}
             - name: LLM_API_KEY
               valueFrom:
                 secretKeyRef:
                   name: {{ if .Values.secrets.llmApiKey }}{{ include "vernier.fullname" . }}-llm-secret{{ else }}{{ .Values.secrets.harnessSecretName }}{{ end }}
                   key: LLM_API_KEY
                   optional: true
+            {{- end }}
             {{- with .Values.harness.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

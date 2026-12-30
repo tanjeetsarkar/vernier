@@ -454,6 +454,16 @@ def _md_block(block: ReportBlock) -> list[str]:
             lines.append("")
 
     meta_parts: list[str] = [f"v{block.updated_in_version}"]
+    if block.rich_viz_specs:
+        for rv in block.rich_viz_specs:
+            if rv.data:
+                keys = list(rv.data[0].keys())[:8]
+                lines.extend([f"### {rv.title} (`{rv.viz_type}`)", ""])
+                lines.append("| " + " | ".join(keys) + " |")
+                lines.append("| " + " | ".join(":---" for _ in keys) + " |")
+                for row in rv.data[:25]:
+                    lines.append("| " + " | ".join(str(row.get(k, "—")) for k in keys) + " |")
+                lines.append("")
     if block.source_ids:
         meta_parts.append(f"Sources: {', '.join(block.source_ids)}")
     lines.extend([f"_{' · '.join(meta_parts)}_", ""])

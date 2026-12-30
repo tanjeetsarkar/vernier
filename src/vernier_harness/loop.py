@@ -31,7 +31,6 @@ from vernier_harness.llm import (
     HarnessLLMError,
     MockHarnessLLM,
 )
-from vernier_harness.prompts import escape_untrusted_tags, wrap_untrusted_data
 from vernier_harness.memory import (
     MEMORY_UPDATE_TOOL_SCHEMA,
     BoundedMemoryManager,
@@ -40,6 +39,8 @@ from vernier_harness.memory import (
 )
 from vernier_harness.permission import PermissionGate
 from vernier_harness.pg_store import HarnessPgStore, SkillIndexEntry
+from vernier_harness.prompts import escape_untrusted_tags, wrap_untrusted_data
+from vernier_harness.report_reconciler import reconcile_for_commit
 from vernier_harness.skills_runtime import (
     DELEGATE_SUBAGENT_TOOL_SCHEMA,
     LOAD_SKILL_TOOL_SCHEMA,
@@ -104,7 +105,9 @@ def _summarize_call_args(raw_args: dict[str, Any], *, tool_name: str = "") -> li
     return details
 
 
-_UNTRUSTED_TOOLS = frozenset({"doc_search", "web_search", "web_fetch", "duckdb_sql", "Bash", "Read", "Grep", "Glob"})
+_UNTRUSTED_TOOLS = frozenset(
+    {"doc_search", "web_search", "web_fetch", "duckdb_sql", "run_skill_script", "Bash", "Read", "Grep", "Glob"}
+)
 _UNTRUSTED_TEXT_KEYS = frozenset({"snippet", "excerpt", "content", "text", "body", "stdout", "stderr", "title", "output"})
 
 
@@ -338,17 +341,19 @@ class HarnessLoop:
             else min(job.budget.default_timeout_seconds, limits.default_timeout_seconds)
         ) * 1000
 
+        explicit_model = (job.model_id or "").strip() or None
         use_core_gateway = (
             not isinstance(self.llm, MockHarnessLLM)
             and self.settings.llm_provider != "mock"
-            and (self.settings.llm_gateway_mode == "core" or bool(job.model_id))
+            and (self.settings.llm_gateway_mode == "core" or explicit_model is not None)
         )
-        effective_model = (job.model_id or "").strip() or self.llm.model
+        effective_model = explicit_model or self.llm.model
         active_llm: HarnessLLMClient = (
             CoreGatewayHarnessLLM(
                 self.rpc,
                 model=effective_model,
                 fast_model=self.llm.fast_model,
+                explicit_model_override=explicit_model is not None,
             )
             if use_core_gateway
             else self.llm
@@ -458,6 +463,9 @@ class HarnessLoop:
             frozen_mem_dict = {
                 **frozen_mem.to_dict(),
                 "_prefix_sha256": prefix_sha256(messages[0]["content"]),
+                "_blueprint_json": json.dumps(intel.blueprint) if intel.blueprint else "",
+                "_ontology_nodes_json": json.dumps(intel.top_nodes[:25]) if intel.top_nodes else "",
+                "_ontology_edges_json": json.dumps(intel.top_edges[:30]) if intel.top_edges else "",
             }
             observed_ids: set[str] = {str(d["id"]) for d in intel.datasets if d.get("id")}
             observed_urls: set[str] = set(_URL_RE.findall(job.prompt))
@@ -733,6 +741,25 @@ class HarnessLoop:
                     observed_ids=observed_ids,
                     llm=active_llm,
                 )
+                bp_raw = frozen_mem_dict.get("_blueprint_json") or ""
+                nodes_raw = frozen_mem_dict.get("_ontology_nodes_json") or ""
+                edges_raw = frozen_mem_dict.get("_ontology_edges_json") or ""
+                try:
+                    frozen_bp = json.loads(bp_raw) if bp_raw else None
+                    frozen_nodes = json.loads(nodes_raw) if nodes_raw else []
+                    frozen_edges = json.loads(edges_raw) if edges_raw else []
+                except (json.JSONDecodeError, TypeError):
+                    frozen_bp, frozen_nodes, frozen_edges = None, [], []
+                reconcile_bundle = await reconcile_for_commit(
+                    blueprint=frozen_bp if isinstance(frozen_bp, dict) else None,
+                    prompt=job.prompt,
+                    answer=verified.answer,
+                    sql_results=verified.sql_results,
+                    observed_ids=observed_ids,
+                    ontology_nodes=frozen_nodes if isinstance(frozen_nodes, list) else [],
+                    ontology_edges=frozen_edges if isinstance(frozen_edges, list) else [],
+                    llm=active_llm,
+                )
                 await self._step_end(
                     job.run_id,
                     verify_step_id,
@@ -751,6 +778,11 @@ class HarnessLoop:
                             sql_results=verified.sql_results,
                             doc_snippets=verified.doc_snippets,
                             update_living_report=True,
+                            report_reconciliation=(
+                                reconcile_bundle.model_dump(mode="json")
+                                if reconcile_bundle is not None
+                                else None
+                            ),
                         ),
                     )
                 except httpx.TimeoutException:
@@ -1046,6 +1078,7 @@ class HarnessLoop:
                         loaded_skill_ids=loaded_skill_ids,
                         frozen_mem_dict=frozen_mem_dict,
                         gate=gate,
+                        active_llm=active_llm,
                         subagent_map=subagent_map,
                         remaining_steps=max(1, max_steps - steps_used),
                         remaining_tool_calls=max(0, max_tool_calls - tool_calls_used),
@@ -1201,6 +1234,7 @@ class HarnessLoop:
         loaded_skill_ids: list[str],
         frozen_mem_dict: dict[str, str],
         gate: PermissionGate,
+        active_llm: HarnessLLMClient,
         subagent_map: dict[str, tuple[SkillIndexEntry, Any]],
         remaining_steps: int,
         remaining_tool_calls: int,
@@ -1254,7 +1288,7 @@ class HarnessLoop:
                 job=job,
                 depth=self.depth,
                 gate=gate,
-                llm=self.llm,
+                llm=active_llm,
                 pg=self.pg,
                 rpc=self.rpc,
                 remaining_steps=remaining_steps,

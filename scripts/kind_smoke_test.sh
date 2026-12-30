@@ -91,8 +91,7 @@ if ! "${KUBECTL}" -n "${NAMESPACE}" get secret vernier-core-secrets >/dev/null 2
   "${KUBECTL}" -n "${NAMESPACE}" create secret generic vernier-harness-secrets \
     --from-literal=OMNI_DATABASE_URL="${DB_URL}" \
     --from-literal=REDIS_URL="${REDIS_URL}" \
-    --from-literal=INTERNAL_SERVICE_TOKEN="${INTERNAL_SVC_TOKEN}" \
-    --from-literal=LLM_API_KEY="${LLM_API_KEY:-ollama}"
+    --from-literal=INTERNAL_SERVICE_TOKEN="${INTERNAL_SVC_TOKEN}"
 fi
 
 echo "==> Deploying Helm chart (${RELEASE_NAME})"
@@ -106,6 +105,20 @@ helm test "${RELEASE_NAME}" --namespace "${NAMESPACE}" --logs
 
 echo "==> Verifying pod readiness"
 "${KUBECTL}" -n "${NAMESPACE}" get pods,svc,ingress,networkpolicy
+
+echo "==> Verifying vernier-harness holds zero Core/LLM secrets in core gateway mode"
+"${KUBECTL}" -n "${NAMESPACE}" exec -i deploy/vernier-harness -- python - <<'PY'
+import os, sys
+
+mode = os.environ.get("LLM_GATEWAY_MODE", "core")
+forbidden = ["OMNI_BI_MASTER_KEY", "INTERNAL_JWT_SECRET", "S3_ACCESS_KEY", "S3_SECRET_KEY"]
+if mode == "core":
+    forbidden.append("LLM_API_KEY")
+leaked = [k for k in forbidden if os.environ.get(k)]
+if leaked:
+    sys.exit(f"FAIL harness leaked env vars in mode={mode}: {leaked}")
+print(f"PASS harness env contains zero forbidden secrets (LLM_GATEWAY_MODE={mode})")
+PY
 
 echo "==> Verifying vernier-sandbox holds zero secrets and blocks outbound egress"
 "${KUBECTL}" -n "${NAMESPACE}" exec -i deploy/vernier-sandbox -- python - <<'PY'
@@ -233,6 +246,11 @@ try:
 except urllib.error.HTTPError as exc:
     assert exc.code == 403, f"expected 403, got {exc.code}"
     print("PASS disallowed model_id rejected with HTTP 403")
+
+with api_req("GET", "/v1/projects/prj_default/report/blueprint") as resp:
+    bp = json.loads(resp.read())
+assert isinstance(bp.get("slots"), list) and len(bp["slots"]) >= 1, bp
+print(f"PASS /v1/projects/prj_default/report/blueprint returned {len(bp['slots'])} slot(s)")
 PY
 
 sleep 2

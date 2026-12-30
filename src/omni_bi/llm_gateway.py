@@ -42,6 +42,10 @@ class LlmGatewayError(RuntimeError):
     """Raised when the upstream provider fails or returns an invalid completion payload."""
 
 
+class LlmGatewayTimeoutError(LlmGatewayError):
+    """Raised when the upstream provider exceeds `timeout_seconds`."""
+
+
 @dataclass(frozen=True)
 class ResolvedModelTarget:
     provider_id: str
@@ -377,6 +381,31 @@ async def execute_gateway_chat(
         validate_kwargs["resolver"] = resolver
     await asyncio.to_thread(validate_provider_url, target.base_url, **validate_kwargs)
 
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            return await _execute_gateway_chat_inner(
+                target,
+                messages=messages,
+                tools=tools,
+                temperature=temperature,
+                timeout_seconds=timeout_seconds,
+                transport=transport,
+            )
+    except (TimeoutError, httpx.TimeoutException) as exc:
+        raise LlmGatewayTimeoutError(
+            f"LLM provider '{target.provider_id}' ({target.model.model_id}) timed out after {timeout_seconds:g}s"
+        ) from exc
+
+
+async def _execute_gateway_chat_inner(
+    target: ResolvedModelTarget,
+    *,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    temperature: float = 0.2,
+    timeout_seconds: float = 120.0,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> InternalLlmChatResponse:
     if target.kind == "anthropic":
         url = f"{target.base_url}/v1/messages" if not target.base_url.endswith("/v1") else f"{target.base_url}/messages"
         headers = {

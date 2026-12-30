@@ -16,17 +16,17 @@ function fmtTokens(n: number): string {
 
 export function ProjectSettingsSection({ projectId, isAdmin }: Props) {
   const [data, setData] = useState<ProjectSettingsResponse | null>(null)
+  const [loadedProjectId, setLoadedProjectId] = useState<string | null>(null)
   const [activePackId, setActivePackId] = useState('general')
   const [webEnabled, setWebEnabled] = useState(false)
   const [enabledSkills, setEnabledSkills] = useState<string[]>([])
-  const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const loading = loadedProjectId !== projectId
 
   useEffect(() => {
     let live = true
-    setLoading(true)
     api.projectSettings(projectId).then(
       (res) => {
         if (!live) return
@@ -35,12 +35,12 @@ export function ProjectSettingsSection({ projectId, isAdmin }: Props) {
         setWebEnabled(res.web_search_enabled)
         setEnabledSkills(res.enabled_skill_ids)
         setError(null)
-        setLoading(false)
+        setLoadedProjectId(projectId)
       },
       (e: unknown) => {
         if (!live) return
         setError(e instanceof Error ? e.message : String(e))
-        setLoading(false)
+        setLoadedProjectId(projectId)
       },
     )
     return () => {

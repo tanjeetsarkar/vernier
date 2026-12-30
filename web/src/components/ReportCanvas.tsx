@@ -9,6 +9,7 @@ import { ChartView } from './views/ChartView'
 import { ComparisonMatrixView } from './views/ComparisonMatrixView'
 import { KpiStripView } from './views/KpiStripView'
 import { ProsConsCard, type ProsConsEntry } from './views/ProsConsCard'
+import { RichChartRenderer } from './views/RichChartRenderer'
 
 interface Props {
   report: LivingReport | null
@@ -22,6 +23,8 @@ interface Props {
   onAsk: (prompt: string) => void
   onOpenOntology: () => void
   onPinWatch?: () => void
+  pendingSuggestionSlots?: ReadonlySet<string>
+  onOpenDiff?: () => void
 }
 
 function chartOption(payload: Record<string, unknown>): Record<string, unknown> {
@@ -59,6 +62,8 @@ export function ReportCanvas({
   onAsk,
   onOpenOntology,
   onPinWatch,
+  pendingSuggestionSlots,
+  onOpenDiff,
 }: Props) {
   const sheet = useSheet()
 
@@ -238,6 +243,24 @@ export function ReportCanvas({
             >
               <div className="mb-3 flex flex-wrap items-center gap-2">
                 <h3 className="min-w-0 text-sm font-semibold text-ink">{block.title}</h3>
+                {block.locked && (
+                  <span
+                    data-testid="locked-block-badge"
+                    className="rounded-[var(--radius-pill)] border border-accent/40 bg-accent-soft/50 px-2 py-0.5 text-[10px] font-medium text-accent"
+                  >
+                    Locked
+                  </span>
+                )}
+                {pendingSuggestionSlots?.has(block.slot_id ?? block.block_id) && (
+                  <button
+                    type="button"
+                    data-testid="pending-suggestion-banner"
+                    onClick={onOpenDiff}
+                    className="rounded-[var(--radius-pill)] bg-brand-soft px-2 py-0.5 text-[10px] font-medium text-brand hover:underline"
+                  >
+                    Staged suggestion ready →
+                  </button>
+                )}
                 {highlighted && (
                   <button
                     type="button"
@@ -251,7 +274,37 @@ export function ReportCanvas({
                 )}
               </div>
 
-              {renderBody(block)}
+              {(() => {
+                const specs = block.rich_viz_specs ?? []
+                const visibleSpecs =
+                  block.kind === 'kpi_strip'
+                    ? specs.filter((rv) => rv.viz_type !== 'kpi_sparkline_grid')
+                    : block.kind === 'comparison_matrix'
+                      ? specs.filter((rv) => rv.viz_type !== 'comparison_matrix')
+                      : specs
+                if (visibleSpecs.length > 0 && block.kind !== 'chart') {
+                  return (
+                    <div className="space-y-3">
+                      {renderBody(block)}
+                      <div className={`grid grid-cols-1 gap-3 ${visibleSpecs.length > 1 ? 'lg:grid-cols-2' : ''}`}>
+                        {visibleSpecs.map((rv) => (
+                          <RichChartRenderer key={rv.viz_id} spec={rv} />
+                        ))}
+                      </div>
+                    </div>
+                  )
+                }
+                if (block.kind === 'chart' && visibleSpecs.length > 0) {
+                  return (
+                    <div className={`grid grid-cols-1 gap-3 ${visibleSpecs.length > 1 ? 'lg:grid-cols-2' : ''}`}>
+                      {visibleSpecs.map((rv) => (
+                        <RichChartRenderer key={rv.viz_id} spec={rv} />
+                      ))}
+                    </div>
+                  )
+                }
+                return renderBody(block)
+              })()}
 
               <footer className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-[11px] text-ink-subtle">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">

@@ -23,6 +23,7 @@ from omni_bi.harness.context_manager import ContextManager
 from omni_bi.harness.events import EventBus, RunEventBus
 from omni_bi.llm_gateway import (
     LlmGatewayError,
+    LlmGatewayTimeoutError,
     ModelNotAllowedError,
     ProviderNotConfiguredError,
     execute_gateway_chat,
@@ -44,7 +45,11 @@ from omni_bi.plugins.packs import select_pack_for_query
 from omni_bi.plugins.protocols import ToolResult
 from omni_bi.plugins.tools.record_decision import record_decision_source_yield
 from omni_bi.redact import redact_text
-from omni_bi.reports import apply_report_patches, build_followup_patches, build_initial_report
+from omni_bi.reports import (
+    build_default_blueprint,
+    infer_blueprint_from_existing_report,
+    reconcile_turn_into_report,
+)
 from omni_bi.security.audit import AuditAction, record_audit_event
 from omni_bi.security.auth import AuthPrincipal, Role
 from omni_bi.security.principal_jwt import (
@@ -60,6 +65,11 @@ from omni_bi.security.rbac import ROLE_RANK, capabilities_for_role
 from omni_bi.store.base import MetadataStore
 from omni_bi.telemetry_usage import usage_scope
 from vernier_contracts.principal import canonical_args_digest
+from vernier_contracts.reports_v2 import (
+    ReportBlueprint,
+    ReportReconciliationBundle,
+    RichVizSpec,
+)
 from vernier_contracts.rpc import (
     InternalActionRequest,
     InternalApprovalCreateRequest,
@@ -460,85 +470,6 @@ async def commit_run(
             citations.append(cit)
 
     bus = _bus(services)
-    report_version: int | None = None
-    if body.update_living_report:
-        rpt_step_id = new_id("stp")
-        rpt_started = time.monotonic()
-        await bus.publish(
-            run_id,
-            "step_started",
-            {"step_id": rpt_step_id, "kind": "synthesis", "label": "Updating living report"},
-        )
-        rpt_summary = "Living report unchanged"
-        existing_report = await services.store.get_latest_report(principal.project_id)
-        if existing_report is None:
-            report = build_initial_report(
-                project_id=principal.project_id,
-                query=run.prompt,
-                answer=answer,
-                views=persisted_views,
-                sql_results=body.sql_results,
-                doc_snippets=body.doc_snippets,
-                citations=citations,
-                provenance=provenance,
-            )
-            changed = [b.block_id for b in report.blocks]
-            await services.store.save_living_report(
-                report,
-                changed_block_ids=changed,
-                patch_summary=[{"op": "init", "block_count": len(changed)}],
-                run_id=run_id,
-            )
-            report_version = report.version
-            rpt_summary = f"Created report v{report.version} ({len(changed)} block(s))"
-            await bus.publish(
-                run_id,
-                "report_patched",
-                {"version": report.version, "changed_block_ids": changed},
-            )
-        else:
-            patches = build_followup_patches(
-                existing_report,
-                query=run.prompt,
-                answer=answer,
-                views=persisted_views,
-                citations=citations,
-                provenance=provenance,
-            )
-            patch_res = apply_report_patches(existing_report, patches)
-            if patch_res.changed_block_ids:
-                await services.store.save_living_report(
-                    patch_res.report,
-                    changed_block_ids=patch_res.changed_block_ids,
-                    patch_summary=[
-                        {"op": p.op, "block_id": p.block_id} for p in patch_res.applied_patches
-                    ],
-                    run_id=run_id,
-                )
-                report_version = patch_res.report.version
-                rpt_summary = f"Updated report v{patch_res.report.version} ({len(patch_res.changed_block_ids)} block(s))"
-                await bus.publish(
-                    run_id,
-                    "report_patched",
-                    {
-                        "version": patch_res.report.version,
-                        "changed_block_ids": patch_res.changed_block_ids,
-                    },
-                )
-            else:
-                report_version = existing_report.version
-        await bus.publish(
-            run_id,
-            "step_completed",
-            {
-                "step_id": rpt_step_id,
-                "status": "ok",
-                "summary": rpt_summary,
-                "details": [],
-                "duration_ms": int((time.monotonic() - rpt_started) * 1000),
-            },
-        )
-
     nodes_added = 0
     edges_added = 0
     parsed_triples: list[ExtractedTriple] = []
@@ -630,6 +561,114 @@ async def commit_run(
         },
     )
 
+    report_version: int | None = None
+    blueprint_version: int | None = None
+    diff_id: str | None = None
+    if body.update_living_report:
+        rpt_step_id = new_id("stp")
+        rpt_started = time.monotonic()
+        await bus.publish(
+            run_id,
+            "step_started",
+            {"step_id": rpt_step_id, "kind": "synthesis", "label": "Reconciling living brief"},
+        )
+        rpt_summary = "Living brief unchanged"
+        existing_report = await services.store.get_latest_report(principal.project_id)
+        existing_bp = await services.store.get_report_blueprint(principal.project_id)
+        proj_prefs = await services.store.get_runtime_settings(
+            f"project:{principal.project_id}", "preferences"
+        )
+        draft_bp: ReportBlueprint | None = None
+        if isinstance(proj_prefs.get("draft_blueprint"), dict):
+            try:
+                draft_bp = ReportBlueprint.model_validate(proj_prefs["draft_blueprint"])
+            except ValidationError:
+                draft_bp = None
+        active_pack_id = str(
+            proj_prefs.get("active_pack_id")
+            or (existing_report.pack_id if existing_report else "general")
+        )
+        packs = await services.store.list_research_packs()
+        active_pack = next((p for p in packs if p.pack_id == active_pack_id), None)
+        max_slots = services.runtime_config.effective_limits().max_report_slots
+
+        parsed_bundle: ReportReconciliationBundle | None = None
+        if body.report_reconciliation:
+            try:
+                parsed_bundle = ReportReconciliationBundle.model_validate(body.report_reconciliation)
+            except ValidationError:
+                parsed_bundle = None
+        extra_viz: list[RichVizSpec] = []
+        for raw_rv in body.rich_viz_specs:
+            try:
+                extra_viz.append(RichVizSpec.model_validate(raw_rv))
+            except ValidationError:
+                continue
+
+        onto_nodes = await services.store.list_ontology_nodes(principal.project_id)
+        onto_edges = await services.store.list_ontology_edges(principal.project_id) if onto_nodes else []
+        reconciled_report, reconciled_bp, diff, changed = reconcile_turn_into_report(
+            project_id=principal.project_id,
+            existing_report=existing_report,
+            existing_blueprint=existing_bp,
+            draft_blueprint=draft_bp,
+            active_pack=active_pack,
+            max_slots=max_slots,
+            run_id=run_id,
+            query=run.prompt,
+            answer=answer,
+            views=persisted_views,
+            sql_results=body.sql_results,
+            doc_snippets=body.doc_snippets,
+            citations=citations,
+            provenance=provenance,
+            reconciliation=parsed_bundle,
+            extra_rich_viz=extra_viz,
+            verified_source_ids=verified_observed,
+            ontology_nodes=[n.model_dump(mode="json") for n in onto_nodes[:25]],
+            ontology_edges=[e.model_dump(mode="json") for e in onto_edges[:30]],
+            trigger_reason=body.trigger_reason,
+        )
+        await services.store.save_report_with_blueprint_and_diff(
+            reconciled_report,
+            reconciled_bp,
+            diff,
+            changed_block_ids=changed,
+            patch_summary=[
+                {"op": "init" if existing_report is None else "reconcile", "slot_id": d.slot_id, "change_type": d.change_type}
+                for d in diff.block_diffs
+            ],
+            run_id=run_id,
+        )
+        report_version = reconciled_report.version
+        blueprint_version = reconciled_bp.version
+        diff_id = diff.id if diff.block_diffs else None
+        locked_count = sum(1 for d in diff.block_diffs if d.change_type == "locked_suggestion")
+        if changed or locked_count:
+            rpt_summary = diff.summary or f"Updated living brief v{report_version}"
+            await bus.publish(
+                run_id,
+                "report_patched",
+                {
+                    "version": report_version,
+                    "blueprint_version": blueprint_version,
+                    "diff_id": diff_id,
+                    "changed_block_ids": changed,
+                    "locked_suggestion_count": locked_count,
+                },
+            )
+        await bus.publish(
+            run_id,
+            "step_completed",
+            {
+                "step_id": rpt_step_id,
+                "status": "ok",
+                "summary": rpt_summary,
+                "details": [],
+                "duration_ms": int((time.monotonic() - rpt_started) * 1000),
+            },
+        )
+
     await services.store.update_run(
         run_id, status="completed", final_answer=answer, provenance=provenance
     )
@@ -656,6 +695,8 @@ async def commit_run(
         view_spec_ids=[v.id for v in persisted_views],
         unverified_ids=unverified_ids,
         report_version=report_version,
+        blueprint_version=blueprint_version,
+        diff_id=diff_id,
         ontology_nodes_added=nodes_added,
         ontology_edges_added=edges_added,
     )
@@ -700,6 +741,24 @@ async def get_project_intel(
 
     report_outline: dict[str, Any] | None = None
     covered_facets: list[str] = []
+    max_slots = services.runtime_config.effective_limits().max_report_slots
+    bp = await services.store.get_report_blueprint(project_id)
+    if bp is None and isinstance(proj_prefs.get("draft_blueprint"), dict):
+        try:
+            bp = ReportBlueprint.model_validate(proj_prefs["draft_blueprint"])
+        except ValidationError:
+            bp = None
+    if bp is None and report is not None:
+        bp = infer_blueprint_from_existing_report(report, matched_pack, max_slots=max_slots)
+    elif bp is None:
+        bp = build_default_blueprint(
+            matched_pack,
+            report_id=f"pending_{project_id}",
+            project_id=project_id,
+            title=project.name,
+            max_slots=max_slots,
+        )
+
     if report is not None:
         covered_facets = list(report.covered_facets)
         report_outline = {
@@ -709,7 +768,7 @@ async def get_project_intel(
             "pack_id": report.pack_id,
             "version": report.version,
             "blocks": [
-                {"block_id": b.block_id, "kind": str(b.kind), "title": b.title, "order": b.order}
+                {"block_id": b.block_id, "slot_id": b.slot_id, "kind": str(b.kind), "title": b.title, "order": b.order, "locked": b.locked}
                 for b in sorted(report.blocks, key=lambda item: item.order)
             ],
         }
@@ -741,6 +800,7 @@ async def get_project_intel(
             for doc in documents
         ],
         semantic_metrics_md=semantic_md,
+        blueprint=bp.model_dump(mode="json"),
         active_pack=active_pack_dict,
         web_search_enabled=ws.web_search_enabled,
         has_project_intelligence=has_intel,
@@ -801,6 +861,8 @@ async def gateway_llm_chat(
             transport=transport,
             resolver=resolver,
         )
+    except LlmGatewayTimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
     except LlmGatewayError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except Exception as exc:

@@ -48,6 +48,7 @@ class RunManager:
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._user_ids: dict[str, str] = {}
         self._user_roles: dict[str, Role] = {}
+        self._model_ids: dict[str, str | None] = {}
 
     def _is_remote(self) -> bool:
         return self.services.settings.harness_mode == "remote"
@@ -150,6 +151,7 @@ class RunManager:
         actor = user_id or "local"
         self._user_ids[run.id] = actor
         self._user_roles[run.id] = user_role
+        self._model_ids[run.id] = model_id
         if self._is_remote():
             token = sign_principal_token(
                 AuthPrincipal(subject=actor, role=user_role),
@@ -174,14 +176,24 @@ class RunManager:
             )
             await self._enqueue_remote(job)
         else:
-            self._spawn(run.id, user_id=actor)
+            self._spawn(run.id, user_id=actor, model_id=model_id)
         return run
 
     def _spawn(
-        self, run_id: str, approval_id: str | None = None, *, user_id: str = "local"
+        self,
+        run_id: str,
+        approval_id: str | None = None,
+        *,
+        user_id: str = "local",
+        model_id: str | None = None,
     ) -> None:
         task = asyncio.create_task(
-            self.engine.run(run_id, resume_approval_id=approval_id, user_id=user_id),
+            self.engine.run(
+                run_id,
+                resume_approval_id=approval_id,
+                user_id=user_id,
+                model_id=model_id,
+            ),
             name=f"run:{run_id}",
         )
         self._tasks[run_id] = task
@@ -275,6 +287,7 @@ class RunManager:
         resume_user, resume_role = await self._resolve_run_initiator(
             approval.run_id, run.project_id
         )
+        resume_model_id = self._model_ids.get(approval.run_id)
         if self._is_remote():
             token = sign_principal_token(
                 AuthPrincipal(subject=resume_user, role=resume_role),
@@ -292,6 +305,7 @@ class RunManager:
                 user_id=resume_user,
                 prompt=run.prompt,
                 principal_token=token,
+                model_id=resume_model_id,
                 monthly_remaining_tokens=monthly_remaining,
                 resume_approval_id=approval_id,
                 budget=budget,
@@ -299,7 +313,9 @@ class RunManager:
             )
             await self._enqueue_remote(job)
         else:
-            self._spawn(approval.run_id, approval_id, user_id=resume_user)
+            self._spawn(
+                approval.run_id, approval_id, user_id=resume_user, model_id=resume_model_id
+            )
         resolved = await self.store.get_approval(approval_id)
         assert resolved is not None
         if status == "rejected":

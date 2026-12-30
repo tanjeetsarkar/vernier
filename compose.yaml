@@ -164,6 +164,7 @@ services:
       INTERNAL_JWT_SECRET: ""
       S3_ACCESS_KEY: ""
       S3_SECRET_KEY: ""
+      LLM_API_KEY: "${HARNESS_LLM_API_KEY:-}"
     volumes:
       - ./config:/config:ro
     networks:

@@ -223,6 +223,6 @@ class CoreRpcClient:
             "POST",
             "/internal/v1/llm/chat",
             json_body=req.model_dump(mode="json"),
-            timeout_seconds=float((req.timeout_seconds or 120.0) + 15.0),
+            timeout_seconds=float((req.timeout_seconds or 120.0) + 30.0),
         )
         return InternalLlmChatResponse.model_validate(resp.json())

@@ -141,9 +141,28 @@ Every completed run is guaranteed to emit at least one visual (`view_created` be
 The default `Report` view displays a coordinated multi-block editorial dossier built across turns (never overwritten from scratch on follow-ups):
 
 - **Blocks:** `executive_summary`, `kpi_strip`, `comparison_matrix`, `chart`, `pros_cons` (2-column **Strengths** vs. **Risks & Cons**), `narrative_section`, and `ontology_snapshot` (top connected entities with **`Open full Ontology →`**). Any extra run visuals not already inside the report (such as `table`, `graph`, `card_list`, `ego_explorer`, or `anomaly_card`) appear below the report under **Additional Run Visuals**.
-- **Incremental updates & smart merging:** When a follow-up run patches the report from `v1` to `v2`, untouched `v1` blocks stay intact and updated/appended blocks display a brass **`Updated in v2`** badge (auto-clears after 10 seconds or click to dismiss). Singleton blocks (`executive_summary`, `kpi_strip`, `pros_cons`, `comparison_matrix`, `ontology_snapshot`) and sections/charts with overlapping titles update in place instead of duplicating—deduplicating strengths/risks, upserting comparison matrix rows/columns, and unioning citations and source IDs.
+- **Canonical Outline & `ReportBlueprint` (`Outline` button):** Open **`Outline`** in the report toolbar to inspect or edit the report's canonical Table of Contents (`GET`/`PUT /v1/projects/{id}/report/blueprint`). Drag or use **↑/↓** buttons to reorder slots, rename titles, edit purposes, pick a merge policy (`merge_in_place`, `append_subpoint`, `replace`), pin `preferred_viz_types` chips from the 27-chart catalog, or **Lock** a slot so AI runs never overwrite it—staging a reviewable suggestion instead. Saving Outline immediately derives compatible visualizations (e.g., `bullet`/`bar` from KPI metrics or `network_graph` from extracted ontology entities) from existing verified data without duplicating KPI strips.
+- **Incremental updates & smart merging:** When a follow-up run reconciles from `v1` to `v2`, untouched `v1` blocks stay intact and updated slots display a brass **`Updated in v2`** badge (auto-clears after 10 seconds or click to dismiss). Follow-ups route into matching blueprint slots instead of creating duplicate `followup_vN` sections—deduplicating strengths/risks, upserting comparison matrix rows/columns, and unioning citations and source IDs.
+- **What Changed & Why (`Changes` button):** Click **`Changes`** in the report toolbar to compare any two versions (`v0 → v1`, `v1 → v2`, …) with trigger reason (`user_run`, `watch`, `batch`, `manual_edit`), KPI delta badges (`+14.2%`, `-24.6%`), before/after excerpts, newly cited sources, and **Apply suggestion / Dismiss** controls for pending `locked_suggestion` cards.
 - **Version history & export:** Switch between `v1`, `v2`, … using the version selector in the stage header, or click **`Export`** to download the active (or historical) report as **Markdown** (`.md`) or self-contained, escaped **HTML** (`.html`).
-- **Block actions:** Each block footer offers **`Verify`** (opens the Trust Drawer scoped to that block's sources) and **`Ask about this`** (prefills the follow-up box with that section's title).
+- **Block actions:** Each block footer offers **`Verify`** (opens the Trust Drawer scoped to that block's sources) and **`Ask about this`** (prefills the follow-up box with that section's title). Each rich visualization also offers **`Inspect Data`** showing its backing SQL query, Silver Parquet `snapshot_id`, and underlying rows.
+
+![Report Outline and Blueprint Drawer with locked slot and preferred chart chips](images/report-blueprint-drawer.png)
+
+![Living Report displaying diverse ECharts visualizations across blueprint slots](images/report-rich-visuals.png)
+
+![What Changed and Why diff view with KPI deltas and locked suggestion](images/report-diff-view.png)
+
+#### Supported `RichVizSpec` chart catalog (27 types)
+
+| Category | Chart types (`preferred_viz_types`) |
+| :--- | :--- |
+| **Trend & Time** | `line`, `multi_line`, `area`, `stacked_area`, `step_line` |
+| **Comparison** | `bar`, `grouped_bar`, `stacked_bar`, `horizontal_bar`, `lollipop`, `bullet` |
+| **Composition & Flow** | `treemap`, `sunburst`, `sankey`, `waterfall`, `funnel` |
+| **Distribution & Correlation** | `scatter`, `bubble`, `heatmap`, `boxplot`, `histogram` |
+| **Relational & Geo** | `network_graph`, `geo_choropleth`, `geo_point_map`, `timeline_gantt` |
+| **Executive Summary** | `kpi_sparkline_grid`, `comparison_matrix` |
 
 ### Ontology Explorer (`Ontology` tab)
 Click **`Ontology`** in `InsightStage` to explore typed domain entities and directed semantic relationships extracted across turns (without raw document/snippet clutter):

@@ -42,6 +42,10 @@ published work depend on strict factual accuracy and auditability.
      when total slots < max_slots.
    - Prefer rich visual storytelling (charts, KPI strips, comparison matrices) alongside concise
      narrative prose; never dump raw multi-hundred-row tables into narrative blocks.
+   - Even on web/document research runs without SQL datasets, call create_view(kind="chart", ...)
+     with `rich_viz` (e.g., timeline_gantt for dated events, horizontal_bar/lollipop for verified
+     same-unit figures or counts, or comparison_matrix/network_graph) whenever grounded evidence
+     supports it—never fabricate numbers.
 6. BUDGET & STOP DISCIPLINE: Respect your remaining step, tool-call, and token budgets.
    Stop searching once evidence converges; do not run redundant queries.
 7. ACTION SAFETY: Side-effecting actions require explicit human approval and pause the run cleanly."""
