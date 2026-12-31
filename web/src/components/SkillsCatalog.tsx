@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { api } from '../api/client'
 import type { PluginRecord, UnifiedSkillsCatalogResponse } from '../api/skillTypes'
 import type { AuthMe } from '../api/types'
+import { PlaybookBuilderModal } from './PlaybookBuilderModal'
 import { SkillDraftDiff } from './SkillDraftDiff'
 
 const TIER_LABEL: Record<PluginRecord['trust_tier'], string> = {
@@ -29,6 +30,7 @@ export function SkillsCatalog({
   const [busyId, setBusyId] = useState<string | null>(null)
   const [expandedDiff, setExpandedDiff] = useState<string | null>(null)
   const [section, setSection] = useState<'active' | 'drafts'>(initialSection)
+  const [showBuilder, setShowBuilder] = useState(false)
 
   const [sourceSlug, setSourceSlug] = useState('')
   const [sourceRef, setSourceRef] = useState('main')
@@ -153,7 +155,20 @@ export function SkillsCatalog({
         >
           Drafts &amp; Learning ({drafts.length})
         </button>
+        {canInstall && (
+          <button
+            type="button"
+            data-testid="playbook-builder-open"
+            onClick={() => setShowBuilder(true)}
+            className="ml-auto rounded-[var(--radius-control)] bg-brand px-3 py-1 font-medium text-white hover:bg-brand-hover"
+          >
+            + Create Playbook
+          </button>
+        )}
       </div>
+      <p className="text-[11px] text-ink-muted">
+        <em>How should Vernier run a repeatable procedure?</em> Build or import <span className="font-mono">agentskills.io</span> &amp; Claude Code Playbooks — type <span className="font-mono">/</span> in the Ask bar to run any active Playbook.
+      </p>
 
       {error && (
         <p role="alert" className="rounded-[var(--radius-control)] bg-danger-soft px-3 py-2 text-danger">
@@ -376,6 +391,14 @@ export function SkillsCatalog({
             })
           )}
         </div>
+      )}
+      {showBuilder && (
+        <PlaybookBuilderModal
+          projectId={projectId}
+          principal={principal}
+          onCreated={() => void load()}
+          onClose={() => setShowBuilder(false)}
+        />
       )}
     </div>
   )

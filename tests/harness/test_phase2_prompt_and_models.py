@@ -109,7 +109,7 @@ def test_five_layer_prompt_stability_cache_breakpoint_and_pruning() -> None:
     assert "cache_control" not in ant["system"][1]
 
     # Pruning never removes leading system messages or initial user turn
-    bloated = list(msgs1) + [{"role": "assistant", "content": "x" * 2000}, {"role": "tool", "tool_call_id": "t1", "content": "y" * 2000}]
+    bloated = [*list(msgs1), {"role": "assistant", "content": "x" * 2000}, {"role": "tool", "tool_call_id": "t1", "content": "y" * 2000}]
     pruned = ctx.prune_messages(bloated)
     assert pruned[0]["content"] == msgs1[0]["content"]
     assert pruned[1]["content"] == msgs1[1]["content"]

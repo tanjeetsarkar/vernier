@@ -92,10 +92,10 @@ export function ReportCanvas({
         data-testid="report-canvas-empty"
       >
         <p className="text-sm font-medium text-ink">
-          {loading ? 'Loading report…' : (statusPill ?? 'Living report will appear here')}
+          {loading ? 'Loading brief…' : (statusPill ?? 'Living Brief will appear here')}
         </p>
         <p className="mt-1 text-xs text-ink-muted">
-          Completed runs assemble a coordinated multi-block report and patch it incrementally on follow-ups.
+          Completed runs assemble a coordinated multi-block Living Brief and update sections in place on follow-ups.
         </p>
       </div>
     )
@@ -205,7 +205,7 @@ export function ReportCanvas({
                 onClick={onOpenOntology}
                 className="rounded-[var(--radius-control)] border border-border bg-surface-subtle px-3 py-1.5 text-xs font-medium text-brand hover:border-brand"
               >
-                Open full Ontology →
+                Open Connections →
               </button>
             </div>
           </div>

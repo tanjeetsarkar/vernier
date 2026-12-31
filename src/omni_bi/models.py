@@ -497,3 +497,5 @@ class WorkspaceStatus(BaseModel):
     llm_provider: str
     llm_model: str
     mcp_enabled: bool
+    deployment_mode: Literal["hosted", "self_hosted"] = "self_hosted"
+    llm_configured: bool = True

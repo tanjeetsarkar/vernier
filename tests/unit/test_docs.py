@@ -17,12 +17,17 @@ from omni_bi.plugins.registry import PluginRegistry
 from omni_bi.services import Services
 
 ROOT = Path(__file__).resolve().parents[2]
-DOCS = sorted([ROOT / "readme.md", ROOT / "agents.md", *(ROOT / "docs").glob("*.md")])
-SPEC = (ROOT / "docs" / "core_schemas_and_plugins_spec.md").read_text()
+DOCS = sorted([ROOT / "readme.md", ROOT / "agents.md", *(ROOT / "docs").rglob("*.md")])
+USER_GUIDE_PATH = ROOT / "docs" / "guides" / "user_guide.md"
+DEV_GUIDE_PATH = ROOT / "docs" / "guides" / "developer_guide.md"
+CLI_GUIDE_PATH = ROOT / "docs" / "guides" / "cli_guide.md"
+SPEC_PATH = ROOT / "docs" / "architecture" / "core_schemas_and_plugins_spec.md"
+ARCH_PATH = ROOT / "docs" / "architecture" / "architecture.md"
+SPEC = SPEC_PATH.read_text()
 LINK_RE = re.compile(r"\]\(([^)\s]+)\)")
 
 
-@pytest.mark.parametrize("doc", DOCS, ids=lambda p: p.name)
+@pytest.mark.parametrize("doc", DOCS, ids=lambda p: str(p.relative_to(ROOT)))
 def test_relative_links_resolve(doc: Path) -> None:
     broken = [
         target
@@ -30,7 +35,7 @@ def test_relative_links_resolve(doc: Path) -> None:
         if not target.startswith(("http://", "https://", "#", "mailto:"))
         and not (doc.parent / target.split("#")[0]).exists()
     ]
-    assert not broken, f"{doc.name} has broken links: {broken}"
+    assert not broken, f"{doc.relative_to(ROOT)} has broken links: {broken}"
 
 
 def _slugs(doc: Path) -> set[str]:
@@ -40,7 +45,7 @@ def _slugs(doc: Path) -> set[str]:
     return {re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-") for h in headings}
 
 
-@pytest.mark.parametrize("doc", DOCS, ids=lambda p: p.name)
+@pytest.mark.parametrize("doc", DOCS, ids=lambda p: str(p.relative_to(ROOT)))
 def test_section_anchors_resolve(doc: Path) -> None:
     broken = []
     for target in LINK_RE.findall(doc.read_text()):
@@ -50,7 +55,7 @@ def test_section_anchors_resolve(doc: Path) -> None:
         file = doc.parent / path if path else doc
         if file.suffix == ".md" and file.exists() and anchor not in _slugs(file):
             broken.append(target)
-    assert not broken, f"{doc.name} links to missing sections: {broken}"
+    assert not broken, f"{doc.relative_to(ROOT)} links to missing sections: {broken}"
 
 
 def test_every_event_type_is_documented() -> None:
@@ -66,7 +71,7 @@ def test_every_setting_is_in_env_example() -> None:
 
 def test_every_route_is_documented(settings: Settings) -> None:
     app = create_app(settings)
-    docs = SPEC + (ROOT / "docs" / "architecture.md").read_text()
+    docs = SPEC + ARCH_PATH.read_text()
     documented = {
         re.sub(r"\{[^}]+\}", "{}", p) for p in re.findall(r"(/(?:v1/|healthz)[\w/{}-]*)", docs)
     }
@@ -80,19 +85,20 @@ def test_every_route_is_documented(settings: Settings) -> None:
     assert not missing, f"document these routes in core_schemas_and_plugins_spec.md §6.5: {missing}"
 
 
-# --- User and developer guides (docs/user_guide.md, docs/developer_guide.md) ---
+# --- User, CLI, and developer guides ---
 
-USER_GUIDE = (ROOT / "docs" / "user_guide.md").read_text()
-DEV_GUIDE = (ROOT / "docs" / "developer_guide.md").read_text()
-GUIDES = {"user_guide.md": USER_GUIDE, "developer_guide.md": DEV_GUIDE}
+USER_GUIDE = USER_GUIDE_PATH.read_text()
+DEV_GUIDE = DEV_GUIDE_PATH.read_text()
+CLI_GUIDE = CLI_GUIDE_PATH.read_text()
+GUIDES = {"user_guide.md": USER_GUIDE, "developer_guide.md": DEV_GUIDE, "cli_guide.md": CLI_GUIDE}
 IMAGES = ROOT / "docs" / "images"
 SHOTS = (ROOT / "web" / "e2e" / "guide.shots.ts").read_text()
-IMAGE_RE = re.compile(r"!\[[^\]]*\]\(images/([^)\s]+)\)")
+IMAGE_RE = re.compile(r"!\[[^\]]*\]\((?:\.\./)?images/([^)\s]+)\)")
 
 
 def test_user_guide_documents_every_setting() -> None:
     missing = [n.upper() for n in Settings.model_fields if f"`{n.upper()}`" not in USER_GUIDE]
-    assert not missing, f"add these settings to user_guide.md §15: {missing}"
+    assert not missing, f"add these settings to docs/guides/user_guide.md: {missing}"
 
 
 def test_user_guide_documents_every_builtin_plugin(settings: Settings) -> None:
@@ -101,7 +107,7 @@ def test_user_guide_documents_every_builtin_plugin(settings: Settings) -> None:
         for p in PluginRegistry.discover(settings).describe()
         if f"`{p.name}`" not in USER_GUIDE
     ]
-    assert not missing, f"add these plugins to user_guide.md §13: {missing}"
+    assert not missing, f"add these plugins to docs/guides/user_guide.md: {missing}"
 
 
 def test_user_guide_documents_every_cli_command() -> None:
@@ -109,14 +115,27 @@ def test_user_guide_documents_every_cli_command() -> None:
         c.name or (c.callback.__name__ if c.callback else "") for c in cli_app.registered_commands
     ]
     missing = [n for n in names if f"omni-bi {n}" not in USER_GUIDE]
-    assert not missing, f"add these CLI commands to user_guide.md §14: {missing}"
+    assert not missing, f"add these CLI commands to docs/guides/user_guide.md: {missing}"
+
+
+def test_cli_guide_documents_every_ops_subcommand() -> None:
+    groups = {g.name: g.typer_instance for g in cli_app.registered_groups if g.name}
+    missing: list[str] = []
+    for group_name in ("compose", "k8s", "cloud"):
+        sub = groups.get(group_name)
+        assert sub is not None, f"missing CLI group: {group_name}"
+        for cmd in sub.registered_commands:
+            name = cmd.name or (cmd.callback.__name__ if cmd.callback else "")
+            if f"vernier {group_name} {name}" not in CLI_GUIDE:
+                missing.append(f"vernier {group_name} {name}")
+    assert not missing, f"add these ops subcommands to docs/guides/cli_guide.md: {missing}"
 
 
 def test_user_guide_documents_step_vocabulary() -> None:
     missing = [
         v for v in (*get_args(StepKind), *get_args(StepStatus)) if f"`{v}`" not in USER_GUIDE
     ]
-    assert not missing, f"explain these step kinds/statuses in user_guide.md §6: {missing}"
+    assert not missing, f"explain these step kinds/statuses in docs/guides/user_guide.md: {missing}"
 
 
 def test_developer_guide_maps_every_module() -> None:
@@ -131,13 +150,13 @@ def test_developer_guide_maps_every_module() -> None:
         if ".test." not in p.name and "__fixtures__" not in p.parts and not p.name.endswith(".d.ts")
     ]
     missing = sorted(f for f in (*py, *web) if f"`{f}`" not in DEV_GUIDE)
-    assert not missing, f"add these files to developer_guide.md §2: {missing}"
+    assert not missing, f"add these files to docs/guides/developer_guide.md §2: {missing}"
 
 
 def test_developer_guide_documents_every_npm_script() -> None:
     scripts = json.loads((ROOT / "web" / "package.json").read_text())["scripts"]
     missing = [s for s in scripts if f"| `{s}` |" not in DEV_GUIDE]
-    assert not missing, f"add these npm scripts to developer_guide.md §1: {missing}"
+    assert not missing, f"add these npm scripts to docs/guides/developer_guide.md §1: {missing}"
 
 
 def test_guide_screenshots_exist_are_generated_and_used() -> None:

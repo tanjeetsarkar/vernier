@@ -467,6 +467,12 @@ async def test_phase4_provenance_and_exports_md_html_pdf_docx_plus_isolation(
     assert len(export_report_docx(report)) > 1000
     assert ds.id in html_text and doc.id in html_text
 
+    # Audit trail records authenticated principal (not hardcoded "viewer").
+    events = await seeded.store.list_audit_events(limit=50)
+    export_events = [e for e in events if e.action == "report.exported"]
+    assert export_events, "expected report.exported audit events"
+    assert all(e.actor_id != "viewer" and e.actor_role != "viewer" for e in export_events)
+
 
 def test_pdf_ssrf_and_lfi_fetcher_blocked() -> None:
     evil = (

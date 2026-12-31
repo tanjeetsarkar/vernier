@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 
 import { api } from '../api/client'
-import type { Dataset, DocumentSummary, KpiItem, StarterQuestion, StarterState } from '../api/types'
+import type { AuthMe, Dataset, DocumentSummary, KpiItem, StarterQuestion, StarterState, WorkspaceStatus } from '../api/types'
 import { VernierLogo } from './VernierLogo'
 import { ModelSelectorPill } from './ModelSelectorPill'
+import { PlaybookSlashPicker } from './PlaybookSlashPicker'
+import { StarterPackGallery } from './StarterPackGallery'
 import { KpiStripView } from './views/KpiStripView'
 
 const DATA_EXT_RE = /\.(csv|tsv|parquet|json|jsonl|ndjson|xml|rss|atom)$/i
@@ -31,6 +33,10 @@ interface Props {
   onSourcesChanged: () => void
   error?: string | null
   errorStatus?: number | null
+  workspaceStatus?: WorkspaceStatus | null
+  principal?: AuthMe | null
+  onStarterLaunched?: (projectId: string) => void
+  onOpenSettings?: () => void
 }
 
 function looksLikeFeed(url: string): boolean {
@@ -57,6 +63,10 @@ export function AskSurface({
   onSourcesChanged,
   error = null,
   errorStatus = null,
+  workspaceStatus = null,
+  principal = null,
+  onStarterLaunched,
+  onOpenSettings,
 }: Props) {
   const [starters, setStarters] = useState<StarterState | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -191,6 +201,14 @@ export function AskSurface({
             dragging ? 'border-brand ring-2 ring-brand-soft' : 'border-border-strong focus-within:border-brand focus-within:ring-2 focus-within:ring-brand-soft/60'
           }`}
         >
+          <PlaybookSlashPicker
+            projectId={projectId}
+            query={prompt}
+            onSelect={(insert) => {
+              onPromptChange(insert)
+              inputRef.current?.focus()
+            }}
+          />
           <textarea
             ref={inputRef}
             rows={3}
@@ -343,6 +361,14 @@ export function AskSurface({
             )}
           </div>
         )}
+
+        {/* Hosted-first 60-second onboarding gallery */}
+        <StarterPackGallery
+          status={workspaceStatus}
+          principal={principal}
+          onLaunched={onStarterLaunched}
+          onOpenSettings={onOpenSettings}
+        />
       </div>
     </section>
   )

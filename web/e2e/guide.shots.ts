@@ -20,6 +20,8 @@ test('guide screenshots', async ({ page }, info) => {
   await expect(page.getByTestId('ask-surface')).toBeVisible()
   await shot(page, 'workbench-empty.png')
   await shot(page.locator('header').first(), 'workspace-bar.png')
+  await expect(page.getByTestId('starter-pack-gallery')).toBeVisible()
+  await shot(page.getByTestId('starter-pack-gallery'), 'starter-pack-gallery.png')
 
   await page.getByTestId('ask-upload-input').setInputFiles(fixture('sample_sales.csv'))
   await expect(page.getByTestId('ask-ingest-pill')).toContainText('Validated')
@@ -43,18 +45,38 @@ test('guide screenshots', async ({ page }, info) => {
   await page.waitForTimeout(600)
   await shot(page, 'run-completed.png')
 
-  // v1.1 Extensions Catalog slide-over (Admin view)
+  // v1.1 Extensions Catalog slide-over (Admin view) + v2.1 Phase 5 Visual Builders
   await page.getByTestId('extensions-open').click()
   await expect(page.getByTestId('extensions-section-packs')).toBeVisible()
   await shot(page, 'extensions-catalog.png')
+  await page.getByTestId('pack-builder-open').click()
+  await expect(page.getByTestId('pack-builder-modal')).toBeVisible()
+  await page.getByTestId('pack-name-input').fill('Climate & Grid Storage')
+  await page.waitForTimeout(200)
+  await shot(page, 'research-pack-builder.png')
+  await page.getByRole('button', { name: 'Close Research Pack Builder' }).click()
+  await page.getByTestId('extensions-tab-skills').click()
+  await page.getByTestId('playbook-builder-open').click()
+  await expect(page.getByTestId('playbook-builder-modal')).toBeVisible()
+  await page.getByTestId('playbook-name-input').fill('Vendor Duplicate Audit')
+  await page.getByTestId('playbook-desc-input').fill('Detect shared director addresses and single-bid clusters.')
+  await page.getByTestId('playbook-test-button').click()
+  await expect(page.getByTestId('playbook-dryrun-result')).toBeVisible()
+  await page.waitForTimeout(200)
+  await shot(page, 'playbook-builder-modal.png')
+  await page.getByRole('button', { name: 'Close Playbook Builder' }).click()
   await page.getByTestId('sheet-close').click()
 
-  // v1.2 Admin Console sheet (Usage, Budgets, Audit Log, Dual-Model Policy)
+  // v1.2 Admin Console + v2.1 Classified Settings Workspace
   await page.getByTestId('settings-menu-button').click()
   await expect(page.getByTestId('admin-panel-open')).toBeVisible()
   await page.getByTestId('admin-panel-open').click()
   await expect(page.getByTestId('admin-usage-view')).toBeVisible()
   await shot(page, 'admin-panel.png')
+  await page.getByTestId('settings-nav-limits').click()
+  await expect(page.getByTestId('settings-workspace')).toBeVisible()
+  await page.waitForTimeout(200)
+  await shot(page, 'settings-workspace.png')
   await page.getByTestId('nav-tab-workspace').click()
 
   // v1.2 Extensions Catalog read-only Admin lockouts (Analyst view)
@@ -516,6 +538,83 @@ test('guide screenshots', async ({ page }, info) => {
   await expect(page.getByTestId('diff-kpi-deltas')).toBeVisible()
   await page.waitForTimeout(250)
   await shot(page, 'report-diff-view.png')
+
+  // v2.1 Phase 4: Export menu w/ Fact-Check Appendix toggle + Verify Claim Drawer
+  await page.getByTestId('report-diff-toggle').click()
+  await expect(page.getByTestId('report-export-button')).toBeVisible()
+  await page.getByTestId('report-export-button').click()
+  await expect(page.getByTestId('report-export-menu')).toBeVisible()
+  await page.waitForTimeout(150)
+  await shot(page, 'export-menu-appendix.png')
+  await page.getByTestId('report-export-button').click()
+
+  await page.route('**/v1/projects/*/report/blocks/*/provenance', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        block_id: 'kpi_strip',
+        slot_id: 'key_metrics',
+        title: 'Key Metrics',
+        source_ids: ['ds_1', 'doc_1'],
+        sql_queries: ['SELECT region, SUM(revenue)/1000 AS value FROM sample_sales GROUP BY region'],
+        snapshots: [
+          {
+            dataset_id: 'ds_1',
+            name: 'sample_sales',
+            row_count: 180,
+            snapshot_id: 'snap_2026_q3',
+            blob_hash: 'a1b2c3d4e5f60718293a4b5c',
+            columns: ['region', 'month', 'revenue'],
+            sample_rows: [
+              ['Northeast', '2026-07', 420000],
+              ['Northeast', '2026-08', 380000],
+              ['Midwest', '2026-07', 630000],
+            ],
+          },
+        ],
+        documents: [
+          {
+            doc_id: 'doc_1',
+            title: 'Carrier Disruption Notice',
+            ingested_at: '2026-12-29T14:20:00Z',
+            content_hash: '9f8e7d6c5b4a3210',
+            page_count: 3,
+            excerpt: 'Dockworker strike suspended primary Northeast container unloading July 8–August 22.',
+          },
+        ],
+        rich_viz_backing: [
+          {
+            viz_id: 'rv_kpi_bullet',
+            title: 'Regional Revenue vs Target ($k)',
+            viz_type: 'bullet',
+            row_count: 4,
+            snapshot_id: 'snap_2026_q3',
+            backing_sql: 'SELECT region, SUM(revenue)/1000 AS value FROM sample_sales GROUP BY region',
+          },
+        ],
+        passages: [],
+        version_runs: [
+          {
+            run_id: 'run_demo_2',
+            version: 2,
+            prompt: 'Recompute Q3 totals after adding August port-delay dataset.',
+            rows_analyzed: 180,
+            total_rows: 180,
+            sampled: false,
+            uncertainty_flags: [],
+          },
+        ],
+      }),
+    }),
+  )
+  await page.locator('[data-testid="report-canvas"] button[data-testid^="verify-block-"]').first().click()
+  await expect(page.getByTestId('verify-claim-drawer')).toBeVisible()
+  await page.locator('[data-testid="verify-snapshots-section"] details summary').click()
+  await page.waitForTimeout(200)
+  await shot(page, 'verify-claim-drawer.png')
+  await page.getByTestId('sheet-close').click()
+  await page.unroute('**/v1/projects/*/report/blocks/*/provenance')
   await page.getByRole('button', { name: 'Expand analysis rail' }).click()
 
   await page.unroute('**/v1/projects/*/report/blueprint')

@@ -108,7 +108,7 @@ it('renders multi-block LivingReport, Updated in vN badge, and callbacks', () =>
   fireEvent.click(badge)
   expect(onDismiss).toHaveBeenCalledWith('matrix')
 
-  fireEvent.click(screen.getByRole('button', { name: 'Open full Ontology →' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Open Connections →' }))
   expect(onOpenOntology).toHaveBeenCalledOnce()
 
   fireEvent.click(screen.getAllByRole('button', { name: 'Ask about this' })[0])

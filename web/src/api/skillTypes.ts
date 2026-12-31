@@ -102,3 +102,38 @@ export interface UnifiedSkillsCatalogResponse {
   draft_skills: SkillSpec[]
   commands: SkillCommandSpec[]
 }
+
+export interface SkillAuthorRequest {
+  name: string
+  description: string
+  when_to_use?: string
+  instructions?: string[]
+  allowed_tools?: string[]
+  raw_skill_md?: string | null
+  reference_filename?: string | null
+  reference_content?: string | null
+  script_filename?: string | null
+  script_content?: string | null
+  scope?: ScopeKind
+  project_id?: string | null
+  version?: string
+}
+
+export interface SkillAuthorResponse {
+  plugin: PluginRecord
+  skills: SkillSpec[]
+  bundle_uri: string
+  rendered_skill_md: string
+  warnings: string[]
+}
+
+export interface SkillDryRunResponse {
+  ok: boolean
+  slug: string
+  trust_tier: TrustTier
+  estimated_tokens: number
+  errors: string[]
+  warnings: string[]
+  rendered_skill_md: string
+  syntax_checked_in: 'none' | 'ast' | 'sandbox'
+}

@@ -9,6 +9,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from omni_bi.api.deps import ProjectDep, ServicesDep
+from omni_bi.plugins.authoring import (
+    SkillAuthorRequest,
+    SkillAuthorResponse,
+    SkillDryRunRequest,
+    SkillDryRunResponse,
+    build_authored_zip,
+    render_skill_md,
+    run_skill_dry_run,
+)
 from omni_bi.plugins.builtin_skills import research_pack_to_skill
 from omni_bi.plugins.bundle_importer import (
     fetch_remote_bundle,
@@ -36,6 +45,7 @@ from omni_bi.plugins.skill_models import (
     SkillSpec,
     SkillStatus,
 )
+from omni_bi.runtime_settings import load_security_settings
 from omni_bi.security.audit import record_audit_event
 from omni_bi.security.auth import AuthPrincipal, Role, get_current_principal
 from omni_bi.security.rbac import has_role, require_role, resolve_effective_role
@@ -458,6 +468,114 @@ async def list_skill_commands(
         for item in (plugin.manifest.raw_manifest.get("commands_meta") or [])
         if isinstance(item, dict)
     ]
+
+
+@router.post("/skills/dry-run", response_model=SkillDryRunResponse)
+async def dry_run_skill(
+    body: SkillDryRunRequest,
+    services: ServicesDep,
+    principal: Annotated[AuthPrincipal, Depends(require_role("analyst"))],
+) -> SkillDryRunResponse:
+    """Validate Playbook frontmatter, tool names, and Tier B script syntax without persisting."""
+    del principal
+    transport = services.extras.get("sandbox_dry_run_transport")
+    return await run_skill_dry_run(body, services.settings, sandbox_transport=transport)
+
+
+@router.post("/skills/author", response_model=SkillAuthorResponse, status_code=201)
+async def author_skill(
+    body: SkillAuthorRequest,
+    request: Request,
+    services: ServicesDep,
+    principal: Annotated[AuthPrincipal, Depends(require_role("analyst"))],
+) -> SkillAuthorResponse:
+    """Create a compliant `SKILL.md` Playbook bundle from the Visual Playbook Builder."""
+    scope: ScopeKind = body.scope
+    project_id: str | None = body.project_id or "prj_default"
+    effective_role = await resolve_effective_role(request, principal, project_id)
+    if scope == "global" and not has_role(effective_role, "admin"):
+        raise HTTPException(403, "global playbooks require admin role")
+    if scope == "project":
+        await services.require_project(project_id or "prj_default")
+    else:
+        project_id = None
+
+    rendered = render_skill_md(
+        name=body.name,
+        description=body.description,
+        when_to_use=body.when_to_use,
+        instructions=body.instructions,
+        allowed_tools=body.allowed_tools,
+        raw_skill_md=body.raw_skill_md,
+        script_filename=body.script_filename if body.script_content else None,
+        reference_filename=body.reference_filename if body.reference_content else None,
+    )
+    try:
+        slug, archive_bytes = build_authored_zip(
+            name=body.name,
+            version=body.version,
+            skill_md=rendered,
+            reference_filename=body.reference_filename,
+            reference_content=body.reference_content,
+            script_filename=body.script_filename,
+            script_content=body.script_content,
+            description=body.description,
+        )
+        sec = await load_security_settings(services.store, services.settings)
+        parsed = parse_plugin_bundle(
+            archive_bytes,
+            source_type="zip",
+            source_uri=f"authored:{slug}",
+            scope=scope,
+            project_id=project_id,
+            auto_enable=True,
+            allow_auto_activate_tier_a=sec.plugin_allow_auto_activate_tier_a,
+            max_bundle_bytes=services.settings.plugin_max_bundle_bytes,
+            max_extracted_bytes=services.settings.plugin_max_extracted_bytes,
+        )
+    except BundleValidationError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    existing = await services.store.get_plugin(parsed.plugin.plugin_id)
+    if existing is not None and (existing.scope != scope or existing.project_id != project_id):
+        raise HTTPException(
+            409,
+            f"playbook {parsed.plugin.plugin_id!r} already exists in a different scope or project",
+        )
+    bundle_uri = store_plugin_bundle(
+        services.blobs, parsed.plugin.plugin_id, parsed.bundle_sha256, parsed.tarball_bytes
+    )
+    record = merge_version_history(existing, parsed.plugin, principal.subject)
+    if record.status == "active":
+        record = record.model_copy(
+            update={"approved_by": principal.subject, "approved_at": datetime.now(UTC)}
+        )
+    saved = await services.store.upsert_plugin(record, parsed.skills)
+    await record_audit_event(
+        services.store,
+        action="plugin.installed",
+        actor_id=principal.subject,
+        actor_role=effective_role,
+        target_type="plugin",
+        target_id=saved.plugin_id,
+        project_id=saved.project_id,
+        outcome="ok",
+        details={
+            "authored": True,
+            "trust_tier": saved.trust_tier,
+            "status": saved.status,
+            "bundle_sha256": parsed.bundle_sha256,
+        },
+    )
+    if saved.status == "active":
+        await broadcast_plugin_reload(services, saved, "updated" if existing else "activated")
+    return SkillAuthorResponse(
+        plugin=saved,
+        skills=parsed.skills,
+        bundle_uri=bundle_uri,
+        rendered_skill_md=rendered,
+        warnings=parsed.warnings,
+    )
 
 
 @router.get("/skills/{skill_id}", response_model=SkillSpec)

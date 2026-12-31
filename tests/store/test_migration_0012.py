@@ -32,7 +32,7 @@ def test_sqlite_migration_0012_roundtrip(tmp_path: Path, monkeypatch: pytest.Mon
     command.upgrade(cfg, "0011_v2_1_blueprints_settings_and_users")
     con = sqlite3.connect(db_path)
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert DROPPED <= tables
+    assert tables >= DROPPED
     con.close()
 
     command.upgrade(cfg, "head")
@@ -46,7 +46,7 @@ def test_sqlite_migration_0012_roundtrip(tmp_path: Path, monkeypatch: pytest.Mon
     command.downgrade(cfg, "0011_v2_1_blueprints_settings_and_users")
     con = sqlite3.connect(db_path)
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert DROPPED <= tables
+    assert tables >= DROPPED
     ver = con.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0]
     assert ver == "13"
     con.close()
@@ -103,7 +103,7 @@ async def test_postgres_migration_0012_roundtrip(monkeypatch: pytest.MonkeyPatch
                     "SELECT tablename FROM pg_tables WHERE schemaname='public'"
                 )
             }
-            assert DROPPED <= tables
+            assert tables >= DROPPED
         finally:
             await conn.close()
 

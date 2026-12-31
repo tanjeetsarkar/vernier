@@ -737,7 +737,9 @@ def export_report_html(
         _html_block(b, max_chart_rows=max_chart_rows) for b in _reindex(report.blocks)
     )
     appendix_html = render_appendix_html(appendix) if appendix is not None else ""
-    safe_title_css = report.title.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+    safe_title_css = (
+        report.title.replace("\\", "\\\\").replace('"', '\\"').replace("\r", " ").replace("\n", " ")
+    )
     page_css = (
         f"""
   @page {{

@@ -141,8 +141,8 @@ export function DataHub({
     >
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-ink">Data</h1>
-          <p className="text-xs text-ink-muted">Connected datasets, feeds, pipeline health, DLQ quarantine, and trusted metrics.</p>
+          <h1 className="text-xl font-semibold tracking-tight text-ink">Evidence &amp; Data</h1>
+          <p className="text-xs text-ink-muted">Connected datasets, documents, feeds, pipeline health, DLQ quarantine, and trusted metrics.</p>
         </div>
         <div role="tablist" className="inline-flex rounded-[var(--radius-control)] bg-surface-subtle p-0.5">
           <button

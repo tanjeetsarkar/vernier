@@ -1,0 +1,69 @@
+{
+  "pack_id": "competitive_intel",
+  "name": "Competitive & Market Intelligence Brief",
+  "tagline": "Track SaaS pricing evolution, AI add-on packaging, and sentiment shifts.",
+  "description": "Pre-loaded with 60 multi-quarter pricing rows across 5 competitors plus a 4-page Q4 market announcements digest.",
+  "persona": "Market & Strategy Analysts",
+  "default_project_name": "Competitive Pricing Intelligence",
+  "report_title": "2025 SaaS Competitive & Pricing Brief",
+  "report_subject": "Enterprise Analytics SaaS Vendors",
+  "trigger_keywords": [
+    "competitor",
+    "pricing",
+    "saas",
+    "g2",
+    "tier",
+    "sso"
+  ],
+  "default_facets": [
+    "Market Snapshot",
+    "Pricing Positioning",
+    "AI Packaging",
+    "G2 Sentiment",
+    "Strategic Risks"
+  ],
+  "entity_types": [
+    "Vendor",
+    "Tier",
+    "Feature",
+    "Metric",
+    "Risk"
+  ],
+  "relation_types": [
+    "COMPETES_WITH",
+    "BUNDLES",
+    "PRICED_AT",
+    "HAS_RISK"
+  ],
+  "sample_files": [
+    {
+      "alias": "saas_pricing",
+      "filename": "saas_competitor_pricing_q1_q4.csv",
+      "kind": "csv",
+      "title": "SaaS Competitor Pricing Q1\u2013Q4"
+    },
+    {
+      "alias": "q4_announcements",
+      "filename": "q4_market_announcements.pdf",
+      "kind": "pdf",
+      "title": "Q4 Market Announcements (PDF)"
+    }
+  ],
+  "playbooks": [
+    {
+      "slug": "monthly-competitor-refresh",
+      "name": "monthly-competitor-refresh",
+      "description": "Refresh competitor pricing deltas, AI add-on packaging, and sentiment shifts in place."
+    },
+    {
+      "slug": "pricing-positioning-check",
+      "name": "pricing-positioning-check",
+      "description": "Compute 50-seat effective cost including SSO and AI add-ons across tiers."
+    }
+  ],
+  "suggested_prompts": [
+    "Compare total effective cost for a 50-seat team including SSO and AI add-ons across all vendors.",
+    "Which competitors raised prices while their G2 rating dropped? Add a scatter plot.",
+    "Set up a weekly Monitor to watch for pricing page updates and refresh this brief."
+  ]
+}

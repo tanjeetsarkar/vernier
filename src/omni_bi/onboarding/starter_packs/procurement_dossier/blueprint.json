@@ -1,0 +1,83 @@
+{
+  "slots": [
+    {
+      "slot_id": "exec_summary",
+      "title": "Executive Dossier & Key Findings",
+      "purpose": "Top-line investigative summary and headline red flags.",
+      "order": 0,
+      "allowed_block_kinds": [
+        "executive_summary",
+        "narrative_section"
+      ],
+      "preferred_viz_types": [
+        "kpi_sparkline_grid"
+      ],
+      "merge_policy": "merge_in_place",
+      "locked": false,
+      "status": "populated"
+    },
+    {
+      "slot_id": "spend_and_thresholds",
+      "title": "Contract Spend & Threshold Clustering",
+      "purpose": "Award distributions near the $100k competitive threshold and variance charts.",
+      "order": 1,
+      "allowed_block_kinds": [
+        "chart",
+        "kpi_strip"
+      ],
+      "preferred_viz_types": [
+        "histogram",
+        "scatter",
+        "waterfall"
+      ],
+      "merge_policy": "merge_in_place",
+      "locked": false,
+      "status": "populated"
+    },
+    {
+      "slot_id": "entity_network",
+      "title": "Vendor, Director & Officer Connections",
+      "purpose": "Corporate interlock graph linking vendors, directors, addresses, and officers.",
+      "order": 2,
+      "allowed_block_kinds": [
+        "ontology_snapshot",
+        "chart"
+      ],
+      "preferred_viz_types": [
+        "network_graph"
+      ],
+      "merge_policy": "merge_in_place",
+      "locked": false,
+      "status": "populated"
+    },
+    {
+      "slot_id": "flagged_vendors",
+      "title": "Flagged Vendors Evidence Matrix",
+      "purpose": "Side-by-side comparison of flagged suppliers and registry signals.",
+      "order": 3,
+      "allowed_block_kinds": [
+        "comparison_matrix"
+      ],
+      "preferred_viz_types": [
+        "comparison_matrix"
+      ],
+      "merge_policy": "merge_in_place",
+      "locked": false,
+      "status": "populated"
+    },
+    {
+      "slot_id": "fact_check_gaps",
+      "title": "Open Questions & Verification Gaps",
+      "purpose": "Remaining evidentiary gaps, records requests, and unverified links.",
+      "order": 4,
+      "allowed_block_kinds": [
+        "narrative_section",
+        "pros_cons"
+      ],
+      "preferred_viz_types": [],
+      "merge_policy": "append_subpoint",
+      "locked": false,
+      "status": "populated"
+    }
+  ]
+}

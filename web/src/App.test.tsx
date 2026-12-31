@@ -130,14 +130,14 @@ it('exposes strictly 3 primary navigation destinations', async () => {
   const nav = screen.getByTestId('primary-nav')
   expect(within(nav).getAllByRole('button').map((b) => b.textContent)).toEqual([
     'Workspace',
-    'Data',
-    'Actions',
+    'Evidence & Data',
+    'Monitors & Queue',
   ])
   const mobileNav = screen.getByTestId('mobile-nav')
   expect(within(mobileNav).getAllByRole('button').map((b) => b.textContent)).toEqual([
     'Workspace',
-    'Data',
-    'Actions',
+    'Evidence',
+    'Queue',
   ])
 })
 

@@ -49,6 +49,7 @@ playwright = ["playwright>=1.52"]
 
 [project.scripts]
 omni-bi = "omni_bi.cli:app"
+vernier = "omni_bi.cli:app"
 
 [dependency-groups]
 dev = [

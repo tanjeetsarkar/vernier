@@ -17,6 +17,7 @@ import type { RunSession } from '../lib/useRun'
 import { useStickToBottom } from '../lib/useStickToBottom'
 import { getCachedWorkspace, saveCachedWorkspace } from '../lib/workspaceSession'
 import { OntologyCanvas } from './investigation/OntologyCanvas'
+import { PlaybookSlashPicker } from './PlaybookSlashPicker'
 import { ReportBlueprintDrawer } from './ReportBlueprintDrawer'
 import { ReportCanvas } from './ReportCanvas'
 import { ReportDiffView } from './ReportDiffView'
@@ -601,7 +602,15 @@ export function WorkspaceSplit({
         className={`border-t border-border bg-surface p-3 ${dragging ? 'ring-2 ring-inset ring-brand' : ''}`}
       >
         {uploadNote && <p className="mb-1.5 text-[11px] text-brand">{uploadNote}</p>}
-        <div className="flex gap-2">
+        <div className="relative flex gap-2">
+          <PlaybookSlashPicker
+            projectId={projectId}
+            query={thread.prompt}
+            onSelect={(insert) => {
+              thread.setPrompt(insert)
+              inputRef.current?.focus()
+            }}
+          />
           <textarea
             ref={inputRef}
             rows={2}
@@ -723,13 +732,13 @@ export function WorkspaceSplit({
                     active ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
-                  {id === 'report' && 'Report'}
+                  {id === 'report' && 'Living Brief'}
                   {id === 'ontology' && (
                     <span>
-                      Ontology{displayedOntologyCount > 0 ? ` · ${displayedOntologyCount}` : ''}
+                      Connections{displayedOntologyCount > 0 ? ` · ${displayedOntologyCount}` : ''}
                     </span>
                   )}
-                  {id === 'data' && 'Data'}
+                  {id === 'data' && 'Evidence'}
                 </button>
               )
             })}

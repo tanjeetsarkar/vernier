@@ -100,8 +100,8 @@ export function ActionHub({ projectId, sessions, decisionRefreshKey, onChanged }
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-ink">Actions</h1>
-          <p className="text-xs text-ink-muted">Pending approvals, recorded decisions, recurring watches, and connected channels.</p>
+          <h1 className="text-xl font-semibold tracking-tight text-ink">Monitors &amp; Queue</h1>
+          <p className="text-xs text-ink-muted">Review Queue approvals, recorded decisions, scheduled monitors, and connected channels.</p>
         </div>
       </header>
 
@@ -114,7 +114,7 @@ export function ActionHub({ projectId, sessions, decisionRefreshKey, onChanged }
       {/* Pending HITL Approvals */}
       <section className="space-y-2.5">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-subtle">
-          Pending approvals ({totalPending})
+          Review Queue ({totalPending})
         </h2>
         {totalPending === 0 ? (
           <div className="rounded-[var(--radius-card)] border border-dashed border-border-strong bg-surface p-6 text-center text-xs text-ink-muted">
@@ -157,7 +157,7 @@ export function ActionHub({ projectId, sessions, decisionRefreshKey, onChanged }
       <section className="space-y-2.5" data-testid="watches-section">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-subtle">
-            Recurring watches ({watches.length})
+            Monitors ({watches.length})
           </h2>
           {endorsedQueries.length > 0 && (
             <button

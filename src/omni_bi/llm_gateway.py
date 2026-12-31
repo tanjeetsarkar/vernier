@@ -11,8 +11,9 @@ import asyncio
 import json
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import httpx
 
@@ -277,7 +278,8 @@ async def resolve_model_target(
     user_default: str | None = None
     get_user = getattr(store, "get_local_user_by_id", None)
     if callable(get_user) and user_id:
-        user_row = await get_user(user_id)
+        get_user_fn = cast(Callable[[str], Awaitable[dict[str, Any] | None]], get_user)
+        user_row = await get_user_fn(user_id)
         if user_row and user_row.get("default_model_id"):
             user_default = str(user_row["default_model_id"]).strip() or None
 

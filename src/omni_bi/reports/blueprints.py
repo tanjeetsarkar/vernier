@@ -259,47 +259,50 @@ def build_default_blueprint(
 ) -> ReportBlueprint:
     """Create a canonical `ReportBlueprint` initialized from `pack` (capped to `max_slots`)."""
     pack_id = pack.pack_id if pack is not None else "general"
-    template = DEFAULT_PACK_BLUEPRINTS.get(pack_id)
-    if template is not None:
-        slots = [s.model_copy(deep=True) for s in template[:max_slots]]
-    elif pack is not None and pack.default_facets:
-        slots = [
-            _slot(
-                "exec_summary",
-                "Executive Summary",
-                "Top-line synthesis and headline findings across all sources.",
-                0,
-                allowed_block_kinds=("executive_summary",),
-            ),
-            _slot(
-                "key_metrics",
-                "Key Metrics",
-                "Headline quantitative metrics and period-over-period deltas.",
-                1,
-                allowed_block_kinds=("kpi_strip",),
-                preferred_viz_types=("kpi_sparkline_grid",),
-                merge_policy="replace",
-            ),
-        ]
-        seen = {s.slot_id for s in slots}
-        for facet in pack.default_facets:
-            if len(slots) >= max_slots:
-                break
-            sid = slugify_slot_id(facet, f"slot_{len(slots) + 1}")
-            if sid in seen:
-                sid = f"{sid}_{len(slots) + 1}"
-            seen.add(sid)
-            slots.append(
-                _slot(
-                    sid,
-                    facet[:120],
-                    f"Findings, metrics, and evidence covering {facet}.",
-                    len(slots),
-                    allowed_block_kinds=("narrative_section", "chart", "comparison_matrix"),
-                )
-            )
+    if pack is not None and pack.blueprint_slots:
+        slots = [s.model_copy(deep=True) for s in pack.blueprint_slots[:max_slots]]
     else:
-        slots = [s.model_copy(deep=True) for s in DEFAULT_PACK_BLUEPRINTS["general"][:max_slots]]
+        template = DEFAULT_PACK_BLUEPRINTS.get(pack_id)
+        if template is not None:
+            slots = [s.model_copy(deep=True) for s in template[:max_slots]]
+        elif pack is not None and pack.default_facets:
+            slots = [
+                _slot(
+                    "exec_summary",
+                    "Executive Summary",
+                    "Top-line synthesis and headline findings across all sources.",
+                    0,
+                    allowed_block_kinds=("executive_summary",),
+                ),
+                _slot(
+                    "key_metrics",
+                    "Key Metrics",
+                    "Headline quantitative metrics and period-over-period deltas.",
+                    1,
+                    allowed_block_kinds=("kpi_strip",),
+                    preferred_viz_types=("kpi_sparkline_grid",),
+                    merge_policy="replace",
+                ),
+            ]
+            seen = {s.slot_id for s in slots}
+            for facet in pack.default_facets:
+                if len(slots) >= max_slots:
+                    break
+                sid = slugify_slot_id(facet, f"slot_{len(slots) + 1}")
+                if sid in seen:
+                    sid = f"{sid}_{len(slots) + 1}"
+                seen.add(sid)
+                slots.append(
+                    _slot(
+                        sid,
+                        facet[:120],
+                        f"Findings, metrics, and evidence covering {facet}.",
+                        len(slots),
+                        allowed_block_kinds=("narrative_section", "chart", "comparison_matrix"),
+                    )
+                )
+        else:
+            slots = [s.model_copy(deep=True) for s in DEFAULT_PACK_BLUEPRINTS["general"][:max_slots]]
 
     reindexed = [s.model_copy(update={"order": idx}) for idx, s in enumerate(slots)]
     return ReportBlueprint(

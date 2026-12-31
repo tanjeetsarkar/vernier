@@ -43,8 +43,11 @@ import type {
   PluginInstallResponse,
   PluginRecord,
   ScopeKind,
+  SkillAuthorRequest,
+  SkillAuthorResponse,
   SkillCommandSpec,
   SkillDiffResponse,
+  SkillDryRunResponse,
   SkillSpec,
   UnifiedSkillsCatalogResponse,
 } from './skillTypes'
@@ -73,6 +76,8 @@ import type {
   SemanticEntry,
   SemanticEntryInput,
   SourceDigest,
+  StarterPackLaunchResponse,
+  StarterPackSummary,
   StarterState,
   Thread,
   UsageSummary,
@@ -516,6 +521,17 @@ export const api = {
     request<SecuritySettingsConfig>('GET', '/v1/admin/settings/security'),
   updateAdminSecuritySettings: (cfg: SecuritySettingsConfig) =>
     request<SecuritySettingsConfig>('PUT', '/v1/admin/settings/security', cfg),
+  authorSkill: (input: SkillAuthorRequest) =>
+    request<SkillAuthorResponse>('POST', '/v1/skills/author', input),
+  dryRunSkill: (input: Omit<SkillAuthorRequest, 'scope' | 'project_id' | 'version'>) =>
+    request<SkillDryRunResponse>('POST', '/v1/skills/dry-run', input),
+  starterPacks: () => request<StarterPackSummary[]>('GET', '/v1/onboarding/starter-packs'),
+  launchStarterPack: (packId: string, projectName?: string) =>
+    request<StarterPackLaunchResponse>(
+      'POST',
+      `/v1/onboarding/starter-packs/${encodeURIComponent(packId)}/launch`,
+      projectName ? { project_name: projectName } : {},
+    ),
 }
 
 /** Split an SSE byte stream into complete `data:` payloads; returns the unconsumed remainder. */

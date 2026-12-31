@@ -1,0 +1,56 @@
+{
+  "nodes": [
+    {
+      "node_id": "region:east",
+      "label": "East Region",
+      "entity_type": "Region",
+      "summary": "Lowest disbursement efficiency in Transit and Housing.",
+      "source_ids": [
+        "{{ds:regional_budgets}}",
+        "{{doc:policy_review}}"
+      ],
+      "mention_count": 9
+    },
+    {
+      "node_id": "sector:transit",
+      "label": "Transit",
+      "entity_type": "Sector",
+      "summary": "Discrepancy between policy narrative (>78%) and SQL ledger.",
+      "source_ids": [
+        "{{ds:regional_budgets}}",
+        "{{doc:policy_review}}"
+      ],
+      "mention_count": 8
+    },
+    {
+      "node_id": "sector:housing",
+      "label": "Housing",
+      "entity_type": "Sector",
+      "summary": "Flagged for permitting backlog delays.",
+      "source_ids": [
+        "{{doc:policy_review}}"
+      ],
+      "mention_count": 6
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "e_pol_1",
+      "source_node_id": "region:east",
+      "target_node_id": "sector:transit",
+      "relation": "HAS_DISCREPANCY",
+      "evidence_quote": "Permitting backlogs slowed East Transit execution.",
+      "source_id": "{{doc:policy_review}}",
+      "confidence": 0.92
+    },
+    {
+      "edge_id": "e_pol_2",
+      "source_node_id": "region:east",
+      "target_node_id": "sector:housing",
+      "relation": "AFFECTS",
+      "evidence_quote": "Housing and Transit permitting delays in East region.",
+      "source_id": "{{doc:policy_review}}",
+      "confidence": 0.88
+    }
+  ]
+}

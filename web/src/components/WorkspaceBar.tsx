@@ -16,8 +16,8 @@ export type Destination = 'workspace' | 'data' | 'actions' | 'settings'
 
 const DESTINATIONS: { id: Destination; label: string }[] = [
   { id: 'workspace', label: 'Workspace' },
-  { id: 'data', label: 'Data' },
-  { id: 'actions', label: 'Actions' },
+  { id: 'data', label: 'Evidence & Data' },
+  { id: 'actions', label: 'Monitors & Queue' },
 ]
 
 interface Props {
@@ -205,11 +205,11 @@ export function WorkspaceBar({
           {creatingProject ? '…' : '+ New'}
         </button>
 
-        {/* Subtle Extensions plug icon button (keeps strictly 3 tabs in primary-nav) */}
+        {/* Subtle Playbooks & Packs plug icon button (keeps strictly 3 tabs in primary-nav) */}
         <button
           type="button"
-          aria-label="Extensions & Packs"
-          title="Extensions & Packs"
+          aria-label="Playbooks & Packs"
+          title="Playbooks & Packs"
           data-testid="extensions-open"
           onClick={onOpenExtensions}
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-border bg-surface text-ink-muted hover:border-brand hover:bg-surface-subtle hover:text-brand"

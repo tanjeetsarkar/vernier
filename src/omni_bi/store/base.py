@@ -22,8 +22,6 @@ from omni_bi.models import (
     Dataset,
     Decision,
     Document,
-    Edge,
-    Entity,
     EventType,
     ExecutionStatus,
     Run,

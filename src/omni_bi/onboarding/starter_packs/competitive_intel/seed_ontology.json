@@ -1,0 +1,75 @@
+{
+  "nodes": [
+    {
+      "node_id": "vendor:kestrel",
+      "label": "Kestrel",
+      "entity_type": "Vendor",
+      "summary": "Bundled SSO + AI at $42/seat Pro; rising G2 rating.",
+      "source_ids": [
+        "{{ds:saas_pricing}}",
+        "{{doc:q4_announcements}}"
+      ],
+      "mention_count": 8
+    },
+    {
+      "node_id": "vendor:acmecloud",
+      "label": "AcmeCloud",
+      "entity_type": "Vendor",
+      "summary": "Moved SSO to Enterprise; $12 AI add-on.",
+      "source_ids": [
+        "{{doc:q4_announcements}}"
+      ],
+      "mention_count": 7
+    },
+    {
+      "node_id": "vendor:nimbusbi",
+      "label": "NimbusBI",
+      "entity_type": "Vendor",
+      "summary": "Raised Pro +12% while G2 dropped to 4.05.",
+      "source_ids": [
+        "{{ds:saas_pricing}}",
+        "{{doc:q4_announcements}}"
+      ],
+      "mention_count": 7
+    },
+    {
+      "node_id": "vendor:vectorly",
+      "label": "Vectorly",
+      "entity_type": "Vendor",
+      "summary": "Premium tier leader with 4.60 G2 rating.",
+      "source_ids": [
+        "{{ds:saas_pricing}}"
+      ],
+      "mention_count": 6
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "e_comp_1",
+      "source_node_id": "vendor:kestrel",
+      "target_node_id": "vendor:acmecloud",
+      "relation": "COMPETES_WITH",
+      "evidence_quote": "Kestrel bundles SSO/AI vs AcmeCloud add-ons.",
+      "source_id": "{{doc:q4_announcements}}",
+      "confidence": 0.9
+    },
+    {
+      "edge_id": "e_comp_2",
+      "source_node_id": "vendor:kestrel",
+      "target_node_id": "vendor:nimbusbi",
+      "relation": "COMPETES_WITH",
+      "evidence_quote": "Mid-market switching as NimbusBI G2 fell.",
+      "source_id": "{{doc:q4_announcements}}",
+      "confidence": 0.9
+    },
+    {
+      "edge_id": "e_comp_3",
+      "source_node_id": "vendor:vectorly",
+      "target_node_id": "vendor:acmecloud",
+      "relation": "COMPETES_WITH",
+      "evidence_quote": "Competing for enterprise analytics seats.",
+      "source_id": "{{ds:saas_pricing}}",
+      "confidence": 0.85
+    }
+  ]
+}

@@ -356,7 +356,12 @@ def export_decision_html(
         items = "".join(f"<li>{esc(a)}</li>" for a in decision.assumptions)
         assump_html = f'<section class="block"><h2>Assumptions</h2><ul>{items}</ul></section>'
     appendix_html = render_appendix_html(appendix) if appendix is not None else ""
-    safe_title_css = decision.title.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+    safe_title_css = (
+        decision.title.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", " ")
+        .replace("\n", " ")
+    )
     page_css = (
         f'@page {{ size: A4; margin: 18mm 14mm; @top-left {{ content: "{safe_title_css}"; font-size: 8pt; color: #57606a; }} '
         '@bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 8pt; color: #57606a; } } '

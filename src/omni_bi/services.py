@@ -259,6 +259,15 @@ class Services:
 
     async def workspace_status(self) -> WorkspaceStatus:
         ws = await self.store.get_workspace_settings()
+        llm_ok = not isinstance(self.llm, UnconfiguredOpenRouterClient)
+        if not llm_ok:
+            providers = await self.store.list_llm_providers()
+            llm_ok = any(
+                p.get("enabled")
+                and (bool(p.get("encrypted_api_key")) or p.get("kind") == "openai_compat")
+                and any(m.get("tier") != "embedding" for m in (p.get("models") or []))
+                for p in providers
+            )
         return WorkspaceStatus(
             settings=ws,
             web_search_configured=self.search is not None or bool(self.search_providers),
@@ -268,6 +277,8 @@ class Services:
             llm_provider=self.settings.llm_provider,
             llm_model=self.llm.model,
             mcp_enabled=self.settings.mcp_enabled,
+            deployment_mode=self.settings.deployment_mode,
+            llm_configured=llm_ok,
         )
 
     async def ingest(

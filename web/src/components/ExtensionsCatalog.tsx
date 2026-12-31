@@ -7,6 +7,7 @@ import type {
   ResearchPack,
 } from '../api/reportTypes'
 import type { AuthMe } from '../api/types'
+import { PackBuilderModal } from './PackBuilderModal'
 import { SkillsCatalog } from './SkillsCatalog'
 
 const STATUS_DOT: Record<string, string> = {
@@ -47,6 +48,7 @@ export function ExtensionsCatalog({
   )
 
   const [showCustomForm, setShowCustomForm] = useState(false)
+  const [showPackModal, setShowPackModal] = useState(false)
   const [packName, setPackName] = useState('')
   const [packKeywords, setPackKeywords] = useState('')
   const [packFacets, setPackFacets] = useState('Overview, Key Metrics, Alternatives, Pros & Cons')
@@ -176,8 +178,11 @@ export function ExtensionsCatalog({
             tab === 'skills' ? 'bg-brand text-white' : 'border border-border bg-surface text-ink-muted'
           }`}
         >
-          Skills &amp; Plugins
+          Playbooks (Skills)
         </button>
+        <span className="ml-auto self-center rounded-full bg-surface-subtle px-2 py-0.5 text-[10px] text-ink-subtle">
+          agentskills.io · Claude Code
+        </span>
       </div>
       {tab === 'skills' ? (
         <SkillsCatalog projectId={projectId} principal={principal} />
@@ -195,18 +200,28 @@ export function ExtensionsCatalog({
           <div>
             <h3 className="text-sm font-semibold text-ink">Research Packs</h3>
             <p className="text-xs text-ink-muted">
-              Domain blueprints that pick research angles and entity types automatically.
+              <em>What domain am I studying?</em> Sets default Living Brief sections, research angles, and entity types.
             </p>
           </div>
           {canManagePacks ? (
-            <button
-              type="button"
-              data-testid="custom-pack-toggle"
-              onClick={() => setShowCustomForm((v) => !v)}
-              className="rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1 text-xs font-medium text-brand hover:border-brand"
-            >
-              {showCustomForm ? 'Close' : '+ Create Custom Pack'}
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="pack-builder-open"
+                onClick={() => setShowPackModal(true)}
+                className="rounded-[var(--radius-control)] bg-brand px-2.5 py-1 text-xs font-medium text-white hover:bg-brand-hover"
+              >
+                + Visual Pack Builder
+              </button>
+              <button
+                type="button"
+                data-testid="custom-pack-toggle"
+                onClick={() => setShowCustomForm((v) => !v)}
+                className="rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1 text-xs font-medium text-brand hover:border-brand"
+              >
+                {showCustomForm ? 'Close' : 'Quick Create'}
+              </button>
+            </div>
           ) : (
             <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-[11px] font-medium text-ink-subtle">
               Read-only
@@ -511,6 +526,19 @@ export function ExtensionsCatalog({
         </div>
       </section>
         </>
+      )}
+      {showPackModal && (
+        <PackBuilderModal
+          onCreated={(created) => {
+            setCatalog((prev) => {
+              if (!prev) return prev
+              const nextPacks = [...prev.research_packs, created]
+              onPacksChanged?.(nextPacks)
+              return { ...prev, research_packs: nextPacks }
+            })
+          }}
+          onClose={() => setShowPackModal(false)}
+        />
       )}
     </div>
   )

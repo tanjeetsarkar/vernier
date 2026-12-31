@@ -1,0 +1,114 @@
+{
+  "nodes": [
+    {
+      "node_id": "vendor:apex",
+      "label": "Apex Civic Works",
+      "entity_type": "Vendor",
+      "summary": "Flagged supplier incorporated 2023-08-14; Suite 3B.",
+      "source_ids": [
+        "{{ds:municipal_contracts}}",
+        "{{doc:corporate_registry}}"
+      ],
+      "mention_count": 12
+    },
+    {
+      "node_id": "vendor:northstar",
+      "label": "Northstar Supply",
+      "entity_type": "Vendor",
+      "summary": "Shares Suite 3B and director Elena Morales with Apex.",
+      "source_ids": [
+        "{{ds:municipal_contracts}}",
+        "{{doc:corporate_registry}}"
+      ],
+      "mention_count": 11
+    },
+    {
+      "node_id": "vendor:meridian",
+      "label": "Meridian Build LLC",
+      "entity_type": "Vendor",
+      "summary": "Shares director David Chen and Suite 3C address.",
+      "source_ids": [
+        "{{ds:municipal_contracts}}",
+        "{{doc:corporate_registry}}"
+      ],
+      "mention_count": 10
+    },
+    {
+      "node_id": "director:morales",
+      "label": "Elena Morales",
+      "entity_type": "Director",
+      "summary": "Listed director on Apex and Northstar filings.",
+      "source_ids": [
+        "{{doc:corporate_registry}}"
+      ],
+      "mention_count": 4
+    },
+    {
+      "node_id": "director:chen",
+      "label": "David Chen",
+      "entity_type": "Director",
+      "summary": "Listed director on Apex and Meridian filings.",
+      "source_ids": [
+        "{{doc:corporate_registry}}"
+      ],
+      "mention_count": 4
+    },
+    {
+      "node_id": "officer:204",
+      "label": "OFF-204",
+      "entity_type": "Officer",
+      "summary": "Approving officer on majority of single-bid awards < $100k.",
+      "source_ids": [
+        "{{ds:municipal_contracts}}"
+      ],
+      "mention_count": 18
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "e_proc_1",
+      "source_node_id": "vendor:apex",
+      "target_node_id": "director:morales",
+      "relation": "DIRECTED_BY",
+      "evidence_quote": "Apex Civic Works \u2014 Elena Morales, David Chen",
+      "source_id": "{{doc:corporate_registry}}",
+      "confidence": 0.95
+    },
+    {
+      "edge_id": "e_proc_2",
+      "source_node_id": "vendor:northstar",
+      "target_node_id": "director:morales",
+      "relation": "DIRECTED_BY",
+      "evidence_quote": "Northstar Supply \u2014 Elena Morales, Priya Nair",
+      "source_id": "{{doc:corporate_registry}}",
+      "confidence": 0.95
+    },
+    {
+      "edge_id": "e_proc_3",
+      "source_node_id": "vendor:apex",
+      "target_node_id": "director:chen",
+      "relation": "DIRECTED_BY",
+      "evidence_quote": "Apex Civic Works \u2014 Elena Morales, David Chen",
+      "source_id": "{{doc:corporate_registry}}",
+      "confidence": 0.95
+    },
+    {
+      "edge_id": "e_proc_4",
+      "source_node_id": "vendor:meridian",
+      "target_node_id": "director:chen",
+      "relation": "DIRECTED_BY",
+      "evidence_quote": "Meridian Build LLC \u2014 David Chen, Marcus Webb",
+      "source_id": "{{doc:corporate_registry}}",
+      "confidence": 0.95
+    },
+    {
+      "edge_id": "e_proc_5",
+      "source_node_id": "officer:204",
+      "target_node_id": "vendor:apex",
+      "relation": "APPROVED_BY",
+      "evidence_quote": "Repeated single-bid approvals below $100k threshold.",
+      "source_id": "{{ds:municipal_contracts}}",
+      "confidence": 0.9
+    }
+  ]
+}

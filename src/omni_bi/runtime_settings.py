@@ -45,9 +45,11 @@ async def ensure_default_providers(store: Any, settings: Any) -> list[str]:
     upsert_fn = getattr(store, "upsert_llm_provider", None)
     if not (callable(list_fn) and callable(get_fn) and callable(upsert_fn)):
         return []
+    get_provider = cast(Callable[[str], Awaitable[dict[str, Any] | None]], get_fn)
+    upsert_provider = cast(Callable[[dict[str, Any]], Awaitable[dict[str, Any]]], upsert_fn)
     seeded: list[str] = []
-    if await get_fn(DEFAULT_OPENROUTER_PROVIDER_ID) is None:
-        await upsert_fn(
+    if await get_provider(DEFAULT_OPENROUTER_PROVIDER_ID) is None:
+        await upsert_provider(
             {
                 "provider_id": DEFAULT_OPENROUTER_PROVIDER_ID,
                 "display_name": "OpenRouter",
@@ -71,7 +73,7 @@ async def ensure_default_providers(store: Any, settings: Any) -> list[str]:
             }
         )
         seeded.append(DEFAULT_OPENROUTER_PROVIDER_ID)
-    if await get_fn(DEFAULT_OLLAMA_EMBED_PROVIDER_ID) is None:
+    if await get_provider(DEFAULT_OLLAMA_EMBED_PROVIDER_ID) is None:
         embed_url = (
             str(getattr(settings, "embedding_base_url", None) or "").strip()
             or "http://localhost:11434/v1"
@@ -80,7 +82,7 @@ async def ensure_default_providers(store: Any, settings: Any) -> list[str]:
             str(getattr(settings, "embedding_model", None) or "").strip()
             or DEFAULT_OLLAMA_EMBED_MODEL_ID
         )
-        await upsert_fn(
+        await upsert_provider(
             {
                 "provider_id": DEFAULT_OLLAMA_EMBED_PROVIDER_ID,
                 "display_name": "Local Ollama (Embeddings)",

@@ -27,12 +27,13 @@ from omni_bi.reports.models import (
 )
 from omni_bi.reports.patcher import export_report_html, export_report_markdown
 from omni_bi.security.audit import record_audit_event
-from omni_bi.security.auth import AuthPrincipal
+from omni_bi.security.auth import AuthPrincipal, get_current_principal
 from omni_bi.security.rbac import require_role
 from vernier_contracts.reports_v2 import (
     ReportBlueprint,
     ReportBlueprintUpdateRequest,
     ReportVersionDiff,
+    SectionSlot,
 )
 
 router = APIRouter(tags=["reports"])
@@ -57,7 +58,16 @@ async def _active_pack_for_project(
     prefs = await services.store.get_runtime_settings(f"project:{project_id}", "preferences")
     pack_id = str(prefs.get("active_pack_id") or fallback_pack_id)
     packs = await services.store.list_research_packs()
-    return next((p for p in packs if p.pack_id == pack_id), None)
+    pack = next((p for p in packs if p.pack_id == pack_id), None)
+    if pack is None:
+        return None
+    bp_map = await services.store.get_runtime_settings("global", "pack_blueprints")
+    raw_slots = bp_map.get(pack.pack_id)
+    if isinstance(raw_slots, list) and raw_slots:
+        return pack.model_copy(
+            update={"blueprint_slots": [SectionSlot.model_validate(s) for s in raw_slots if isinstance(s, dict)]}
+        )
+    return pack
 
 
 async def _load_or_init_blueprint(services: ServicesDep, project_id: str) -> tuple[ReportBlueprint, LivingReport | None]:
@@ -362,7 +372,10 @@ async def get_block_provenance(
 
 @router.post("/projects/{project_id}/report/export")
 async def export_project_report(
-    project_id: str, body: ReportExportRequest, services: ServicesDep
+    project_id: str,
+    body: ReportExportRequest,
+    services: ServicesDep,
+    principal: Annotated[AuthPrincipal, Depends(get_current_principal)],
 ) -> Response:
     await services.require_project(project_id)
     latest = await services.store.get_latest_report(project_id)
@@ -431,8 +444,8 @@ async def export_project_report(
     await record_audit_event(
         services.store,
         action="report.exported",
-        actor_id="viewer",
-        actor_role="viewer",
+        actor_id=principal.subject,
+        actor_role=principal.role,
         target_type="living_report",
         target_id=report.report_id,
         project_id=project_id,

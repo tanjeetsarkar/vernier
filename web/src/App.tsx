@@ -59,6 +59,9 @@ interface SessionProps {
   extensionsRequest: { projectId: string; seq: number } | null
   onOpenExtensions: () => void
   principal: AuthMe | null
+  workspaceStatus?: WorkspaceStatus | null
+  onStarterLaunched?: (projectId: string) => void
+  onOpenSettings?: () => void
 }
 
 /** Visited projects keep their thread, hydrated session state, and SSE subscriptions mounted. */
@@ -76,6 +79,9 @@ function ProjectSession({
   extensionsRequest,
   onOpenExtensions,
   principal,
+  workspaceStatus = null,
+  onStarterLaunched,
+  onOpenSettings,
 }: SessionProps) {
   const [sources, setSources] = useState<{ datasets: Dataset[]; documents: DocumentSummary[] }>({
     datasets: [],
@@ -209,7 +215,7 @@ function ProjectSession({
     if (!active || !extensionsRequest || extensionsRequest === handledExtensions.current) return
     handledExtensions.current = extensionsRequest
     open(
-      'Extensions & Skills Catalog',
+      'Playbooks & Packs',
       <ExtensionsCatalog principal={principal} projectId={projectId} />,
     )
   }, [active, extensionsRequest, open, principal, projectId])
@@ -345,6 +351,10 @@ function ProjectSession({
               onSourcesChanged={onSourcesChanged}
               error={thread.error}
               errorStatus={thread.errorStatus}
+              workspaceStatus={workspaceStatus}
+              principal={principal}
+              onStarterLaunched={onStarterLaunched}
+              onOpenSettings={onOpenSettings}
             />
           )}
 
@@ -555,6 +565,17 @@ export default function App() {
             setExtensionsRequest((prev) => ({ projectId: projects.id, seq: (prev?.seq ?? 0) + 1 }))
           }
           principal={principal}
+          workspaceStatus={status}
+          onStarterLaunched={(newPid) => {
+            void projects.refresh()
+            projects.select(newPid)
+            setDestination('workspace')
+          }}
+          onOpenSettings={() => {
+            setSettingsSection('providers')
+            setSettingsKey((n) => n + 1)
+            setDestination('settings')
+          }}
         />
       ))}
     </div>

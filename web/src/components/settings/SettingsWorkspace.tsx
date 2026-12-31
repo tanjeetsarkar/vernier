@@ -42,7 +42,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'providers', label: 'Models & Providers', minRole: 'admin' },
   { id: 'limits', label: 'Limits & Budgets', minRole: 'admin' },
   { id: 'users', label: 'Users & Quotas', minRole: 'admin' },
-  { id: 'security', label: 'Security & Skills', minRole: 'admin' },
+  { id: 'security', label: 'Security, Playbooks & Audit', minRole: 'admin' },
   { id: 'usage', label: 'Usage & Audit Log', minRole: 'admin' },
 ]
 
@@ -76,22 +76,29 @@ export function SettingsWorkspace({
         <div className="mb-1 hidden px-2 text-[11px] font-semibold tracking-wide text-ink-subtle uppercase md:block">
           Settings
         </div>
-        {visibleItems.map((item) => {
+        {visibleItems.map((item, idx) => {
           const active = activeSection === item.id
+          const showAdminHeader = item.minRole === 'admin' && (idx === 0 || visibleItems[idx - 1].minRole !== 'admin')
           return (
-            <button
-              key={item.id}
-              type="button"
-              data-testid={`settings-nav-${item.id}`}
-              onClick={() => setSection(item.id)}
-              className={`shrink-0 rounded-[var(--radius-control)] px-3 py-2 text-left text-xs font-medium transition-colors ${
-                active
-                  ? 'bg-brand-soft text-brand'
-                  : 'text-ink-muted hover:bg-surface-subtle hover:text-ink'
-              }`}
-            >
-              {item.label}
-            </button>
+            <div key={item.id} className="contents md:block">
+              {showAdminHeader && (
+                <div className="mt-3 mb-1 hidden px-2 text-[10px] font-semibold tracking-wide text-ink-subtle uppercase md:block">
+                  Admin &amp; Governance
+                </div>
+              )}
+              <button
+                type="button"
+                data-testid={`settings-nav-${item.id}`}
+                onClick={() => setSection(item.id)}
+                className={`w-full shrink-0 rounded-[var(--radius-control)] px-3 py-2 text-left text-xs font-medium transition-colors ${
+                  active
+                    ? 'bg-brand-soft text-brand'
+                    : 'text-ink-muted hover:bg-surface-subtle hover:text-ink'
+                }`}
+              >
+                {item.label}
+              </button>
+            </div>
           )
         })}
       </nav>

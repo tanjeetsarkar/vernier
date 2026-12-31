@@ -1,0 +1,82 @@
+{
+  "slots": [
+    {
+      "slot_id": "market_snapshot",
+      "title": "Executive Market Snapshot",
+      "purpose": "Headline competitive summary and key pricing KPIs.",
+      "order": 0,
+      "allowed_block_kinds": [
+        "executive_summary",
+        "kpi_strip"
+      ],
+      "preferred_viz_types": [
+        "kpi_sparkline_grid"
+      ],
+      "merge_policy": "merge_in_place",
+      "locked": false,
+      "status": "populated"
+    },
+    {
+      "slot_id": "pricing_positioning",
+      "title": "Pricing Evolution & Tier Positioning",
+      "purpose": "Effective seat price trends and tier comparison charts.",
+      "order": 1,
+      "allowed_block_kinds": [
+        "chart"
+      ],
+      "preferred_viz_types": [
+        "grouped_bar",
+        "bubble",
+        "line"
+      ],
+      "merge_policy": "merge_in_place",
+      "locked": false,
+      "status": "populated"
+    },
+    {
+      "slot_id": "feature_matrix",
+      "title": "Competitor Feature & AI Add-On Matrix",
+      "purpose": "Vendor-by-vendor packaging, SSO, and AI pricing matrix.",
+      "order": 2,
+      "allowed_block_kinds": [
+        "comparison_matrix"
+      ],
+      "preferred_viz_types": [
+        "comparison_matrix"
+      ],
+      "merge_policy": "merge_in_place",
+      "locked": false,
+      "status": "populated"
+    },
+    {
+      "slot_id": "sentiment_and_reviews",
+      "title": "Customer Sentiment & G2 Trends",
+      "purpose": "Scatter plots comparing price vs G2 satisfaction.",
+      "order": 3,
+      "allowed_block_kinds": [
+        "chart",
+        "narrative_section"
+      ],
+      "preferred_viz_types": [
+        "scatter",
+        "horizontal_bar"
+      ],
+      "merge_policy": "merge_in_place",
+      "locked": false,
+      "status": "populated"
+    },
+    {
+      "slot_id": "strategic_risks",
+      "title": "Strategic Takeaways, Pros & Risks",
+      "purpose": "Positioning tradeoffs and recommended responses.",
+      "order": 4,
+      "allowed_block_kinds": [
+        "pros_cons"
+      ],
+      "preferred_viz_types": [],
+      "merge_policy": "merge_in_place",
+      "locked": false,
+      "status": "populated"
+    }
+  ]
+}

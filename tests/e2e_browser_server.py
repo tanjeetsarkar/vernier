@@ -37,7 +37,12 @@ ROUTES: dict[str, Route] = {
 
 
 async def serve() -> None:
-    settings = Settings(store_backend="sqlite", blob_backend="local", bus_backend="memory")
+    settings = Settings(
+        store_backend="sqlite",
+        blob_backend="local",
+        bus_backend="memory",
+        harness_mode="inprocess",
+    )
     services = await build_services(
         settings,
         fetcher=fake_fetcher(ROUTES, dns={"data.sec.gov": "93.184.216.36"}),

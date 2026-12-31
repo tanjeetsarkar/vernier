@@ -267,6 +267,7 @@ export interface ResearchPack {
   entity_types: string[]
   relation_types: string[]
   suggested_transforms: string[]
+  blueprint_slots?: SectionSlot[]
   enabled: boolean
   is_builtin: boolean
 }
@@ -313,6 +314,7 @@ export interface CustomPackCreateInput {
   entity_types: string[]
   relation_types?: string[]
   suggested_transforms?: string[]
+  blueprint_slots?: SectionSlot[]
   enabled?: boolean
 }
 
@@ -323,6 +325,7 @@ export interface PackUpdateInput {
   trigger_keywords?: string[]
   default_facets?: string[]
   entity_types?: string[]
+  blueprint_slots?: SectionSlot[]
 }
 
 export interface McpTestRequest {

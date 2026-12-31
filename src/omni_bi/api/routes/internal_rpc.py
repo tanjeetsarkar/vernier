@@ -21,6 +21,7 @@ from omni_bi.api.deps import ServicesDep
 from omni_bi.harness.auto_visualizer import derive_safe_title, ensure_mandatory_view
 from omni_bi.harness.context_manager import ContextManager
 from omni_bi.harness.events import EventBus, RunEventBus
+from omni_bi.harness.llm import chat_with_options
 from omni_bi.harness.provenance import harvest_provenance_from_tool_outputs
 from omni_bi.llm_gateway import (
     LlmGatewayError,
@@ -827,7 +828,9 @@ async def gateway_llm_chat(
     require_capability(principal, "research:run")
     limits = services.runtime_config.effective_limits()
     if services.settings.llm_provider == "mock" and not body.model_id:
-        resp = await services.llm.chat(body.messages, body.tools, temperature=body.temperature)
+        resp = await chat_with_options(
+            services.llm, body.messages, body.tools, temperature=body.temperature
+        )
         return InternalLlmChatResponse(
             content=resp.content,
             tool_calls=[

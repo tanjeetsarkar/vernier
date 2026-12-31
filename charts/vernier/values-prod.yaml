@@ -8,6 +8,8 @@ images:
     pullPolicy: IfNotPresent
 
 env:
+  # Set "hosted" for multi-tenant SaaS/newsroom deployments (removes self-hosted API-key setup prompt).
+  deploymentMode: "hosted"
   llmProvider: openrouter
   omniReadyzRequireWorker: "true"
   s3UsePathStyle: "false"

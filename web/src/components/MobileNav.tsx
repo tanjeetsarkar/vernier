@@ -4,8 +4,8 @@ export type MobilePane = Destination
 
 const TABS: { id: MobilePane; label: string }[] = [
   { id: 'workspace', label: 'Workspace' },
-  { id: 'data', label: 'Data' },
-  { id: 'actions', label: 'Actions' },
+  { id: 'data', label: 'Evidence' },
+  { id: 'actions', label: 'Queue' },
 ]
 
 function TabIcon({ id }: { id: MobilePane }) {

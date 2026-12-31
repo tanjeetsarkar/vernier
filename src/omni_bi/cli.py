@@ -19,8 +19,15 @@ from pydantic import BaseModel
 
 from omni_bi import __version__
 from omni_bi.config import Settings, get_settings
+from omni_bi.ops import cloud_app, compose_app, k8s_app
 
-app = typer.Typer(help="Omni-BI: local-first hybrid business intelligence.", no_args_is_help=True)
+app = typer.Typer(
+    help="Vernier (Omni-BI): workbench, Docker Compose, Kubernetes, and cloud operations CLI.",
+    no_args_is_help=True,
+)
+app.add_typer(compose_app, name="compose")
+app.add_typer(k8s_app, name="k8s")
+app.add_typer(cloud_app, name="cloud")
 
 
 @app.command()

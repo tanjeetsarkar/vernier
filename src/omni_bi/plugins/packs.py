@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from pydantic import BaseModel, ConfigDict, Field
 
 from omni_bi.harness.intents import WORD_RE
+from vernier_contracts.reports_v2 import SectionSlot
 
 _UNIT_KEYWORDS = frozenset({"mg", "mcg", "ml"})
 
@@ -27,6 +28,7 @@ class ResearchPack(BaseModel):
     entity_types: list[str]
     relation_types: list[str]
     suggested_transforms: list[str] = Field(default_factory=list)
+    blueprint_slots: list[SectionSlot] = Field(default_factory=list)
     enabled: bool = True
     is_builtin: bool = True
 
