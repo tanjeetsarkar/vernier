@@ -40,6 +40,10 @@ spec:
               value: /tmp
             - name: TMPDIR
               value: /tmp
+            - name: XDG_CACHE_HOME
+              value: /tmp/.cache
+            - name: XDG_CONFIG_HOME
+              value: /tmp/.config
             - name: OMNI_DATA_DIR
               value: /data
             - name: OMNI_CONFIG_DIR
@@ -52,6 +56,8 @@ spec:
               value: {{ .Values.env.busBackend | quote }}
             - name: HARNESS_MODE
               value: {{ .Values.env.harnessMode | quote }}
+            - name: DEPLOYMENT_MODE
+              value: {{ .Values.env.deploymentMode | quote }}
             - name: INTERNAL_RPC_ENABLED
               value: {{ .Values.env.internalRpcEnabled | quote }}
             - name: INTERNAL_JWT_TTL_SECONDS
@@ -88,6 +94,8 @@ spec:
               value: {{ .Values.env.llmModel | quote }}
             - name: LLM_TIMEOUT_SECONDS
               value: {{ .Values.env.llmTimeoutSeconds | quote }}
+            - name: ALLOW_PRIVATE_LLM_HOSTS
+              value: {{ .Values.env.allowPrivateLlmHosts | quote }}
             {{- if .Values.env.embeddingBaseUrl }}
             - name: EMBEDDING_BASE_URL
               value: {{ .Values.env.embeddingBaseUrl | quote }}
@@ -134,6 +142,12 @@ spec:
             {{- end }}
             - name: DOCLING_TIMEOUT_SECONDS
               value: {{ .Values.env.doclingTimeoutSeconds | quote }}
+            - name: EXPORT_TIMEOUT_SECONDS
+              value: {{ .Values.env.exportTimeoutSeconds | quote }}
+            - name: EXPORT_MAX_CONCURRENCY
+              value: {{ .Values.env.exportMaxConcurrency | quote }}
+            - name: EXPORT_MAX_CHART_ROWS
+              value: {{ .Values.env.exportMaxChartRows | quote }}
             - name: OMNI_BI_AUTH_MODE
               value: {{ .Values.env.omniBiAuthMode | quote }}
             - name: OMNI_ADMIN_USERNAME

@@ -1,0 +1,278 @@
+{
+  "seed_sql_queries": [
+    "SELECT vendor_name, COUNT(*) AS awards, ROUND(SUM(amount_usd), 2) AS total_usd FROM municipal_contracts WHERE bid_count = 1 GROUP BY vendor_name ORDER BY total_usd DESC",
+    "SELECT approving_officer_id, COUNT(*) AS single_bid_count FROM municipal_contracts WHERE amount_usd BETWEEN 90000 AND 99999 GROUP BY approving_officer_id ORDER BY single_bid_count DESC"
+  ],
+  "blocks": [
+    {
+      "block_id": "exec_summary",
+      "slot_id": "exec_summary",
+      "kind": "executive_summary",
+      "title": "Executive Dossier & Key Findings",
+      "order": 0,
+      "payload": {
+        "markdown": "**36 of 180 awards** (20.0%) were single-bid contracts clustered immediately below the **$100,000** competitive bidding threshold, totaling **$3,428,743** out of $20,258,533 overall spend [{{ds:municipal_contracts}}]. Registry filings show three winning suppliers \u2014 **Apex Civic Works**, **Northstar Supply**, and **Meridian Build LLC** \u2014 share two directors (**Elena Morales**, **David Chen**), the same registered agent, and adjacent suites at **410 Commerce Pkwy** [{{{{doc:corporate_registry}}}}]."
+      },
+      "rich_viz_specs": [],
+      "source_ids": [
+        "{{ds:municipal_contracts}}",
+        "{{doc:corporate_registry}}"
+      ],
+      "updated_in_version": 1
+    },
+    {
+      "block_id": "key_metrics",
+      "slot_id": "spend_and_thresholds",
+      "kind": "kpi_strip",
+      "title": "Headline Risk Indicators",
+      "order": 1,
+      "payload": {
+        "items": [
+          {
+            "label": "Contracts Analyzed",
+            "value": "180",
+            "delta_label": "FY2024\u2013FY2025",
+            "status": "neutral"
+          },
+          {
+            "label": "Single-Bid Awards (<$100k)",
+            "value": "36",
+            "delta_label": "20% of total volume",
+            "status": "negative"
+          },
+          {
+            "label": "Flagged Spend",
+            "value": "$3.43M",
+            "delta_label": "3 linked vendors",
+            "status": "negative"
+          },
+          {
+            "label": "Shared Directors",
+            "value": "2",
+            "delta_label": "Morales & Chen",
+            "status": "negative"
+          }
+        ]
+      },
+      "rich_viz_specs": [
+        {
+          "viz_id": "rv_proc_vendor_bar",
+          "viz_type": "horizontal_bar",
+          "title": "Single-Bid Award Spend by Flagged Vendor ($)",
+          "data": [
+            {
+              "vendor": "Meridian Build LLC",
+              "amount_usd": 1713845.96
+            },
+            {
+              "vendor": "Apex Civic Works",
+              "amount_usd": 857976.06
+            },
+            {
+              "vendor": "Northstar Supply",
+              "amount_usd": 856920.52
+            }
+          ],
+          "encoding": {
+            "x": "vendor",
+            "y": "amount_usd"
+          },
+          "backing_sql": "SELECT vendor_name, SUM(amount_usd) AS amount_usd FROM municipal_contracts WHERE bid_count = 1 GROUP BY vendor_name",
+          "snapshot_id": "{{snap:municipal_contracts}}",
+          "source_ids": [
+            "{{ds:municipal_contracts}}"
+          ]
+        },
+        {
+          "viz_id": "rv_proc_hist",
+          "viz_type": "bar",
+          "title": "Award Count Clustering Near $100k Threshold",
+          "data": [
+            {
+              "band": "$25\u201350k",
+              "awards": 19
+            },
+            {
+              "band": "$50\u201390k",
+              "awards": 34
+            },
+            {
+              "band": "$90\u2013100k",
+              "awards": 44
+            },
+            {
+              "band": "$100\u2013150k",
+              "awards": 37
+            },
+            {
+              "band": "$150k+",
+              "awards": 46
+            }
+          ],
+          "encoding": {
+            "x": "band",
+            "y": "awards"
+          },
+          "backing_sql": "SELECT band, COUNT(*) AS awards FROM municipal_contracts GROUP BY band",
+          "snapshot_id": "{{snap:municipal_contracts}}",
+          "source_ids": [
+            "{{ds:municipal_contracts}}"
+          ]
+        }
+      ],
+      "source_ids": [
+        "{{ds:municipal_contracts}}"
+      ],
+      "updated_in_version": 1
+    },
+    {
+      "block_id": "entity_network",
+      "slot_id": "entity_network",
+      "kind": "chart",
+      "title": "Vendor, Director & Officer Connections",
+      "order": 2,
+      "payload": {},
+      "rich_viz_specs": [
+        {
+          "viz_id": "rv_proc_network",
+          "viz_type": "network_graph",
+          "title": "Shared Directors & Registered Address Interlocks",
+          "data": [
+            {
+              "source": "Apex Civic Works",
+              "target": "Elena Morales",
+              "relation": "DIRECTED_BY"
+            },
+            {
+              "source": "Northstar Supply",
+              "target": "Elena Morales",
+              "relation": "DIRECTED_BY"
+            },
+            {
+              "source": "Apex Civic Works",
+              "target": "David Chen",
+              "relation": "DIRECTED_BY"
+            },
+            {
+              "source": "Meridian Build LLC",
+              "target": "David Chen",
+              "relation": "DIRECTED_BY"
+            },
+            {
+              "source": "Apex Civic Works",
+              "target": "410 Commerce Pkwy",
+              "relation": "LOCATED_AT"
+            },
+            {
+              "source": "Northstar Supply",
+              "target": "410 Commerce Pkwy",
+              "relation": "LOCATED_AT"
+            },
+            {
+              "source": "Meridian Build LLC",
+              "target": "410 Commerce Pkwy",
+              "relation": "LOCATED_AT"
+            },
+            {
+              "source": "OFF-204",
+              "target": "Apex Civic Works",
+              "relation": "APPROVED_BY"
+            },
+            {
+              "source": "OFF-204",
+              "target": "Northstar Supply",
+              "relation": "APPROVED_BY"
+            }
+          ],
+          "encoding": {
+            "source": "source",
+            "target": "target"
+          },
+          "source_ids": [
+            "{{ds:municipal_contracts}}",
+            "{{doc:corporate_registry}}"
+          ]
+        }
+      ],
+      "source_ids": [
+        "{{ds:municipal_contracts}}",
+        "{{doc:corporate_registry}}"
+      ],
+      "updated_in_version": 1
+    },
+    {
+      "block_id": "flagged_vendors",
+      "slot_id": "flagged_vendors",
+      "kind": "comparison_matrix",
+      "title": "Flagged Vendors Evidence Matrix",
+      "order": 3,
+      "payload": {
+        "entities": [
+          "Apex Civic Works",
+          "Northstar Supply",
+          "Meridian Build LLC"
+        ],
+        "groups": [
+          {
+            "group": "Registry & Bidding Signals",
+            "rows": [
+              {
+                "label": "Registry ID",
+                "values": [
+                  "REG-44019",
+                  "REG-44088",
+                  "REG-44123"
+                ]
+              },
+              {
+                "label": "Address",
+                "values": [
+                  "410 Commerce Ste 3B",
+                  "410 Commerce Ste 3B",
+                  "410 Commerce Ste 3C"
+                ]
+              },
+              {
+                "label": "Directors",
+                "values": [
+                  "E. Morales, D. Chen",
+                  "E. Morales, P. Nair",
+                  "D. Chen, M. Webb"
+                ]
+              },
+              {
+                "label": "Incorporated",
+                "values": [
+                  "2023-08-14",
+                  "2023-11-02",
+                  "2024-01-19"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "rich_viz_specs": [],
+      "source_ids": [
+        "{{ds:municipal_contracts}}",
+        "{{doc:corporate_registry}}"
+      ],
+      "updated_in_version": 1
+    },
+    {
+      "block_id": "fact_check_gaps",
+      "slot_id": "fact_check_gaps",
+      "kind": "narrative_section",
+      "title": "Open Questions & Verification Gaps",
+      "order": 4,
+      "payload": {
+        "markdown": "- Request conflict-of-interest disclosure filings for **OFF-204** and **OFF-309** covering FY2023\u2013FY2025.\n- Obtain beneficial ownership records behind Harbor Corporate Agents to confirm common ultimate control.\n- Verify deliverable completion invoices for sole-source awards under $100k before publication."
+      },
+      "rich_viz_specs": [],
+      "source_ids": [
+        "{{doc:corporate_registry}}"
+      ],
+      "updated_in_version": 1
+    }
+  ]
+}

@@ -10,7 +10,7 @@ from typing import Any
 
 import sqlite_vec
 
-from omni_bi.models import ColumnProfile, Dataset, Document, Edge, Entity, SearchHit, utcnow
+from omni_bi.models import ColumnProfile, Dataset, Document, SearchHit, utcnow
 from omni_bi.project_models import DEFAULT_PROJECT_ID
 from omni_bi.store.base import Chunk
 from omni_bi.store.sqlite_base import SQLiteBase
@@ -367,80 +367,3 @@ class KnowledgeMixin(SQLiteBase):
             ).fetchall()
         )
         return [row_to_dataset(r) for r in rows]
-
-    # --- entity graph ----------------------------------------------------------------------
-
-    async def add_entity(self, entity: Entity) -> None:
-        await self._call(
-            lambda: self._conn.execute(
-                "INSERT OR REPLACE INTO entities VALUES (?,?,?,?,?)",
-                (
-                    entity.id,
-                    entity.name,
-                    entity.entity_type,
-                    json.dumps(entity.aliases),
-                    json.dumps(entity.source_doc_ids),
-                ),
-            )
-        )
-
-    async def add_edge(self, edge: Edge) -> None:
-        await self._call(
-            lambda: self._conn.execute(
-                "INSERT OR REPLACE INTO edges VALUES (?,?,?,?,?,?)",
-                (
-                    edge.id,
-                    edge.source_entity_id,
-                    edge.target_entity_id,
-                    edge.relation,
-                    edge.evidence_doc_id,
-                    edge.confidence,
-                ),
-            )
-        )
-
-    async def list_entities(self, limit: int = 200) -> list[Entity]:
-        rows = await self._call(
-            lambda: self._conn.execute("SELECT * FROM entities LIMIT ?", (limit,)).fetchall()
-        )
-        return [
-            Entity(
-                id=r["id"],
-                name=r["name"],
-                entity_type=r["entity_type"],
-                aliases=json.loads(r["aliases_json"]),
-                source_doc_ids=json.loads(r["source_doc_ids_json"]),
-            )
-            for r in rows
-        ]
-
-    async def neighborhood(self, entity_id: str, depth: int = 2) -> list[Edge]:
-        """Edges reachable from an entity within `depth` hops (recursive CTE)."""
-        sql = """
-        WITH RECURSIVE reach(eid, d) AS (
-            SELECT ?, 0
-            UNION
-            SELECT CASE WHEN e.source_entity_id = reach.eid THEN e.target_entity_id
-                        ELSE e.source_entity_id END, reach.d + 1
-            FROM edges e JOIN reach
-              ON reach.eid IN (e.source_entity_id, e.target_entity_id)
-            WHERE reach.d < ?
-        )
-        SELECT DISTINCT e.* FROM edges e
-        WHERE e.source_entity_id IN (SELECT eid FROM reach)
-           OR e.target_entity_id IN (SELECT eid FROM reach)
-        """
-        rows: list[Any] = await self._call(
-            lambda: self._conn.execute(sql, (entity_id, max(depth - 1, 0))).fetchall()
-        )
-        return [
-            Edge(
-                id=r["id"],
-                source_entity_id=r["source_entity_id"],
-                target_entity_id=r["target_entity_id"],
-                relation=r["relation"],
-                evidence_doc_id=r["evidence_doc_id"],
-                confidence=r["confidence"],
-            )
-            for r in rows
-        ]

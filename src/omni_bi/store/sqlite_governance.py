@@ -23,13 +23,37 @@ else:
     SQLiteBase = object
 
 
+_UNSET: Any = object()
+
+
+def _parse_prefs(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return dict(raw)
+    if isinstance(raw, str) and raw:
+        try:
+            loaded = json.loads(raw)
+            return loaded if isinstance(loaded, dict) else {}
+        except json.JSONDecodeError:
+            return {}
+    return {}
+
+
 def _row_to_user(row: sqlite3.Row) -> dict[str, Any]:
+    keys = set(row.keys())
+    token_lim = row["monthly_token_limit"] if "monthly_token_limit" in keys else None
+    usd_lim = row["monthly_usd_limit"] if "monthly_usd_limit" in keys else None
+    default_model = row["default_model_id"] if "default_model_id" in keys else None
+    prefs_raw = row["preferences_json"] if "preferences_json" in keys else "{}"
     return {
         "user_id": str(row["user_id"]),
         "email": str(row["email"]),
         "password_hash": str(row["password_hash"]),
         "role": str(row["role"]),
         "disabled": bool(row["disabled"]),
+        "monthly_token_limit": int(token_lim) if token_lim is not None else None,
+        "monthly_usd_limit": float(usd_lim) if usd_lim is not None else None,
+        "default_model_id": str(default_model) if default_model is not None else None,
+        "preferences": _parse_prefs(prefs_raw),
         "created_at": str(row["created_at"]),
         "updated_at": str(row["updated_at"]),
     }
@@ -61,21 +85,43 @@ class GovernanceMixin(SQLiteBase):
     """Local user accounts, project monthly token caps, append-only audit log, and usage telemetry."""
 
     async def create_local_user(
-        self, email: str, password_hash: str, role: str
+        self,
+        email: str,
+        password_hash: str,
+        role: str,
+        *,
+        monthly_token_limit: int | None = None,
+        monthly_usd_limit: float | None = None,
+        default_model_id: str | None = None,
+        preferences: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         normalized = email.strip().lower()
         if not normalized:
             raise ValueError("email cannot be empty")
         now = utcnow().isoformat()
         user_id = f"usr_{uuid.uuid4().hex[:12]}"
+        prefs_json = json.dumps(preferences or {})
 
         def work(conn: sqlite3.Connection) -> dict[str, Any]:
             try:
                 conn.execute(
                     """INSERT INTO local_users
-                    (user_id, email, password_hash, role, disabled, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, 0, ?, ?)""",
-                    (user_id, normalized, password_hash, role, now, now),
+                    (user_id, email, password_hash, role, disabled,
+                     monthly_token_limit, monthly_usd_limit, default_model_id,
+                     preferences_json, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        user_id,
+                        normalized,
+                        password_hash,
+                        role,
+                        monthly_token_limit,
+                        monthly_usd_limit,
+                        default_model_id,
+                        prefs_json,
+                        now,
+                        now,
+                    ),
                 )
             except sqlite3.IntegrityError as exc:
                 raise ValueError(f"user {normalized!r} already exists") from exc
@@ -87,6 +133,14 @@ class GovernanceMixin(SQLiteBase):
 
         return await self._call_tx(work)
 
+    async def get_local_user_by_id(self, user_id: str) -> dict[str, Any] | None:
+        row = await self._call(
+            lambda: self._conn.execute(
+                "SELECT * FROM local_users WHERE user_id = ?", (user_id,)
+            ).fetchone()
+        )
+        return _row_to_user(row) if row is not None else None
+
     async def get_local_user_by_email(self, email: str) -> dict[str, Any] | None:
         normalized = email.strip().lower()
         row = await self._call(
@@ -95,6 +149,68 @@ class GovernanceMixin(SQLiteBase):
             ).fetchone()
         )
         return _row_to_user(row) if row is not None else None
+
+    async def update_local_user(
+        self,
+        user_id: str,
+        *,
+        role: Any = _UNSET,
+        disabled: Any = _UNSET,
+        password_hash: Any = _UNSET,
+        monthly_token_limit: Any = _UNSET,
+        monthly_usd_limit: Any = _UNSET,
+        default_model_id: Any = _UNSET,
+        preferences: Any = _UNSET,
+    ) -> dict[str, Any] | None:
+        sets: list[str] = []
+        params: list[Any] = []
+        if role is not _UNSET:
+            sets.append("role = ?")
+            params.append(str(role))
+        if disabled is not _UNSET:
+            sets.append("disabled = ?")
+            params.append(1 if disabled else 0)
+        if password_hash is not _UNSET:
+            sets.append("password_hash = ?")
+            params.append(str(password_hash))
+        if monthly_token_limit is not _UNSET:
+            sets.append("monthly_token_limit = ?")
+            params.append(int(monthly_token_limit) if monthly_token_limit is not None else None)
+        if monthly_usd_limit is not _UNSET:
+            sets.append("monthly_usd_limit = ?")
+            params.append(float(monthly_usd_limit) if monthly_usd_limit is not None else None)
+        if default_model_id is not _UNSET:
+            sets.append("default_model_id = ?")
+            params.append(str(default_model_id) if default_model_id is not None else None)
+        if preferences is not _UNSET:
+            sets.append("preferences_json = ?")
+            params.append(json.dumps(preferences or {}))
+        if not sets:
+            return await self.get_local_user_by_id(user_id)
+        sets.append("updated_at = ?")
+        params.append(utcnow().isoformat())
+        params.append(user_id)
+
+        def work(conn: sqlite3.Connection) -> dict[str, Any] | None:
+            cur = conn.execute(
+                f"UPDATE local_users SET {', '.join(sets)} WHERE user_id = ?", params
+            )
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM local_users WHERE user_id = ?", (user_id,)
+            ).fetchone()
+            return _row_to_user(row) if row is not None else None
+
+        return await self._call_tx(work)
+
+    async def count_active_admins(self) -> int:
+        row = await self._call(
+            lambda: self._conn.execute(
+                "SELECT COUNT(*) AS n FROM local_users WHERE role = 'admin' AND disabled = 0"
+            ).fetchone()
+        )
+        return int(row["n"]) if row is not None else 0
 
     async def set_local_user_role(self, email: str, role: str) -> dict[str, Any] | None:
         normalized = email.strip().lower()
@@ -117,14 +233,46 @@ class GovernanceMixin(SQLiteBase):
     async def list_local_users(self) -> list[dict[str, Any]]:
         rows = await self._call(
             lambda: self._conn.execute(
-                "SELECT user_id, email, '' AS password_hash, role, disabled, created_at, updated_at "
-                "FROM local_users ORDER BY email"
+                "SELECT user_id, email, '' AS password_hash, role, disabled, "
+                "monthly_token_limit, monthly_usd_limit, default_model_id, preferences_json, "
+                "created_at, updated_at FROM local_users ORDER BY email"
             ).fetchall()
         )
         return [
             {k: v for k, v in _row_to_user(row).items() if k != "password_hash"}
             for row in rows
         ]
+
+    async def sum_user_usage_for_month(self, user_id: str, month: str) -> tuple[int, float]:
+        row = await self._call(
+            lambda: self._conn.execute(
+                """SELECT COALESCE(SUM(total_tokens), 0) AS t,
+                    COALESCE(SUM(estimated_cost_usd), 0.0) AS cost
+                FROM usage_telemetry
+                WHERE user_id = ? AND month = ? AND event_kind = 'llm'""",
+                (user_id, month),
+            ).fetchone()
+        )
+        if row is None:
+            return 0, 0.0
+        return int(row["t"] or 0), round(float(row["cost"] or 0.0), 8)
+
+    async def list_user_usage_by_month(self, month: str) -> dict[str, tuple[int, float]]:
+        rows = await self._call(
+            lambda: self._conn.execute(
+                """SELECT user_id,
+                    COALESCE(SUM(total_tokens), 0) AS t,
+                    COALESCE(SUM(estimated_cost_usd), 0.0) AS cost
+                FROM usage_telemetry
+                WHERE month = ? AND event_kind = 'llm'
+                GROUP BY user_id""",
+                (month,),
+            ).fetchall()
+        )
+        return {
+            str(r["user_id"]): (int(r["t"] or 0), round(float(r["cost"] or 0.0), 8))
+            for r in rows
+        }
 
     async def get_project_monthly_budget(self, project_id: str) -> int | None:
         row = await self._call(

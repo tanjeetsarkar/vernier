@@ -45,20 +45,19 @@ from omni_bi.ontology import extract_triples_from_text, triples_to_ontology
 from omni_bi.plugins.packs import select_pack_for_query
 from omni_bi.plugins.protocols import PluginContext
 from omni_bi.redact import redact_text
-from omni_bi.reports import (
-    apply_report_patches,
-    build_followup_patches,
-    build_initial_report,
-)
+from omni_bi.reports import reconcile_turn_into_report
 from omni_bi.security.audit import record_audit_event
 from omni_bi.services import Services, WebPolicy
 from omni_bi.telemetry_usage import (
     ProjectBudgetExceededError,
+    UserBudgetExceededError,
     check_project_budget,
+    check_user_budget,
     record_usage,
     usage_scope,
 )
 from vernier_contracts.principal import canonical_args_digest
+from vernier_contracts.reports_v2 import ReportBlueprint
 
 log = logging.getLogger(__name__)
 
@@ -78,20 +77,30 @@ class RunEngine:
         self.context_manager = ContextManager(self.store)
 
     async def run(
-        self, run_id: str, *, resume_approval_id: str | None = None, user_id: str = "local"
+        self,
+        run_id: str,
+        *,
+        resume_approval_id: str | None = None,
+        user_id: str = "local",
+        model_id: str | None = None,
     ) -> None:
+        _ = model_id
         run = await self.store.get_run(run_id)
         if run is None:
             raise KeyError(run_id)
         started = time.monotonic()
-        timeout_seconds = self.services.settings.default_timeout_seconds
+        limits = self.services.runtime_config.effective_limits()
+        timeout_seconds = limits.wall_clock_seconds
         try:
             if resume_approval_id is None:
                 budget = await check_project_budget(
-                    self.store, self.services.settings, run.project_id
+                    self.store, self.services.settings, run.project_id, limits=limits
                 )
                 if budget.exceeded:
                     raise ProjectBudgetExceededError(budget)
+                user_budget = await check_user_budget(self.store, limits, user_id)
+                if user_budget.exceeded:
+                    raise UserBudgetExceededError(user_budget)
             remaining = timeout_seconds - run.active_ms / 1000
             if remaining <= 0:
                 raise TimeoutError
@@ -107,7 +116,7 @@ class RunEngine:
                 )
             )
             raise
-        except ProjectBudgetExceededError as exc:
+        except (ProjectBudgetExceededError, UserBudgetExceededError) as exc:
             await self._end(
                 run_id, started, "failed", "run_failed", error=f"budget_exceeded: {exc}"
             )
@@ -493,6 +502,8 @@ class RunEngine:
             if i not in unverified and (c := await self._citation(i, ctx.project_id))
         ]
         provenance = await dispatcher.provenance.finalize([c.id for c in citations], unverified)
+        if not isinstance(self.services.llm, MockLLMClient):
+            await self._extract_ontology(run_id, ctx, query, answer, doc_snippets)
         await self._update_living_report(
             run_id=run_id,
             ctx=ctx,
@@ -504,8 +515,6 @@ class RunEngine:
             citations=citations,
             provenance=provenance,
         )
-        if not isinstance(self.services.llm, MockLLMClient):
-            await self._extract_ontology(run_id, ctx, query, answer, doc_snippets)
         await self.store.update_run(
             run_id, status="completed", final_answer=answer, provenance=provenance
         )
@@ -548,58 +557,66 @@ class RunEngine:
         provenance: ExecutionProvenance,
     ) -> None:
         existing = await self.store.get_latest_report(ctx.project_id)
-        if existing is None:
-            report = build_initial_report(
-                project_id=ctx.project_id,
-                query=query,
-                answer=answer,
-                views=views,
-                sql_results=sql_results,
-                doc_snippets=doc_snippets,
-                citations=citations,
-                provenance=provenance,
-            )
-            changed = [b.block_id for b in report.blocks]
-            await self.store.save_living_report(
-                report,
-                changed_block_ids=changed,
-                patch_summary=[{"op": "init", "block_count": len(changed)}],
-                run_id=run_id,
-            )
-            await self.bus.publish(
-                run_id,
-                "report_patched",
-                {"version": report.version, "changed_block_ids": changed},
-            )
-            return
-
-        patches = build_followup_patches(
-            existing,
+        existing_bp = await self.store.get_report_blueprint(ctx.project_id)
+        proj_prefs = await self.store.get_runtime_settings(f"project:{ctx.project_id}", "preferences")
+        draft_bp: ReportBlueprint | None = None
+        if isinstance(proj_prefs.get("draft_blueprint"), dict):
+            try:
+                draft_bp = ReportBlueprint.model_validate(proj_prefs["draft_blueprint"])
+            except Exception:
+                draft_bp = None
+        active_pack_id = str(
+            proj_prefs.get("active_pack_id") or (existing.pack_id if existing else "general")
+        )
+        packs = await self.store.list_research_packs()
+        active_pack = next((p for p in packs if p.pack_id == active_pack_id), None)
+        max_slots = self.services.runtime_config.effective_limits().max_report_slots
+        verified_ids = {s for s in ctx.observed_ids}
+        onto_nodes = await self.store.list_ontology_nodes(ctx.project_id)
+        onto_edges = await self.store.list_ontology_edges(ctx.project_id) if onto_nodes else []
+        reconciled_report, reconciled_bp, diff, changed = reconcile_turn_into_report(
+            project_id=ctx.project_id,
+            existing_report=existing,
+            existing_blueprint=existing_bp,
+            draft_blueprint=draft_bp,
+            active_pack=active_pack,
+            max_slots=max_slots,
+            run_id=run_id,
             query=query,
             answer=answer,
             views=views,
+            sql_results=sql_results,
+            doc_snippets=doc_snippets,
             citations=citations,
             provenance=provenance,
+            verified_source_ids=verified_ids,
+            ontology_nodes=[n.model_dump(mode="json") for n in onto_nodes[:25]],
+            ontology_edges=[e.model_dump(mode="json") for e in onto_edges[:30]],
         )
-        result = apply_report_patches(existing, patches)
-        if not result.changed_block_ids:
-            return
-        await self.store.save_living_report(
-            result.report,
-            changed_block_ids=result.changed_block_ids,
+        await self.store.save_report_with_blueprint_and_diff(
+            reconciled_report,
+            reconciled_bp,
+            diff,
+            changed_block_ids=changed,
             patch_summary=[
-                {"op": p.op, "block_id": p.block_id} for p in result.applied_patches
+                {"op": "init" if existing is None else "reconcile", "slot_id": d.slot_id, "change_type": d.change_type}
+                for d in diff.block_diffs
             ],
             run_id=run_id,
         )
-        await self.bus.publish(
-            run_id,
-            "report_patched",
-            {
-                "version": result.report.version,
-                "changed_block_ids": result.changed_block_ids,
-            },
-        )
+        locked_count = sum(1 for d in diff.block_diffs if d.change_type == "locked_suggestion")
+        if changed or locked_count:
+            await self.bus.publish(
+                run_id,
+                "report_patched",
+                {
+                    "version": reconciled_report.version,
+                    "blueprint_version": reconciled_bp.version,
+                    "diff_id": diff.id if diff.block_diffs else None,
+                    "changed_block_ids": changed,
+                    "locked_suggestion_count": locked_count,
+                },
+            )
 
     async def _extract_ontology(
         self,

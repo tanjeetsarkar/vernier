@@ -96,7 +96,7 @@ class ProvenanceCollector:
             await self._observe_fetch(result, data)
 
     async def _observe_sql(self, params: BaseModel | None, data: dict[str, Any]) -> None:
-        sql = str(getattr(params, "sql", "") or "").strip()
+        sql = str(getattr(params, "sql", "") or data.get("sql") or "").strip()
         if sql:
             clean = redact_text(sql, EXCERPT_CHARS)
             if clean not in self.prov.sql_queries and len(self.prov.sql_queries) < MAX_QUERIES:
@@ -111,8 +111,11 @@ class ProvenanceCollector:
             self.prov.sampled = True
             self._flag("partial_coverage")
         snippet = _rows_snippet(list(data.get("columns") or []), list(data.get("rows") or []))
-        for ref in data.get("datasets") or []:
-            ds = await self.store.get_dataset(str(ref.get("id")), project_id=self.project_id)
+        refs: list[str] = [str(r.get("id")) for r in (data.get("datasets") or []) if isinstance(r, dict) and r.get("id")]
+        if not refs:
+            refs = [str(s) for s in (data.get("source_ids") or []) if str(s).startswith("ds_")]
+        for ref_id in dict.fromkeys(refs):
+            ds = await self.store.get_dataset(ref_id, project_id=self.project_id)
             if ds is not None:
                 self._passage(ds.id, ds.name, ds.source_uri, ds.ingested_at, snippet)
 
@@ -186,3 +189,66 @@ class ProvenanceCollector:
             if sid in self._passages
         ]
         return await self._build(numbered, set(cited_ids) or None)
+
+
+async def harvest_provenance_from_tool_outputs(
+    store: MetadataStore,
+    project_id: str,
+    *,
+    seed: ExecutionProvenance | None,
+    sql_results: list[dict[str, Any]],
+    doc_snippets: list[dict[str, Any]],
+    verified_ids: set[str] | None = None,
+) -> ExecutionProvenance:
+    """Populate full `ExecutionProvenance` from remote-Harness `sql_results` & `doc_snippets`.
+
+    Ensures Docker Compose / Helm / Kubernetes (`HARNESS_MODE=remote`) persist the exact same
+    SQL queries, row coverage, filters, verbatim passages, and freshness timestamps as in-process
+    runs—strictly filtered to `project_id` and `verified_ids`.
+    """
+    collector = ProvenanceCollector(store, seed=seed, project_id=project_id)
+    for entry in sql_results:
+        if not isinstance(entry, dict):
+            continue
+        filtered = dict(entry)
+        if verified_ids is not None:
+            if isinstance(filtered.get("datasets"), list):
+                filtered["datasets"] = [
+                    d
+                    for d in filtered["datasets"]
+                    if isinstance(d, dict) and str(d.get("id") or "") in verified_ids
+                ]
+            if isinstance(filtered.get("source_ids"), list):
+                filtered["source_ids"] = [
+                    s for s in filtered["source_ids"] if str(s) in verified_ids
+                ]
+        await collector._observe_sql(None, filtered)
+
+    for hit in doc_snippets:
+        if not isinstance(hit, dict):
+            continue
+        doc_id = str(hit.get("doc_id") or "").strip()
+        if not doc_id:
+            continue
+        if verified_ids is not None and doc_id not in verified_ids:
+            continue
+        doc = await store.get_document(doc_id, project_id=project_id)
+        if doc is None:
+            continue
+        snippet = _excerpt(str(hit.get("snippet") or hit.get("excerpt") or "").replace("**", ""))
+        if not snippet.strip():
+            snippet = _excerpt(doc.content_md[:EXCERPT_CHARS])
+        collector._passage(
+            doc.id,
+            str(hit.get("title") or doc.title),
+            str(hit.get("source_uri") or hit.get("url") or doc.source_uri),
+            doc.ingested_at,
+            snippet,
+        )
+
+    keep = set(verified_ids) if verified_ids is not None else None
+    ordered_passages = [
+        p.model_copy(update={"citation_index": idx})
+        for idx, p in enumerate(collector._passages.values(), 1)
+    ]
+    return await collector._build(ordered_passages, keep)

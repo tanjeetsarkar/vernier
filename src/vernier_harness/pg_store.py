@@ -361,6 +361,19 @@ class HarnessPgStore(HarnessPhase5PgMixin):
             turns.append({"role": "assistant", "content": str(row["final_answer"])[:1500]})
         return (str(summary).strip() if summary else ""), turns
 
+    async def get_runtime_limits(self) -> dict[str, Any]:
+        """Read non-secret global operational limits from `runtime_settings` (never reads keys)."""
+        try:
+            async with self._pool.acquire() as raw_conn:
+                conn = cast(asyncpg.Connection, raw_conn)
+                rows = await conn.fetch(
+                    "SELECT key, value_json FROM runtime_settings "
+                    "WHERE scope='global' AND category='limits'"
+                )
+        except Exception:
+            return {}
+        return {str(r["key"]): _parse_json(r["value_json"], None) for r in rows}
+
     async def record_llm_usage(
         self,
         *,
@@ -372,9 +385,12 @@ class HarnessPgStore(HarnessPhase5PgMixin):
         prompt_tokens: int,
         completion_tokens: int,
         latency_ms: int,
+        estimated_cost_usd: float = 0.0,
+        cached_tokens: int = 0,
     ) -> None:
         now = datetime.now(UTC)
         total = prompt_tokens + completion_tokens
+        meta = json.dumps({"cached_tokens": max(0, int(cached_tokens))}) if cached_tokens else "{}"
         async with self._pool.acquire() as raw_conn:
             conn = cast(asyncpg.Connection, raw_conn)
             await conn.execute(
@@ -382,7 +398,7 @@ class HarnessPgStore(HarnessPhase5PgMixin):
                     id, timestamp, month, project_id, user_id, run_id, event_kind, model, tier,
                     prompt_tokens, completion_tokens, total_tokens, estimated_cost_usd,
                     latency_ms, metadata_json
-                ) VALUES ($1,$2,$3,$4,$5,$6,'llm',$7,$8,$9,$10,$11,0.0,$12,'{}')""",
+                ) VALUES ($1,$2,$3,$4,$5,$6,'llm',$7,$8,$9,$10,$11,$12,$13,$14)""",
                 f"usg_{uuid.uuid4().hex}",
                 now.isoformat(),
                 now.strftime("%Y-%m"),
@@ -394,5 +410,7 @@ class HarnessPgStore(HarnessPhase5PgMixin):
                 prompt_tokens,
                 completion_tokens,
                 total,
+                round(max(0.0, float(estimated_cost_usd)), 8),
                 latency_ms,
+                meta,
             )

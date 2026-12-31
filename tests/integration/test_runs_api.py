@@ -170,13 +170,20 @@ async def test_run_is_not_capped_by_step_or_tool_call_limits(
 async def test_run_respects_default_timeout_seconds(
     client: httpx.AsyncClient, use_script: Install, seeded: Services
 ) -> None:
-    original = seeded.settings.default_timeout_seconds
-    seeded.settings.default_timeout_seconds = 1
+    from omni_bi.runtime_settings import RuntimeConfigCache
+    from vernier_contracts.settings_v2 import RuntimeLimitsConfig
+
+    original_cfg = seeded.runtime_config
+    seeded.runtime_config = RuntimeConfigCache(
+        RuntimeLimitsConfig.model_construct(
+            **{**RuntimeLimitsConfig().model_dump(), "wall_clock_seconds": 1}
+        )
+    )
     try:
         use_script([MockTurn(content="slow", delay_ms=2500)])
         run_id = await start_run(client, PROMPT)
     finally:
-        seeded.settings.default_timeout_seconds = original
+        seeded.runtime_config = original_cfg
     run = (await client.get(f"/v1/runs/{run_id}")).json()
     assert run["status"] == "failed"
     assert run["error"] == "timeout: exceeded active time limit (1s)"

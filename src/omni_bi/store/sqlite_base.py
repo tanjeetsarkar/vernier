@@ -19,7 +19,52 @@ from omni_bi.store.sqlite_project_schema import migrate_projects
 
 T = TypeVar("T")
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 14
+
+V2_1_BLUEPRINTS_SETTINGS_AND_USERS_STATEMENTS: tuple[str, ...] = (
+    """CREATE TABLE IF NOT EXISTS report_blueprints (
+        report_id TEXT PRIMARY KEY REFERENCES living_reports(report_id) ON DELETE CASCADE,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        pack_id TEXT NOT NULL DEFAULT 'general',
+        version INTEGER NOT NULL DEFAULT 1,
+        max_slots INTEGER NOT NULL DEFAULT 10,
+        slots_json TEXT NOT NULL,
+        evolution_log TEXT NOT NULL DEFAULT '[]',
+        updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_report_blueprints_project ON report_blueprints(project_id)",
+    """CREATE TABLE IF NOT EXISTS report_version_diffs (
+        id TEXT PRIMARY KEY,
+        report_id TEXT NOT NULL REFERENCES living_reports(report_id) ON DELETE CASCADE,
+        from_version INTEGER NOT NULL,
+        to_version INTEGER NOT NULL,
+        run_id TEXT,
+        trigger_reason TEXT NOT NULL DEFAULT 'user_run',
+        summary TEXT NOT NULL,
+        block_diffs_json TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+        UNIQUE(report_id, from_version, to_version)
+    )""",
+    """CREATE TABLE IF NOT EXISTS runtime_settings (
+        scope TEXT NOT NULL,
+        category TEXT NOT NULL,
+        key TEXT NOT NULL,
+        value_json TEXT NOT NULL,
+        updated_by TEXT,
+        updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+        PRIMARY KEY (scope, category, key)
+    )""",
+    """CREATE TABLE IF NOT EXISTS llm_providers (
+        provider_id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        base_url TEXT,
+        encrypted_api_key TEXT,
+        models_json TEXT NOT NULL DEFAULT '[]',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
+    )""",
+)
 
 V2_0_HARNESS_AND_SKILLS_STATEMENTS: tuple[str, ...] = (
     """CREATE TABLE IF NOT EXISTS plugins (
@@ -283,23 +328,6 @@ CREATE TABLE IF NOT EXISTS datasets (
     active_snapshot_path TEXT
 );
 
-CREATE TABLE IF NOT EXISTS entities (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    entity_type TEXT NOT NULL,
-    aliases_json TEXT NOT NULL DEFAULT '[]',
-    source_doc_ids_json TEXT NOT NULL DEFAULT '[]'
-);
-
-CREATE TABLE IF NOT EXISTS edges (
-    id TEXT PRIMARY KEY,
-    source_entity_id TEXT NOT NULL REFERENCES entities(id),
-    target_entity_id TEXT NOT NULL REFERENCES entities(id),
-    relation TEXT NOT NULL,
-    evidence_doc_id TEXT NOT NULL REFERENCES documents(id),
-    confidence REAL NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS threads (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
@@ -521,6 +549,25 @@ class SQLiteBase:
         if version < 12:
             for statement in V2_0_HARNESS_AND_SKILLS_STATEMENTS:
                 conn.execute(statement)
+        if version < 13:
+            for statement in V2_1_BLUEPRINTS_SETTINGS_AND_USERS_STATEMENTS:
+                conn.execute(statement)
+            existing_user_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(local_users)")
+            }
+            if "monthly_token_limit" not in existing_user_cols:
+                conn.execute("ALTER TABLE local_users ADD COLUMN monthly_token_limit INTEGER")
+            if "monthly_usd_limit" not in existing_user_cols:
+                conn.execute("ALTER TABLE local_users ADD COLUMN monthly_usd_limit REAL")
+            if "default_model_id" not in existing_user_cols:
+                conn.execute("ALTER TABLE local_users ADD COLUMN default_model_id TEXT")
+            if "preferences_json" not in existing_user_cols:
+                conn.execute(
+                    "ALTER TABLE local_users ADD COLUMN preferences_json TEXT NOT NULL DEFAULT '{}'"
+                )
+        if version < 14:
+            conn.execute("DROP TABLE IF EXISTS edges")
+            conn.execute("DROP TABLE IF EXISTS entities")
         conn.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
             (str(SCHEMA_VERSION),),

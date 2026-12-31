@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
@@ -28,6 +29,7 @@ from omni_bi.api.routes import (
     internal_rpc,
     investigation,
     learning,
+    onboarding,
     ontology,
     pipelines,
     plugins,
@@ -40,6 +42,7 @@ from omni_bi.api.routes import (
     watches,
     workspace,
 )
+from omni_bi.api.routes import settings as settings_routes
 from omni_bi.config import Settings
 from omni_bi.harness.runner import RunManager
 from omni_bi.investigation.manager import InvestigationManager
@@ -76,9 +79,21 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         app.state.investigation = transforms
         await app.state.runs.recover()
         await transforms.store.recover_transform_jobs()
+        stop_settings = asyncio.Event()
+        settings_task: asyncio.Task[None] | None = None
+        if svc.bus is not None and callable(getattr(svc.bus, "subscribe_control", None)):
+            settings_task = asyncio.create_task(
+                svc.runtime_config.listen_loop(svc.bus, svc.store, stop_settings),
+                name="core-settings-reload",
+            )
         try:
             yield
         finally:
+            stop_settings.set()
+            if settings_task is not None:
+                settings_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await settings_task
             await transforms.shutdown()
             await app.state.runs.shutdown()
             if services is None:
@@ -98,6 +113,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         ingest,
         investigation,
         learning,
+        onboarding,
         ontology,
         documents,
         datasets,
@@ -113,6 +129,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         reports,
         workspace,
         semantic,
+        settings_routes,
         skills,
         watches,
     ):

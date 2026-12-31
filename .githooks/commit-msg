@@ -11,7 +11,7 @@ staged=$(git diff --cached --name-only --diff-filter=ACMRD)
 user_facing=$(printf '%s\n' "$staged" | grep -E \
   '^(src/omni_bi/(api|plugins|harness)/|src/omni_bi/(config|cli|models)\.py$|web/src/|\.env\.example$)' \
   | grep -vE '(\.test\.ts|__fixtures__/)' || true)
-guides=$(printf '%s\n' "$staged" | grep -E '^docs/(user|developer)_guide\.md$' || true)
+guides=$(printf '%s\n' "$staged" | grep -E '^docs/guides/(user|developer|cli)_guide\.md$' || true)
 
 if [[ -n "$user_facing" && -z "$guides" ]] && ! grep -qiE '^Guides-not-needed: *[^ ]' "$msg_file"; then
   cat >&2 <<MSG

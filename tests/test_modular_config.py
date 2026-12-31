@@ -80,7 +80,7 @@ def test_precedence_init_over_env_over_dotenv_over_yaml_over_defaults(
         encoding="utf-8",
     )
     (cfg_dir / "llm.yaml").write_text(
-        'models:\n  primary: "yaml-model"\n  fast: "yaml-fast"\ntimeouts:\n  llm_seconds: 45\n',
+        'models:\n  primary: "yaml-model"\n  fast: "yaml-fast"\n',
         encoding="utf-8",
     )
     (cfg_dir / "access.yaml").write_text(
@@ -142,3 +142,18 @@ def test_invalid_yaml_and_legacy_env_detection(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert find_legacy_env_keys(env_file) == ["SQL_ROW_LIMIT", "FETCH_TIMEOUT_SECONDS"]
+
+
+def test_yaml_limits_are_rejected(tmp_path: Path) -> None:
+    cfg_dir = tmp_path / "limits_cfg"
+    cfg_dir.mkdir()
+    (cfg_dir / "agents.yaml").write_text("research:\n  max_steps: 12\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid config"):
+        load_modular_config(cfg_dir)
+
+    (cfg_dir / "agents.yaml").unlink()
+    (cfg_dir / "llm.yaml").write_text(
+        "budgets:\n  default_project_monthly_tokens: 1000\n", encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="invalid config"):
+        load_modular_config(cfg_dir)

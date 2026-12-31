@@ -15,6 +15,7 @@ from vernier_contracts.jobs import RunJob
 from vernier_contracts.streams import (
     CHANNEL_PLUGINS_RELOADED,
     CHANNEL_RUN_EVENTS_PREFIX,
+    CHANNEL_SETTINGS_UPDATED,
     GROUP_HARNESS_WORKERS,
     STREAM_CONSUMER_GROUPS,
     STREAM_DLQ,
@@ -25,7 +26,7 @@ from vernier_contracts.streams import (
     decode_stream_value,
 )
 from vernier_harness.batch_runner import process_batch_entry
-from vernier_harness.config import HarnessSettings
+from vernier_harness.config import HarnessResearchLimits, HarnessSettings, merge_runtime_limits
 from vernier_harness.llm import HarnessLLMClient
 from vernier_harness.loop import CheckpointHook, HarnessLoop
 from vernier_harness.pg_store import HarnessPgStore
@@ -91,7 +92,28 @@ class HarnessOrchestrator:
         self._active: set[asyncio.Task[None]] = set()
         self._reaper_task: asyncio.Task[None] | None = None
         self._reload_task: asyncio.Task[None] | None = None
+        self._settings_reload_task: asyncio.Task[None] | None = None
         self._reflector_task: asyncio.Task[None] | None = None
+        self._live_limits: HarnessResearchLimits = settings.load_agents_policy()
+
+    async def refresh_runtime_limits(self, *, reason: str = "startup") -> HarnessResearchLimits:
+        """Reload non-secret operational limits from DB `runtime_settings` with zero restart."""
+        base = self.settings.load_agents_policy()
+        db_values = await self.pg.get_runtime_limits()
+        self._live_limits = merge_runtime_limits(base, db_values)
+        if self.sandbox is not None:
+            self.sandbox.timeout_seconds = self._live_limits.sandbox_timeout_seconds
+        log.info(
+            "settings.reloaded reason=%s max_steps=%d max_tool_calls=%d max_tokens=%d "
+            "llm_timeout_seconds=%.1f sandbox_timeout_seconds=%.1f",
+            reason,
+            self._live_limits.max_steps,
+            self._live_limits.max_tool_calls,
+            self._live_limits.max_tokens,
+            self._live_limits.llm_timeout_seconds,
+            self._live_limits.sandbox_timeout_seconds,
+        )
+        return self._live_limits
 
     async def publish_event(self, run_id: str, event_type: str, payload: dict[str, Any]) -> None:
         event = await self.pg.append_event(run_id, event_type, payload)
@@ -172,6 +194,7 @@ class HarnessOrchestrator:
                 on_after_checkpoint=self._on_after_checkpoint,
                 skill_cache=self.skill_cache,
                 sandbox=self.sandbox,
+                live_limits=self._live_limits,
             )
             outcome = await loop.execute(job)
         finally:
@@ -324,12 +347,70 @@ class HarnessOrchestrator:
             with suppress(Exception):
                 await pubsub.aclose()
 
+    async def _settings_reload_loop(self) -> None:
+        backoff = 1.0
+        poll_interval = 30.0
+        while not self._stop.is_set():
+            pubsub = self.redis.pubsub()
+            try:
+                await pubsub.subscribe(CHANNEL_SETTINGS_UPDATED)
+                backoff = 1.0
+                await self.refresh_runtime_limits(reason="subscribe")
+                last_poll = asyncio.get_running_loop().time()
+                while not self._stop.is_set():
+                    msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                    now = asyncio.get_running_loop().time()
+                    if msg is None:
+                        if now - last_poll >= poll_interval:
+                            await self.refresh_runtime_limits(reason="poll")
+                            last_poll = now
+                        else:
+                            await asyncio.sleep(0.05)
+                        continue
+                    if msg.get("type") != "message":
+                        continue
+                    raw = msg.get("data")
+                    category: str | None = None
+                    if isinstance(raw, bytes):
+                        raw = raw.decode("utf-8")
+                    if isinstance(raw, str):
+                        try:
+                            parsed = json.loads(raw)
+                            if isinstance(parsed, dict):
+                                category = parsed.get("category")
+                        except json.JSONDecodeError:
+                            category = None
+                    if category in (None, "limits"):
+                        await self.refresh_runtime_limits(reason="pubsub")
+                        last_poll = now
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                if self._stop.is_set():
+                    return
+                log.warning("Settings reload listener reconnecting: %s", exc)
+                try:
+                    await asyncio.wait_for(self._stop.wait(), timeout=backoff)
+                    return
+                except TimeoutError:
+                    backoff = min(backoff * 2.0, 15.0)
+            finally:
+                with suppress(Exception):
+                    await pubsub.unsubscribe(CHANNEL_SETTINGS_UPDATED)
+                with suppress(Exception):
+                    await pubsub.aclose()
+
     async def run(self) -> None:
         await ensure_harness_stream(self.redis)
+        await self.refresh_runtime_limits(reason="startup")
         self._reaper_task = asyncio.create_task(self._reap_loop(), name="harness-reaper")
         if self.settings.plugin_reload_enabled:
             self._reload_task = asyncio.create_task(
                 self._plugin_reload_loop(), name="harness-plugin-reload"
+            )
+        if self.settings.settings_reload_enabled:
+            self._settings_reload_task = asyncio.create_task(
+                self._settings_reload_loop(), name="harness-settings-reload"
             )
         if self.settings.reflector_enabled:
             self._reflector_task = asyncio.create_task(
@@ -365,7 +446,12 @@ class HarnessOrchestrator:
                         task.add_done_callback(self._active.discard)
         finally:
             self._stop.set()
-            for bg in (self._reaper_task, self._reload_task, self._reflector_task):
+            for bg in (
+                self._reaper_task,
+                self._reload_task,
+                self._settings_reload_task,
+                self._reflector_task,
+            ):
                 if bg is not None:
                     bg.cancel()
                     with suppress(asyncio.CancelledError):

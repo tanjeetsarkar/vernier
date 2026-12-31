@@ -418,6 +418,7 @@ class CreateRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     prompt: str = Field(min_length=1, max_length=8_000)
+    model_id: str | None = Field(default=None, max_length=200)
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -496,3 +497,5 @@ class WorkspaceStatus(BaseModel):
     llm_provider: str
     llm_model: str
     mcp_enabled: bool
+    deployment_mode: Literal["hosted", "self_hosted"] = "self_hosted"
+    llm_configured: bool = True

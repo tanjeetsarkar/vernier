@@ -62,11 +62,11 @@ Other CLI commands: `omni-bi init`, `omni-bi doctor`, `omni-bi plugins`, `omni-b
 
 ### Service integrations
 
-See [docs/user_guide.md §7](docs/user_guide.md#7-integrate-external-services) for copy-pasteable setup recipes:
+See [docs/guides/user_guide.md §7](docs/guides/user_guide.md#7-integrate-external-services) for copy-pasteable setup recipes:
 - **n8n & Windmill:** HMAC-SHA256 signed webhooks (`WORKFLOW_WEBHOOK_URL`, `WORKFLOW_WEBHOOK_SECRET`, `X-Vernier-Signature: sha256=<hex>`, `WORKFLOW_ALLOW_PRIVATE_HOSTS=true` for localhost/Docker).
 - **Apprise notifications:** Slack, Discord, Telegram, Teams, Email, PagerDuty via `APPRISE_URLS`.
 - **MCP tool servers:** Streamable HTTP JSON-RPC (`MCP_ENABLED=true`, `MCP_SERVERS_JSON`), testable directly in **Extensions → External Tools (MCP)** (`readOnlyHint`/`destructiveHint` enforced).
-- **Claude Code & `agentskills.io` runtime skills (v2.0):** Install, approve, roll back, and hot-reload plugins with zero restarts via `/v1/plugins/install` and `/v1/skills*`, isolating Tier B scripts/hooks inside the zero-secret `vernier-sandbox` pool, plus `POST /v1/batches` (`bulk_research` / `bulk_ingest`) and the Hermes Reflector — see [docs/user_guide.md §6](docs/user_guide.md#install-and-enable-claude-code-or-agentskillsio-skills).
+- **Claude Code & `agentskills.io` runtime skills (v2.0):** Install, approve, roll back, and hot-reload plugins with zero restarts via `/v1/plugins/install` and `/v1/skills*`, isolating Tier B scripts/hooks inside the zero-secret `vernier-sandbox` pool, plus `POST /v1/batches` (`bulk_research` / `bulk_ingest`) and the Hermes Reflector — see [docs/guides/user_guide.md §6](docs/guides/user_guide.md#install-and-enable-claude-code-or-agentskillsio-skills).
 - **`dlt` connectors:** Incremental `rest_api`, `github`, `stripe`, `sql_database`, and `filesystem` ingestion into Silver Parquet.
 - **Docling Serve & Web Search:** Optional `DOCLING_URL` for layout-aware PDF/Office parsing, and opt-in `WEB_SEARCH_PROVIDER` (`searxng`, `tavily`, `exa`) with minimized public queries.
 - **Auth & secrets:** `local` (Argon2 + cookie or `OMNI_API_KEY`), `forward_auth`, or `oidc` (PKCE + JWKS), hierarchical project RBAC, and Fernet-encrypted secrets (`OMNI_BI_MASTER_KEY`).
@@ -84,16 +84,16 @@ npm run typecheck && npm run lint && npm test && npm run build && npm run e2e &&
 
 ## Documentation
 
-- [docs/user_guide.md](docs/user_guide.md): **start here as a user.** Walkthrough of Living Reports, Ontology Explorer, Research Packs, Extensions Catalog, n8n/Windmill/Apprise/MCP/`dlt`/Docling integration guides, configuration, and troubleshooting.
-- [docs/developer_guide.md](docs/developer_guide.md): **start here as a developer.** Setup, codebase map, v1.1 architecture & `curl` API walkthrough, writing plugins, testing, and keeping the guides in sync.
+- [docs/README.md](docs/README.md): **categorized documentation portal** (Guides, Operations, Architecture, Specs, Archive).
+- [docs/guides/user_guide.md](docs/guides/user_guide.md): **start here as a user.** Starter Briefs, Living Briefs, Connections graph, Playbooks & Packs builders, Fact-Check Export, Settings, integrations, and screenshots.
+- [docs/guides/cli_guide.md](docs/guides/cli_guide.md): **unified Python CLI (`vernier` / `omni-bi`)** for Docker Compose, `kind`/Helm/Kubernetes, cloud GKE deploys, `--dry-run`, backup, smoke testing, and clean teardown.
+- [docs/operations/kubernetes_local_and_prod_guide.md](docs/operations/kubernetes_local_and_prod_guide.md): local `kind`, Helm v4, debugging, GCP GKE deployment, and complete stop/wipe/teardown guides.
+- [docs/guides/developer_guide.md](docs/guides/developer_guide.md): **start here as a developer.** Setup, codebase map, plugins, testing, and guide sync.
 - [agents.md](agents.md): operating manual, simplicity guardrails, repo layout, and verification commands for coding agents.
-- [docs/architecture.md](docs/architecture.md): system boundaries, the 5-stage BI loop, source routing, and scaling path.
-- [docs/core_schemas_and_plugins_spec.md](docs/core_schemas_and_plugins_spec.md): canonical models, DDL, plugin protocols, and as-built SSE/REST contracts (§6).
-- [docs/technical_glossary_and_decisions.md](docs/technical_glossary_and_decisions.md): technical decisions and upgrade triggers.
-- [docs/v1_1_implementation_roadmap.md](docs/v1_1_implementation_roadmap.md): v1.1 Milestones M6–M10 roadmap and verification gates.
-- [docs/v1_1_spec_intelligence_engine.md](docs/v1_1_spec_intelligence_engine.md): v1.1 Intelligence Engine spec (planner, living report, ontology, 3-tier context).
-- [docs/v1_1_spec_ux_ontology_and_extensions.md](docs/v1_1_spec_ux_ontology_and_extensions.md): v1.1 UX spec (`ReportCanvas`, `OntologyCanvas`, `ExtensionsCatalog`).
-- [docs/v1_2_implementation_roadmap_and_playbook.md](docs/v1_2_implementation_roadmap_and_playbook.md): v1.2 Milestones M11–M15 roadmap.
-- [docs/v1_2_spec_ui_motion_and_continuity.md](docs/v1_2_spec_ui_motion_and_continuity.md): v1.2 continuity, block matching, UI declutter, and motion spec.
-- [docs/v1_2_spec_admin_rbac_telemetry_and_config.md](docs/v1_2_spec_admin_rbac_telemetry_and_config.md): v1.2 modular config, RBAC, telemetry, and operator CLI spec.
-- [docs/v1_2_spec_deployment_and_dx.md](docs/v1_2_spec_deployment_and_dx.md): v1.2 deployment tiers, TLS profile, and maintainer DX guide.
+- [docs/architecture/v2_architecture.md](docs/architecture/v2_architecture.md): as-built v2.0/v2.1 distributed architecture.
+- [docs/architecture/architecture.md](docs/architecture/architecture.md): original v1 behavioral loop and evolution path.
+- [docs/architecture/core_schemas_and_plugins_spec.md](docs/architecture/core_schemas_and_plugins_spec.md): canonical models, DDL, plugin protocols, and as-built SSE/REST contracts.
+- [docs/architecture/technical_glossary_and_decisions.md](docs/architecture/technical_glossary_and_decisions.md): technical decisions and upgrade triggers.
+- [docs/specs/v2_1/vernier_v2_1_product_and_architecture_spec.md](docs/specs/v2_1/vernier_v2_1_product_and_architecture_spec.md): v2.1 product & architecture spec.
+- [docs/specs/v2_1/vernier_v2_1_implementation_plan_and_contracts.md](docs/specs/v2_1/vernier_v2_1_implementation_plan_and_contracts.md): v2.1 engineering contracts and phased roadmap.
+- [docs/archive/README.md](docs/archive/README.md): historical v0.2–v1.2 specs, roadmaps, and agent playbooks.

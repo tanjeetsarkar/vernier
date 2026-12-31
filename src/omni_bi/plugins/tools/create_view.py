@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from omni_bi.models import ActivityDetail
 from omni_bi.plugins.protocols import PluginContext, ToolBase, ToolResult, Visualizer
@@ -23,6 +24,20 @@ class CreateViewInput(BaseModel):
     params: dict[str, Any] = Field(
         description="Object containing only the selected kind's exact schema fields (no extra keys)"
     )
+
+    @field_validator("params", mode="before")
+    @classmethod
+    def _coerce_json_params(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            stripped = value.strip()
+            if stripped.startswith("{"):
+                try:
+                    parsed = json.loads(stripped)
+                    if isinstance(parsed, dict):
+                        return parsed
+                except json.JSONDecodeError:
+                    pass
+        return value
     source_ids: list[str] = Field(
         default_factory=list,
         description="Exact full ds_*/doc_* IDs observed in this run that support the view",
@@ -47,9 +62,12 @@ class CreateViewTool(ToolBase):
             "Create a visual from evidence already gathered (never invent values; run SQL/search "
             "first). Pass the kind's exact keys inside `params` (no extra keys) and exact "
             "observed `ds_*`/`doc_*` IDs in `source_ids`. Choose: kpi_strip (1-6 headlines), "
-            "chart (trends/comparisons), table (ranked/raw rows), card_list (records), "
-            "anomaly_card (outlier alert), comparison_matrix (2-6 options), ego_explorer "
-            "(one entity's links), graph (network), or brief (cited narrative). "
+            "chart (use `rich_viz` to match slot `preferred_viz_types` such as waterfall, bullet, "
+            "lollipop, sankey, treemap, sunburst, funnel, heatmap, boxplot, histogram, bubble, "
+            "network_graph, geo_choropleth, geo_point_map, timeline_gantt, multi_line, stacked_bar, "
+            "horizontal_bar, or standard bar/line/area/pie/scatter), table (ranked/raw rows), "
+            "card_list (records), anomaly_card (outlier alert), comparison_matrix (2-6 options), "
+            "ego_explorer (one entity's links), graph (network), or brief (cited narrative). "
             f"Schemas — {kinds}."
         )
 

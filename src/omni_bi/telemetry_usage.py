@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 if TYPE_CHECKING:
     from omni_bi.config import Settings
+    from vernier_contracts.settings_v2 import RuntimeLimitsConfig
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +64,23 @@ class BudgetStatus(BaseModel):
     exceeded: bool = False
 
 
+class UserBudgetStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: str
+    month: str
+    tokens_used: int = 0
+    monthly_token_limit: int = 0
+    token_percent_used: float = 0.0
+    usd_used: float = 0.0
+    monthly_usd_limit: float = 0.0
+    usd_percent_used: float = 0.0
+    warn_at_percent: int = 80
+    warn: bool = False
+    exceeded: bool = False
+    exceeded_reason: Literal["tokens", "usd"] | None = None
+
+
 class UsageBucket(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -109,12 +127,34 @@ class ProjectBudgetExceededError(RuntimeError):
         )
 
 
+class UserBudgetExceededError(RuntimeError):
+    """Raised when a user reaches their configured monthly token or USD quota."""
+
+    def __init__(self, status: UserBudgetStatus) -> None:
+        self.status = status
+        if status.exceeded_reason == "usd":
+            detail = (
+                f"User {status.user_id} exceeded monthly USD budget "
+                f"(${status.usd_used:.2f} / ${status.monthly_usd_limit:.2f} for {status.month})"
+            )
+        else:
+            detail = (
+                f"User {status.user_id} exceeded monthly token budget "
+                f"({status.tokens_used:,} / {status.monthly_token_limit:,} tokens for {status.month})"
+            )
+        super().__init__(detail)
+
+
 class UsageStore(Protocol):
     async def append_usage_event(self, event: UsageEvent) -> None: ...
 
     async def get_project_monthly_budget(self, project_id: str) -> int | None: ...
 
     async def sum_project_tokens_for_month(self, project_id: str, month: str) -> int: ...
+
+    async def get_local_user_by_id(self, user_id: str) -> dict[str, Any] | None: ...
+
+    async def sum_user_usage_for_month(self, user_id: str, month: str) -> tuple[int, float]: ...
 
 
 @dataclass(frozen=True)
@@ -308,13 +348,17 @@ async def check_project_budget(
     project_id: str,
     *,
     month: str | None = None,
+    limits: RuntimeLimitsConfig | None = None,
 ) -> BudgetStatus:
     """Return current monthly LLM token budget status for `project_id`."""
+    del settings
+    from vernier_contracts.settings_v2 import RuntimeLimitsConfig as _Limits
+
+    cfg = limits or _Limits()
     target_month = month or current_month_utc()
     override = await store.get_project_monthly_budget(project_id)
-    budgets_cfg = settings.modular.llm.budgets
     effective_limit = (
-        budgets_cfg.default_project_monthly_tokens if override is None else int(override)
+        cfg.default_org_monthly_tokens if override is None else int(override)
     )
     used = await store.sum_project_tokens_for_month(project_id, target_month)
     return compute_budget_status(
@@ -322,5 +366,76 @@ async def check_project_budget(
         month=target_month,
         tokens_used=used,
         monthly_token_budget=effective_limit,
-        warn_at_percent=budgets_cfg.warn_at_percent,
+        warn_at_percent=cfg.warn_at_percent,
+    )
+
+
+def compute_user_budget_status(
+    *,
+    user_id: str,
+    month: str,
+    tokens_used: int,
+    monthly_token_limit: int,
+    usd_used: float,
+    monthly_usd_limit: float,
+    warn_at_percent: int,
+) -> UserBudgetStatus:
+    """Compute per-user warning/exceeded flags; `0` means unlimited for either dimension."""
+    tok_lim = max(0, int(monthly_token_limit))
+    tok_used = max(0, int(tokens_used))
+    usd_lim = max(0.0, float(monthly_usd_limit))
+    usd_spent = max(0.0, float(usd_used))
+    tok_pct = round(tok_used * 100.0 / tok_lim, 1) if tok_lim > 0 else 0.0
+    usd_pct = round(usd_spent * 100.0 / usd_lim, 1) if usd_lim > 0 else 0.0
+    tok_exceeded = tok_lim > 0 and tok_used >= tok_lim
+    usd_exceeded = usd_lim > 0 and usd_spent >= usd_lim
+    exceeded_reason: Literal["tokens", "usd"] | None = (
+        "tokens" if tok_exceeded else ("usd" if usd_exceeded else None)
+    )
+    return UserBudgetStatus(
+        user_id=user_id,
+        month=month,
+        tokens_used=tok_used,
+        monthly_token_limit=tok_lim,
+        token_percent_used=tok_pct,
+        usd_used=round(usd_spent, 6),
+        monthly_usd_limit=round(usd_lim, 4),
+        usd_percent_used=usd_pct,
+        warn_at_percent=warn_at_percent,
+        warn=(
+            (tok_lim > 0 and tok_pct >= warn_at_percent)
+            or (usd_lim > 0 and usd_pct >= warn_at_percent)
+        ),
+        exceeded=tok_exceeded or usd_exceeded,
+        exceeded_reason=exceeded_reason,
+    )
+
+
+async def check_user_budget(
+    store: UsageStore,
+    limits: RuntimeLimitsConfig,
+    user_id: str,
+    *,
+    month: str | None = None,
+) -> UserBudgetStatus:
+    """Return monthly token/USD budget status for `user_id` (NULL inherits org defaults)."""
+    target_month = month or current_month_utc()
+    user_row = await store.get_local_user_by_id(user_id)
+    tok_override = user_row.get("monthly_token_limit") if user_row else None
+    usd_override = user_row.get("monthly_usd_limit") if user_row else None
+    eff_tok = (
+        limits.default_user_monthly_tokens if tok_override is None else int(tok_override)
+    )
+    eff_usd = (
+        limits.default_user_monthly_usd if usd_override is None else float(usd_override)
+    )
+    tok_used, usd_used = await store.sum_user_usage_for_month(user_id, target_month)
+    return compute_user_budget_status(
+        user_id=user_id,
+        month=target_month,
+        tokens_used=tok_used,
+        monthly_token_limit=eff_tok,
+        usd_used=usd_used,
+        monthly_usd_limit=eff_usd,
+        warn_at_percent=limits.warn_at_percent,
     )

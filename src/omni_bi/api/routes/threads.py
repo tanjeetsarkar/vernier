@@ -11,7 +11,12 @@ from omni_bi.harness.runner import NotFoundError
 from omni_bi.models import CreateRunRequest, CreateThreadRequest, Run, Thread
 from omni_bi.security.auth import AuthPrincipal
 from omni_bi.security.rbac import require_role
-from omni_bi.telemetry_usage import ProjectBudgetExceededError, check_project_budget
+from omni_bi.telemetry_usage import (
+    ProjectBudgetExceededError,
+    UserBudgetExceededError,
+    check_project_budget,
+    check_user_budget,
+)
 
 router = APIRouter(tags=["threads"])
 
@@ -48,9 +53,45 @@ async def start_run(
     principal: Annotated[AuthPrincipal, Depends(require_role("analyst"))],
 ) -> Run:
     """Start a run; follow progress at `GET /v1/runs/{run_id}/stream`."""
-    budget = await check_project_budget(services.store, services.settings, project.id)
+    limits = services.runtime_config.effective_limits()
+    budget = await check_project_budget(
+        services.store, services.settings, project.id, limits=limits
+    )
     if budget.exceeded:
-        raise HTTPException(429, str(ProjectBudgetExceededError(budget)))
+        raise HTTPException(
+            429,
+            str(ProjectBudgetExceededError(budget)),
+            headers={"X-Vernier-Budget-Scope": "project"},
+        )
+    user_budget = await check_user_budget(services.store, limits, principal.subject)
+    if user_budget.exceeded:
+        raise HTTPException(
+            429,
+            str(UserBudgetExceededError(user_budget)),
+            headers={"X-Vernier-Budget-Scope": "user"},
+        )
+    requested_model = (body.model_id or "").strip() or None
+    if requested_model is not None:
+        from omni_bi.llm_gateway import (
+            ModelNotAllowedError,
+            ProviderNotConfiguredError,
+            resolve_model_target,
+        )
+
+        try:
+            target = await resolve_model_target(
+                services.store,
+                services.settings,
+                requested_model_id=requested_model,
+                user_id=principal.subject,
+                user_role=principal.role,
+                limits=limits,
+            )
+            requested_model = target.model.model_id
+        except ModelNotAllowedError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        except ProviderNotConfiguredError as exc:
+            raise HTTPException(503, str(exc)) from exc
     try:
         return await runs.start(
             thread_id,
@@ -58,6 +99,7 @@ async def start_run(
             project_id=project.id,
             user_id=principal.subject,
             user_role=principal.role,
+            model_id=requested_model,
         )
     except NotFoundError as exc:
         raise HTTPException(404, str(exc)) from exc

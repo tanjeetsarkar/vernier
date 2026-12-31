@@ -239,6 +239,32 @@ export interface WorkspaceStatus {
   llm_provider: string
   llm_model: string
   mcp_enabled: boolean
+  deployment_mode?: 'hosted' | 'self_hosted'
+  llm_configured?: boolean
+}
+
+export interface StarterPackSummary {
+  pack_id: string
+  name: string
+  tagline: string
+  description: string
+  persona: string
+  sample_files: string[]
+  playbook_names: string[]
+  slot_count: number
+  suggested_prompts: string[]
+}
+
+export interface StarterPackLaunchResponse {
+  project_id: string
+  project_name: string
+  pack_id: string
+  report_id: string
+  dataset_ids: string[]
+  document_ids: string[]
+  playbook_ids: string[]
+  suggested_prompts: string[]
+  elapsed_ms: number
 }
 
 export interface PluginInfo {

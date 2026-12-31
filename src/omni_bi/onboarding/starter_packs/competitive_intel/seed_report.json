@@ -1,0 +1,219 @@
+{
+  "seed_sql_queries": [
+    "SELECT vendor, monthly_price_usd + ai_addon_usd AS effective_seat_usd, g2_rating FROM saas_pricing WHERE quarter = '2025-Q4' AND tier_name = 'Pro' ORDER BY effective_seat_usd DESC"
+  ],
+  "blocks": [
+    {
+      "block_id": "exec_summary",
+      "slot_id": "market_snapshot",
+      "kind": "executive_summary",
+      "title": "Executive Market Snapshot",
+      "order": 0,
+      "payload": {
+        "markdown": "Effective **Pro-tier seat costs** jumped **+12\u201326%** across 4 of 5 competitors in 2025 due to unbundled AI add-ons [{{ds:saas_pricing}}]. **Kestrel** stands out by bundling SSO and AI at **$42/seat** while lifting G2 satisfaction to **4.59** [{{doc:q4_announcements}}]."
+      },
+      "rich_viz_specs": [],
+      "source_ids": [
+        "{{ds:saas_pricing}}",
+        "{{doc:q4_announcements}}"
+      ],
+      "updated_in_version": 1
+    },
+    {
+      "block_id": "pricing_chart",
+      "slot_id": "pricing_positioning",
+      "kind": "chart",
+      "title": "Q4 Pro Effective Seat Price Breakdown",
+      "order": 1,
+      "payload": {},
+      "rich_viz_specs": [
+        {
+          "viz_id": "rv_comp_grouped",
+          "viz_type": "stacked_bar",
+          "title": "Q4 Pro Base Price vs AI Add-On ($/seat/mo)",
+          "data": [
+            {
+              "vendor": "AcmeCloud",
+              "base": 50.4,
+              "ai_addon": 12
+            },
+            {
+              "vendor": "NimbusBI",
+              "base": 42.56,
+              "ai_addon": 15
+            },
+            {
+              "vendor": "Vectorly",
+              "base": 54.34,
+              "ai_addon": 18
+            },
+            {
+              "vendor": "PulseOps",
+              "base": 30.3,
+              "ai_addon": 9
+            },
+            {
+              "vendor": "Kestrel",
+              "base": 43.89,
+              "ai_addon": 0
+            }
+          ],
+          "encoding": {
+            "x": "vendor",
+            "y": [
+              "base",
+              "ai_addon"
+            ]
+          },
+          "backing_sql": "SELECT vendor, monthly_price_usd AS base, ai_addon_usd AS ai_addon FROM saas_pricing WHERE quarter='2025-Q4' AND tier_name='Pro'",
+          "snapshot_id": "{{snap:saas_pricing}}",
+          "source_ids": [
+            "{{ds:saas_pricing}}"
+          ]
+        }
+      ],
+      "source_ids": [
+        "{{ds:saas_pricing}}"
+      ],
+      "updated_in_version": 1
+    },
+    {
+      "block_id": "feature_matrix",
+      "slot_id": "feature_matrix",
+      "kind": "comparison_matrix",
+      "title": "Competitor Feature & AI Add-On Matrix",
+      "order": 2,
+      "payload": {
+        "entities": [
+          "AcmeCloud",
+          "NimbusBI",
+          "Vectorly",
+          "PulseOps",
+          "Kestrel"
+        ],
+        "groups": [
+          {
+            "group": "Q4 2025 Pro Packaging",
+            "rows": [
+              {
+                "label": "AI Add-On ($/seat)",
+                "values": [
+                  "$12",
+                  "$15",
+                  "$18",
+                  "$9",
+                  "$0 (bundled)"
+                ],
+                "winner_idx": 4
+              },
+              {
+                "label": "Pro SSO Included",
+                "values": [
+                  "No",
+                  "No",
+                  "No",
+                  "No",
+                  "Yes"
+                ],
+                "winner_idx": 4
+              },
+              {
+                "label": "G2 Rating",
+                "values": [
+                  "4.40",
+                  "4.05",
+                  "4.60",
+                  "3.90",
+                  "4.59"
+                ],
+                "winner_idx": 2
+              }
+            ]
+          }
+        ]
+      },
+      "rich_viz_specs": [],
+      "source_ids": [
+        "{{ds:saas_pricing}}",
+        "{{doc:q4_announcements}}"
+      ],
+      "updated_in_version": 1
+    },
+    {
+      "block_id": "sentiment_scatter",
+      "slot_id": "sentiment_and_reviews",
+      "kind": "chart",
+      "title": "Price vs G2 Sentiment Positioning",
+      "order": 3,
+      "payload": {},
+      "rich_viz_specs": [
+        {
+          "viz_id": "rv_comp_scatter",
+          "viz_type": "scatter",
+          "title": "Effective Pro Seat Price vs G2 Rating (Q4)",
+          "data": [
+            {
+              "vendor": "AcmeCloud",
+              "price": 62.4,
+              "rating": 4.4
+            },
+            {
+              "vendor": "NimbusBI",
+              "price": 57.56,
+              "rating": 4.05
+            },
+            {
+              "vendor": "Vectorly",
+              "price": 72.34,
+              "rating": 4.6
+            },
+            {
+              "vendor": "PulseOps",
+              "price": 39.3,
+              "rating": 3.9
+            },
+            {
+              "vendor": "Kestrel",
+              "price": 43.89,
+              "rating": 4.59
+            }
+          ],
+          "encoding": {
+            "x": "price",
+            "y": "rating",
+            "label": "vendor"
+          },
+          "source_ids": [
+            "{{ds:saas_pricing}}"
+          ]
+        }
+      ],
+      "source_ids": [
+        "{{ds:saas_pricing}}"
+      ],
+      "updated_in_version": 1
+    },
+    {
+      "block_id": "strategic_risks",
+      "slot_id": "strategic_risks",
+      "kind": "pros_cons",
+      "title": "Strategic Takeaways, Pros & Risks",
+      "order": 4,
+      "payload": {
+        "pros": [
+          "Bundled AI + SSO creates clear value wedge vs AcmeCloud/NimbusBI",
+          "NimbusBI sentiment drop opens mid-market switching opportunity"
+        ],
+        "cons": [
+          "Unbundled AI pricing pressures ARPU benchmarks if buyers compare base sticker only",
+          "Vectorly maintains strong enterprise governance lead"
+        ]
+      },
+      "rich_viz_specs": [],
+      "source_ids": [
+        "{{doc:q4_announcements}}"
+      ],
+      "updated_in_version": 1
+    }
+  ]
+}

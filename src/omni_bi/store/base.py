@@ -22,8 +22,6 @@ from omni_bi.models import (
     Dataset,
     Decision,
     Document,
-    Edge,
-    Entity,
     EventType,
     ExecutionStatus,
     Run,
@@ -63,6 +61,7 @@ from omni_bi.reports.models import LivingReport, ReportVersionSummary
 from omni_bi.watch_models import Watch
 from vernier_contracts.batches import BatchJobCounts
 from vernier_contracts.jobs import BatchJob, BatchJobStatus, SubJob, SubJobStatus
+from vernier_contracts.reports_v2 import ReportBlueprint, ReportVersionDiff
 
 
 class SqlSecurityError(ValueError):
@@ -224,10 +223,6 @@ class MetadataStore(Protocol):
         columns: list[ColumnProfile],
         metadata: dict[str, Any] | None = None,
     ) -> Dataset | None: ...
-    async def add_entity(self, entity: Entity) -> None: ...
-    async def add_edge(self, edge: Edge) -> None: ...
-    async def list_entities(self, limit: int = 200) -> list[Entity]: ...
-    async def neighborhood(self, entity_id: str, depth: int = 2) -> list[Edge]: ...
 
     # Threads / runs / events
     async def create_thread(
@@ -386,6 +381,30 @@ class MetadataStore(Protocol):
     ) -> LivingReport | None: ...
     async def list_report_versions(self, report_id: str) -> list[ReportVersionSummary]: ...
     async def get_report_version(self, report_id: str, version: int) -> LivingReport | None: ...
+    async def get_report_blueprint(self, project_id: str) -> ReportBlueprint | None: ...
+    async def save_report_blueprint(self, blueprint: ReportBlueprint) -> ReportBlueprint: ...
+    async def save_report_with_blueprint_and_diff(
+        self,
+        report: LivingReport,
+        blueprint: ReportBlueprint,
+        diff: ReportVersionDiff | None = None,
+        *,
+        changed_block_ids: list[str] | None = None,
+        patch_summary: list[dict[str, Any]] | None = None,
+        run_id: str | None = None,
+    ) -> LivingReport: ...
+    async def get_report_version_diff(
+        self, report_id: str, from_version: int, to_version: int
+    ) -> ReportVersionDiff | None: ...
+    async def get_report_version_diff_by_id(
+        self, diff_id: str, *, project_id: str
+    ) -> ReportVersionDiff | None: ...
+    async def list_report_version_diffs(
+        self, report_id: str, *, limit: int = 30
+    ) -> list[ReportVersionDiff]: ...
+    async def update_diff_suggestion_status(
+        self, diff_id: str, slot_id: str, status: Literal["applied", "dismissed"]
+    ) -> ReportVersionDiff | None: ...
 
     # Domain ontology & rolling thread memory
     async def upsert_ontology_graph(
@@ -468,13 +487,62 @@ class MetadataStore(Protocol):
     ) -> tuple[SubJob | None, BatchJob | None]: ...
     async def cancel_batch_job(self, batch_id: str, project_id: str) -> BatchJob | None: ...
 
-    # Governance: local users, project token budgets, audit log, and usage telemetry (M14)
+    # Governance: local users, project token budgets, audit log, and usage telemetry (M14 / v2.1)
     async def create_local_user(
-        self, email: str, password_hash: str, role: str
+        self,
+        email: str,
+        password_hash: str,
+        role: str,
+        *,
+        monthly_token_limit: int | None = None,
+        monthly_usd_limit: float | None = None,
+        default_model_id: str | None = None,
+        preferences: dict[str, Any] | None = None,
     ) -> dict[str, Any]: ...
+    async def get_local_user_by_id(self, user_id: str) -> dict[str, Any] | None: ...
     async def get_local_user_by_email(self, email: str) -> dict[str, Any] | None: ...
+    async def update_local_user(
+        self,
+        user_id: str,
+        *,
+        role: Any = ...,
+        disabled: Any = ...,
+        password_hash: Any = ...,
+        monthly_token_limit: Any = ...,
+        monthly_usd_limit: Any = ...,
+        default_model_id: Any = ...,
+        preferences: Any = ...,
+    ) -> dict[str, Any] | None: ...
+    async def count_active_admins(self) -> int: ...
     async def set_local_user_role(self, email: str, role: str) -> dict[str, Any] | None: ...
     async def list_local_users(self) -> list[dict[str, Any]]: ...
+    async def sum_user_usage_for_month(self, user_id: str, month: str) -> tuple[int, float]: ...
+    async def list_user_usage_by_month(self, month: str) -> dict[str, tuple[int, float]]: ...
+
+    # Runtime settings, encrypted LLM providers, and bounded agent memory (v2.1)
+    async def get_runtime_settings(self, scope: str, category: str) -> dict[str, Any]: ...
+    async def upsert_runtime_settings(
+        self,
+        scope: str,
+        category: str,
+        values: dict[str, Any],
+        *,
+        updated_by: str | None = None,
+    ) -> None: ...
+    async def list_llm_providers(self) -> list[dict[str, Any]]: ...
+    async def get_llm_provider(self, provider_id: str) -> dict[str, Any] | None: ...
+    async def upsert_llm_provider(self, row: dict[str, Any]) -> dict[str, Any]: ...
+    async def delete_llm_provider(self, provider_id: str) -> bool: ...
+    async def get_agent_memory(self, scope: str, owner_id: str) -> dict[str, Any] | None: ...
+    async def upsert_agent_memory(
+        self,
+        scope: str,
+        owner_id: str,
+        content: str,
+        *,
+        char_limit: int,
+        updated_by: str,
+    ) -> dict[str, Any]: ...
     async def get_project_monthly_budget(self, project_id: str) -> int | None: ...
     async def set_project_monthly_budget(self, project_id: str, tokens: int | None) -> bool: ...
     async def append_audit_event(self, event: Any) -> None: ...

@@ -119,9 +119,10 @@ class SandboxClient:
         http_client: httpx.AsyncClient | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
+        self.timeout_seconds = float(timeout_seconds)
         self._owns_client = http_client is None
         self._client = http_client or httpx.AsyncClient(
-            base_url=self.base_url, timeout=timeout_seconds
+            base_url=self.base_url, timeout=self.timeout_seconds
         )
 
     async def close(self) -> None:
@@ -153,11 +154,19 @@ class SandboxClient:
         tar_bytes = await fetch_bundle(plugin_id, bundle_sha256)
         await self.upload_bundle(plugin_id, bundle_sha256, tar_bytes)
 
-    async def exec(self, req: SandboxExecRequest) -> SandboxExecResponse:
+    async def exec(
+        self,
+        req: SandboxExecRequest,
+        *,
+        timeout_seconds: float | None = None,
+    ) -> SandboxExecResponse:
+        cap = int(max(1.0, float(timeout_seconds if timeout_seconds is not None else self.timeout_seconds)))
+        effective_timeout = min(int(req.timeout_seconds), cap)
+        payload = req.model_copy(update={"timeout_seconds": effective_timeout})
         resp = await self._client.post(
             "/exec",
-            json=req.model_dump(mode="json"),
-            timeout=float(req.timeout_seconds + 10),
+            json=payload.model_dump(mode="json"),
+            timeout=float(effective_timeout + 10),
         )
         if resp.status_code >= 400:
             raise RuntimeError(f"sandbox exec failed ({resp.status_code}): {resp.text[:300]}")

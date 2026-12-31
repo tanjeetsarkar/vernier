@@ -1,0 +1,69 @@
+{
+  "pack_id": "policy_financial_synthesis",
+  "name": "Policy & Financial Research Synthesis",
+  "tagline": "Cross-check narrative PDF policy claims against multi-year budget CSVs.",
+  "description": "Pre-loaded with 200 regional budget rows (FY2021\u20132025) and a 5-page fiscal policy review PDF for automated discrepancy detection.",
+  "persona": "Policy & Equity Researchers",
+  "default_project_name": "Fiscal Policy Fact-Check Brief",
+  "report_title": "Regional Fiscal Policy & Budget Reconciliation",
+  "report_subject": "FY2021\u2013FY2025 Public Capital Budgets",
+  "trigger_keywords": [
+    "policy",
+    "budget",
+    "disbursement",
+    "fiscal",
+    "allocation",
+    "audit"
+  ],
+  "default_facets": [
+    "Core Thesis",
+    "Budget Variance",
+    "Regional Heatmap",
+    "Cross-Source Verification",
+    "Methodological Limits"
+  ],
+  "entity_types": [
+    "Region",
+    "Sector",
+    "Program",
+    "Metric",
+    "Risk"
+  ],
+  "relation_types": [
+    "ALLOCATED_TO",
+    "HAS_DISCREPANCY",
+    "AUDITED_BY",
+    "AFFECTS"
+  ],
+  "sample_files": [
+    {
+      "alias": "regional_budgets",
+      "filename": "regional_budget_outcomes_2021_2025.csv",
+      "kind": "csv",
+      "title": "Regional Budget Outcomes 2021\u20132025"
+    },
+    {
+      "alias": "policy_review",
+      "filename": "annual_fiscal_policy_review.pdf",
+      "kind": "pdf",
+      "title": "Annual Fiscal Policy Review (PDF)"
+    }
+  ],
+  "playbooks": [
+    {
+      "slug": "cross-source-fact-check",
+      "name": "cross-source-fact-check",
+      "description": "Reconcile narrative policy PDF claims against quantitative budget CSVs."
+    },
+    {
+      "slug": "variance-outlier-brief",
+      "name": "variance-outlier-brief",
+      "description": "Rank bottom-performing region-sector pairs by disbursement gap and audit findings."
+    }
+  ],
+  "suggested_prompts": [
+    "Verify every regional disbursement claim in the policy review PDF against the CSV and flag any discrepancies.",
+    "Add a region-by-sector completion heatmap and explain the bottom 3 underperforming sectors.",
+    "Show me what changed between v1 and v2 of this brief, then export a DOCX with the Fact-Check Appendix."
+  ]
+}

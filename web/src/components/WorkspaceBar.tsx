@@ -12,12 +12,12 @@ import {
 import type { Theme } from '../lib/useTheme'
 import { VernierLogo } from './VernierLogo'
 
-export type Destination = 'workspace' | 'data' | 'actions'
+export type Destination = 'workspace' | 'data' | 'actions' | 'settings'
 
 const DESTINATIONS: { id: Destination; label: string }[] = [
   { id: 'workspace', label: 'Workspace' },
-  { id: 'data', label: 'Data' },
-  { id: 'actions', label: 'Actions' },
+  { id: 'data', label: 'Evidence & Data' },
+  { id: 'actions', label: 'Monitors & Queue' },
 ]
 
 interface Props {
@@ -35,6 +35,7 @@ interface Props {
   onCreateProject: () => void
   onPatchProject: (id: string, patch: ProjectPatch) => Promise<boolean>
   onOpenExtensions: () => void
+  onOpenSettings?: () => void
   onOpenAdmin?: () => void
   principal?: AuthMe | null
   budget?: BudgetStatus | null
@@ -61,6 +62,7 @@ export function WorkspaceBar({
   onCreateProject,
   onPatchProject,
   onOpenExtensions,
+  onOpenSettings,
   onOpenAdmin,
   principal = null,
   budget = null,
@@ -203,11 +205,11 @@ export function WorkspaceBar({
           {creatingProject ? '…' : '+ New'}
         </button>
 
-        {/* Subtle Extensions plug icon button (keeps strictly 3 tabs in primary-nav) */}
+        {/* Subtle Playbooks & Packs plug icon button (keeps strictly 3 tabs in primary-nav) */}
         <button
           type="button"
-          aria-label="Extensions & Packs"
-          title="Extensions & Packs"
+          aria-label="Playbooks & Packs"
+          title="Playbooks & Packs"
           data-testid="extensions-open"
           onClick={onOpenExtensions}
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-border bg-surface text-ink-muted hover:border-brand hover:bg-surface-subtle hover:text-brand"
@@ -222,6 +224,26 @@ export function WorkspaceBar({
             />
           </svg>
         </button>
+
+        {onOpenSettings && (
+          <button
+            type="button"
+            aria-label="Settings"
+            title="Settings"
+            data-testid="settings-workspace-open"
+            onClick={onOpenSettings}
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] border transition-colors ${
+              destination === 'settings'
+                ? 'border-brand bg-brand-soft text-brand'
+                : 'border-border bg-surface text-ink-muted hover:border-brand hover:bg-surface-subtle hover:text-brand'
+            }`}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+            </svg>
+          </button>
+        )}
 
         {/* Subtle theme + settings/profile menu */}
         <div className="relative" ref={menuRef}>

@@ -8,6 +8,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from vernier_contracts.reports_v2 import RichVizSpec
+
 
 class BlockKind(StrEnum):
     EXECUTIVE_SUMMARY = "executive_summary"
@@ -24,9 +26,25 @@ class ReportBlock(BaseModel):
     kind: BlockKind
     title: str
     order: int
+    slot_id: str | None = None
+    locked: bool = False
     payload: dict[str, Any] = Field(default_factory=dict)
+    rich_viz_specs: list[RichVizSpec] = Field(default_factory=list)
     source_ids: list[str] = Field(default_factory=list)
     updated_in_version: int = 1
+
+
+class BlockProvenanceResponse(BaseModel):
+    block_id: str
+    slot_id: str | None = None
+    title: str
+    source_ids: list[str] = Field(default_factory=list)
+    sql_queries: list[str] = Field(default_factory=list)
+    snapshots: list[dict[str, Any]] = Field(default_factory=list)
+    documents: list[dict[str, Any]] = Field(default_factory=list)
+    rich_viz_backing: list[dict[str, Any]] = Field(default_factory=list)
+    passages: list[dict[str, Any]] = Field(default_factory=list)
+    version_runs: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class LivingReport(BaseModel):
@@ -68,5 +86,6 @@ class ReportPatchResult(BaseModel):
 class ReportExportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    format: Literal["markdown", "html"]
+    format: Literal["pdf", "docx", "markdown", "html"]
     version: int | None = Field(default=None, ge=1)
+    include_fact_check_appendix: bool = True

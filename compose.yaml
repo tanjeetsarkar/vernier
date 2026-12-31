@@ -98,14 +98,21 @@ services:
       INTERNAL_SERVICE_TOKEN: "${INTERNAL_SERVICE_TOKEN:-}"
       INTERNAL_RPC_ENABLED: "${INTERNAL_RPC_ENABLED:-true}"
       HARNESS_MODE: "${HARNESS_MODE:-remote}"
+      DEPLOYMENT_MODE: "${DEPLOYMENT_MODE:-self_hosted}"
       PLUGIN_MAX_BUNDLE_BYTES: "${PLUGIN_MAX_BUNDLE_BYTES:-50000000}"
       PLUGIN_MAX_EXTRACTED_BYTES: "${PLUGIN_MAX_EXTRACTED_BYTES:-150000000}"
       PLUGIN_ALLOW_AUTO_ACTIVATE_TIER_A: "${PLUGIN_ALLOW_AUTO_ACTIVATE_TIER_A:-false}"
       PLUGIN_GITHUB_ALLOWLIST: "${PLUGIN_GITHUB_ALLOWLIST:-github.com}"
       SANDBOX_URL: "http://vernier-sandbox:8090"
       OMNI_READYZ_REQUIRE_WORKER: "true"
+      EXPORT_TIMEOUT_SECONDS: "${EXPORT_TIMEOUT_SECONDS:-45}"
+      EXPORT_MAX_CONCURRENCY: "${EXPORT_MAX_CONCURRENCY:-2}"
+      EXPORT_MAX_CHART_ROWS: "${EXPORT_MAX_CHART_ROWS:-100}"
+      XDG_CACHE_HOME: "/tmp/.cache"
+      XDG_CONFIG_HOME: "/tmp/.config"
       WEB_SEARCH_URL: "${DOCKER_WEB_SEARCH_URL:-http://searxng:8080}"
       WEB_SEARCH_ALLOW_PRIVATE_HOSTS: "${DOCKER_WEB_SEARCH_ALLOW_PRIVATE_HOSTS:-true}"
+      ALLOW_PRIVATE_LLM_HOSTS: "${DOCKER_ALLOW_PRIVATE_LLM_HOSTS:-true}"
       EMBEDDING_BASE_URL: "${DOCKER_EMBEDDING_BASE_URL:-${EMBEDDING_BASE_URL:-}}"
     volumes:
       - vernier_data:/data
@@ -151,6 +158,7 @@ services:
       OMNI_DATABASE_URL: "postgresql+asyncpg://vernier:${POSTGRES_PASSWORD:-changeme}@postgres:5432/vernier"
       REDIS_URL: "redis://redis:6379/0"
       CORE_INTERNAL_URL: "http://vernier-api:8000"
+      LLM_GATEWAY_MODE: "${LLM_GATEWAY_MODE:-core}"
       INTERNAL_SERVICE_TOKEN: "${INTERNAL_SERVICE_TOKEN:-}"
       SANDBOX_URL: "http://vernier-sandbox:8090"
       HARNESS_HEALTH_HOST: "0.0.0.0"
@@ -161,6 +169,7 @@ services:
       INTERNAL_JWT_SECRET: ""
       S3_ACCESS_KEY: ""
       S3_SECRET_KEY: ""
+      LLM_API_KEY: "${HARNESS_LLM_API_KEY:-}"
     volumes:
       - ./config:/config:ro
     networks:

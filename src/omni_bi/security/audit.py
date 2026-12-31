@@ -20,8 +20,12 @@ log = logging.getLogger(__name__)
 AuditAction = Literal[
     "auth.login",
     "auth.failed",
+    "user.created",
+    "user.updated",
     "user.role_changed",
     "config.updated",
+    "provider.updated",
+    "provider.deleted",
     "secret.rotated",
     "approval.decided",
     "action.executed",
@@ -32,6 +36,7 @@ AuditAction = Literal[
     "plugin.disabled",
     "plugin.rolled_back",
     "plugin.deleted",
+    "report.exported",
 ]
 AuditOutcome = Literal["ok", "denied", "error"]
 

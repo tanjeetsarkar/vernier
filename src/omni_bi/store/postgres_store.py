@@ -17,6 +17,7 @@ from omni_bi.store.postgres_reports import PostgresReportsMixin
 from omni_bi.store.postgres_runs import PostgresRunStateMixin
 from omni_bi.store.postgres_security import PostgresSecurityMixin
 from omni_bi.store.postgres_semantic import PostgresSemanticMixin
+from omni_bi.store.postgres_settings import PostgresSettingsMixin
 from omni_bi.store.postgres_skills import PostgresSkillsMixin
 from omni_bi.store.postgres_telemetry import PostgresTelemetryMixin
 from omni_bi.store.postgres_transform_jobs import PostgresTransformJobMixin
@@ -40,6 +41,7 @@ class PostgresStore(
     PostgresWatchesMixin,
     PostgresSecurityMixin,
     PostgresGovernanceMixin,
+    PostgresSettingsMixin,
     PostgresReportsMixin,
     PostgresOntologyMixin,
     PostgresPacksMixin,

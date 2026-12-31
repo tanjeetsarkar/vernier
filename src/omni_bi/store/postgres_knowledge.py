@@ -7,7 +7,7 @@ from typing import Any
 
 import asyncpg
 
-from omni_bi.models import ColumnProfile, Dataset, Document, Edge, Entity, SearchHit, utcnow
+from omni_bi.models import ColumnProfile, Dataset, Document, SearchHit, utcnow
 from omni_bi.project_models import DEFAULT_PROJECT_ID
 from omni_bi.store.base import Chunk
 from omni_bi.store.postgres_base import (
@@ -325,81 +325,3 @@ class PostgresKnowledgeMixin(PostgresBase):
                 project_id,
             )
         return [pg_row_to_dataset(r) for r in rows]
-
-    # --- entity graph ----------------------------------------------------------------------
-
-    async def add_entity(self, entity: Entity) -> None:
-        async with self._acquire() as conn:
-            await conn.execute(
-                "INSERT INTO entities (id, name, entity_type, aliases_json, source_doc_ids_json) "
-                "VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO UPDATE SET "
-                "name=EXCLUDED.name, entity_type=EXCLUDED.entity_type, "
-                "aliases_json=EXCLUDED.aliases_json, "
-                "source_doc_ids_json=EXCLUDED.source_doc_ids_json",
-                entity.id,
-                entity.name,
-                entity.entity_type,
-                json.dumps(entity.aliases),
-                json.dumps(entity.source_doc_ids),
-            )
-
-    async def add_edge(self, edge: Edge) -> None:
-        async with self._acquire() as conn:
-            await conn.execute(
-                "INSERT INTO edges (id, source_entity_id, target_entity_id, relation, "
-                "evidence_doc_id, confidence) VALUES ($1,$2,$3,$4,$5,$6) "
-                "ON CONFLICT (id) DO UPDATE SET "
-                "source_entity_id=EXCLUDED.source_entity_id, "
-                "target_entity_id=EXCLUDED.target_entity_id, "
-                "relation=EXCLUDED.relation, evidence_doc_id=EXCLUDED.evidence_doc_id, "
-                "confidence=EXCLUDED.confidence",
-                edge.id,
-                edge.source_entity_id,
-                edge.target_entity_id,
-                edge.relation,
-                edge.evidence_doc_id,
-                edge.confidence,
-            )
-
-    async def list_entities(self, limit: int = 200) -> list[Entity]:
-        async with self._acquire() as conn:
-            rows = await conn.fetch("SELECT * FROM entities LIMIT $1", limit)
-        return [
-            Entity(
-                id=r["id"],
-                name=r["name"],
-                entity_type=r["entity_type"],
-                aliases=json.loads(r["aliases_json"]),
-                source_doc_ids=json.loads(r["source_doc_ids_json"]),
-            )
-            for r in rows
-        ]
-
-    async def neighborhood(self, entity_id: str, depth: int = 2) -> list[Edge]:
-        sql = """
-        WITH RECURSIVE reach(eid, d) AS (
-            SELECT $1::text, 0
-            UNION
-            SELECT CASE WHEN e.source_entity_id = reach.eid THEN e.target_entity_id
-                        ELSE e.source_entity_id END, reach.d + 1
-            FROM edges e JOIN reach
-              ON reach.eid IN (e.source_entity_id, e.target_entity_id)
-            WHERE reach.d < $2
-        )
-        SELECT DISTINCT e.* FROM edges e
-        WHERE e.source_entity_id IN (SELECT eid FROM reach)
-           OR e.target_entity_id IN (SELECT eid FROM reach)
-        """
-        async with self._acquire() as conn:
-            rows = await conn.fetch(sql, entity_id, max(depth - 1, 0))
-        return [
-            Edge(
-                id=r["id"],
-                source_entity_id=r["source_entity_id"],
-                target_entity_id=r["target_entity_id"],
-                relation=r["relation"],
-                evidence_doc_id=r["evidence_doc_id"],
-                confidence=float(r["confidence"]),
-            )
-            for r in rows
-        ]

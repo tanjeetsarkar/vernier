@@ -17,6 +17,7 @@ from omni_bi.plugins.packs import ResearchPack
 from omni_bi.security.audit import record_audit_event
 from omni_bi.security.auth import AuthPrincipal, get_current_principal
 from omni_bi.security.rbac import require_extension_permission, resolve_effective_role
+from vernier_contracts.reports_v2 import SectionSlot
 
 router = APIRouter(tags=["extensions"])
 
@@ -77,6 +78,7 @@ class PackUpdateRequest(BaseModel):
     entity_types: list[str] | None = None
     relation_types: list[str] | None = None
     suggested_transforms: list[str] | None = None
+    blueprint_slots: list[SectionSlot] | None = None
 
 
 class PackCreateRequest(BaseModel):
@@ -90,6 +92,7 @@ class PackCreateRequest(BaseModel):
     entity_types: list[str] = Field(min_length=1, max_length=20)
     relation_types: list[str] = Field(default_factory=lambda: list(_DEFAULT_RELATIONS), max_length=20)
     suggested_transforms: list[str] = Field(default_factory=list, max_length=10)
+    blueprint_slots: list[SectionSlot] | None = None
     enabled: bool = True
 
 
@@ -143,7 +146,22 @@ async def list_extensions(
     settings = services.settings
     registry = services.registry
     is_admin = (await resolve_effective_role(request, principal)) == "admin"
-    packs = await services.store.list_research_packs()
+    raw_packs = await services.store.list_research_packs()
+    bp_map = await services.store.get_runtime_settings("global", "pack_blueprints")
+    packs = [
+        p.model_copy(
+            update={
+                "blueprint_slots": [
+                    SectionSlot.model_validate(s)
+                    for s in (bp_map.get(p.pack_id) or [])
+                    if isinstance(s, dict)
+                ]
+            }
+        )
+        if bp_map.get(p.pack_id)
+        else p
+        for p in raw_packs
+    ]
 
     dlt_available = "dlt_connector" in registry.ingestors
     docling_ready = bool(settings.docling_url)
@@ -297,7 +315,22 @@ async def update_research_pack(
         if body.suggested_transforms is not None:
             updates["suggested_transforms"] = _clean_list(body.suggested_transforms)
     updated = existing.model_copy(update=updates)
-    return await services.store.upsert_research_pack(updated)
+    saved = await services.store.upsert_research_pack(updated)
+    if body.blueprint_slots is not None and not existing.is_builtin:
+        max_slots = services.runtime_config.effective_limits().max_report_slots
+        if len(body.blueprint_slots) > max_slots:
+            raise HTTPException(
+                422,
+                f"blueprint_slots has {len(body.blueprint_slots)} slots, exceeding max_report_slots={max_slots}",
+            )
+        reindexed = [s.model_copy(update={"order": i}) for i, s in enumerate(body.blueprint_slots)]
+        await services.store.upsert_runtime_settings(
+            "global",
+            "pack_blueprints",
+            {saved.pack_id: [s.model_dump(mode="json") for s in reindexed]},
+        )
+        saved = saved.model_copy(update={"blueprint_slots": reindexed})
+    return saved
 
 
 @router.post(
@@ -332,7 +365,22 @@ async def create_research_pack(
         enabled=body.enabled,
         is_builtin=False,
     )
-    return await services.store.upsert_research_pack(pack)
+    saved = await services.store.upsert_research_pack(pack)
+    if body.blueprint_slots is not None:
+        max_slots = services.runtime_config.effective_limits().max_report_slots
+        if len(body.blueprint_slots) > max_slots:
+            raise HTTPException(
+                422,
+                f"blueprint_slots has {len(body.blueprint_slots)} slots, exceeding max_report_slots={max_slots}",
+            )
+        reindexed = [s.model_copy(update={"order": i}) for i, s in enumerate(body.blueprint_slots)]
+        await services.store.upsert_runtime_settings(
+            "global",
+            "pack_blueprints",
+            {saved.pack_id: [s.model_dump(mode="json") for s in reindexed]},
+        )
+        saved = saved.model_copy(update={"blueprint_slots": reindexed})
+    return saved
 
 
 @router.post("/extensions/mcp/test", response_model=McpTestResponse)

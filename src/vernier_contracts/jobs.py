@@ -50,6 +50,8 @@ class RunJob(BaseModel):
     user_id: str = Field(min_length=1)
     prompt: str = Field(min_length=1, max_length=8_000)
     principal_token: str = Field(min_length=1)
+    model_id: str | None = None
+    monthly_remaining_tokens: int | None = None
     bundle_pins: dict[str, str] = Field(default_factory=dict)
     resume_approval_id: str | None = None
     batch_id: str | None = None

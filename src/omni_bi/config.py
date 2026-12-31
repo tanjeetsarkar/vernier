@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 
     omni_data_dir: Path = Path("data")
+    deployment_mode: Literal["hosted", "self_hosted"] = "self_hosted"
     omni_api_key: str | None = None
     omni_host: str = "127.0.0.1"
     omni_port: int = 8000
@@ -49,6 +50,7 @@ class Settings(BaseSettings):
     llm_api_key: str = "ollama"
     llm_model: str = "qwen2.5:3b"
     llm_timeout_seconds: float = 120.0
+    allow_private_llm_hosts: bool = False
     embedding_model: str = "nomic-embed-text"
     embedding_dim: int = 768
     embedding_base_url: str | None = None
@@ -86,6 +88,11 @@ class Settings(BaseSettings):
 
     docling_url: str | None = None
     docling_timeout_seconds: float = 60.0
+
+    # --- v2.1 Phase 4: Fact-Check Report Exports (WeasyPrint / CairoSVG / DOCX) ---
+    export_timeout_seconds: float = Field(default=45.0, ge=5.0, le=300.0)
+    export_max_concurrency: int = Field(default=2, ge=1, le=8)
+    export_max_chart_rows: int = Field(default=100, ge=10, le=500)
 
     omni_bi_auth_mode: Literal["local", "forward_auth", "oidc"] = Field(
         default="local",

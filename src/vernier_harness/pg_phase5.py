@@ -190,7 +190,10 @@ class HarnessPhase5PgMixin:
                 list(_SAFE_EVENT_TYPES),
             )
             ds_rows = await conn.fetch(
-                "SELECT name FROM datasets WHERE project_id=$1", project_id
+                "SELECT d.name FROM datasets d "
+                "JOIN project_sources p ON d.id = p.source_id "
+                "WHERE p.project_id=$1",
+                project_id,
             )
         events: list[dict[str, Any]] = []
         for row in ev_rows:

@@ -1,0 +1,93 @@
+{
+  "slots": [
+    {
+      "slot_id": "key_thesis",
+      "title": "Core Thesis & Headline Indicators",
+      "purpose": "Top-line synthesis and headline allocation/disbursement KPIs.",
+      "order": 0,
+      "allowed_block_kinds": [
+        "executive_summary",
+        "kpi_strip"
+      ],
+      "preferred_viz_types": [
+        "kpi_sparkline_grid"
+      ],
+      "merge_policy": "merge_in_place",
+      "locked": false,
+      "status": "populated"
+    },
+    {
+      "slot_id": "budget_variance",
+      "title": "Allocation vs. Disbursement Variance",
+      "purpose": "Waterfall bridges and multi-year disbursement trends.",
+      "order": 1,
+      "allowed_block_kinds": [
+        "chart"
+      ],
+      "preferred_viz_types": [
+        "waterfall",
+        "multi_line"
+      ],
+      "merge_policy": "merge_in_place",
+      "locked": false,
+      "status": "populated"
+    },
+    {
+      "slot_id": "regional_heatmap",
+      "title": "Regional & Sector Completion Matrix",
+      "purpose": "Heatmap and grouped bar breakdowns by region and sector.",
+      "order": 2,
+      "allowed_block_kinds": [
+        "chart"
+      ],
+      "preferred_viz_types": [
+        "heatmap",
+        "grouped_bar"
+      ],
+      "merge_policy": "merge_in_place",
+      "locked": false,
+      "status": "populated"
+    },
+    {
+      "slot_id": "evidence_synthesis",
+      "title": "Cross-Source Policy & Data Matrix",
+      "purpose": "Claim-by-claim reconciliation between policy PDF and SQL CSV.",
+      "order": 3,
+      "allowed_block_kinds": [
+        "comparison_matrix"
+      ],
+      "preferred_viz_types": [
+        "comparison_matrix"
+      ],
+      "merge_policy": "merge_in_place",
+      "locked": false,
+      "status": "populated"
+    },
+    {
+      "slot_id": "counterarguments",
+      "title": "Methodological Limits & Counterarguments",
+      "purpose": "Caveats, lags, and alternative interpretations.",
+      "order": 4,
+      "allowed_block_kinds": [
+        "pros_cons"
+      ],
+      "preferred_viz_types": [],
+      "merge_policy": "merge_in_place",
+      "locked": false,
+      "status": "populated"
+    },
+    {
+      "slot_id": "source_lineage",
+      "title": "Audit Trail & Verification Notes",
+      "purpose": "Reconciliation notes appended across review cycles.",
+      "order": 5,
+      "allowed_block_kinds": [
+        "narrative_section"
+      ],
+      "preferred_viz_types": [],
+      "merge_policy": "append_subpoint",
+      "locked": false,
+      "status": "populated"
+    }
+  ]
+}

@@ -1,14 +1,11 @@
-# Harness & research behavior (Admin Only)
+# Research & ontology behavior (step/tool/token limits are configured via Settings -> Admin UI)
 research:
-  max_steps: 100                  # Impact: Hard cap on tool-loop iterations per turn
-  max_tool_calls: 1000              # Impact: Hard cap on tool calls per turn
-  max_tokens: 500000              # Impact: Per-run token cap (separate from monthly budget in llm.yaml)
   max_facets: 25                  # Impact: Breadth of parallel web angles planned per broad query
-  urls_per_facet: 5              # Impact: Max pages fetched per research angle
+  urls_per_facet: 5               # Impact: Max pages fetched per research angle
   web_search_policy: "when_missing"  # Options: "always" | "when_missing" | "disabled"
   mandatory_visual_fallback: true    # Impact: Guarantees >=1 ViewSpec/ReportBlock on every run
 ontology:
-  max_triples_per_batch: 8       # Impact: Keeps extraction accurate on small models
-  default_visible_nodes: 25      # Impact: Prevents graph hairballs in OntologyCanvas
+  max_triples_per_batch: 8        # Impact: Keeps extraction accurate on small models
+  default_visible_nodes: 25       # Impact: Prevents graph hairballs in OntologyCanvas
 approvals:
-  require_hitl_for_actions: true # Impact: Forces Approver/Admin click before actions run
+  require_hitl_for_actions: true  # Impact: Forces Approver/Admin click before actions run

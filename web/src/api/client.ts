@@ -6,6 +6,7 @@ import type {
 } from './investigationTypes'
 import type { AdaptationRecord, AdaptationStatus, Playbook, SourceTelemetry } from './learningTypes'
 import type {
+  BlockProvenanceResponse,
   CustomPackCreateInput,
   ExtensionsCatalogResponse,
   LivingReport,
@@ -16,15 +17,37 @@ import type {
   PackUpdateInput,
   ProjectSessionState,
   ProjectSessionStatePatch,
+  ReportBlueprint,
+  ReportBlueprintUpdateRequest,
+  ReportExportFormat,
+  ReportVersionDiff,
   ReportVersionSummary,
   ResearchPack,
 } from './reportTypes'
 import type {
+  AdminUser,
+  AdminUserCreateInput,
+  AdminUserPatchInput,
+  LlmProviderPublic,
+  LlmProviderWriteInput,
+  ModelCatalogItem,
+  MySettingsPatch,
+  MySettingsResponse,
+  ProjectSettingsPatch,
+  ProjectSettingsResponse,
+  ProviderTestResult,
+  RuntimeLimitsConfig,
+  SecuritySettingsConfig,
+} from './settingsTypes'
+import type {
   PluginInstallResponse,
   PluginRecord,
   ScopeKind,
+  SkillAuthorRequest,
+  SkillAuthorResponse,
   SkillCommandSpec,
   SkillDiffResponse,
+  SkillDryRunResponse,
   SkillSpec,
   UnifiedSkillsCatalogResponse,
 } from './skillTypes'
@@ -53,6 +76,8 @@ import type {
   SemanticEntry,
   SemanticEntryInput,
   SourceDigest,
+  StarterPackLaunchResponse,
+  StarterPackSummary,
   StarterState,
   Thread,
   UsageSummary,
@@ -229,8 +254,11 @@ export const api = {
   },
   createThread: (title: string, projectId?: string) =>
     request<Thread>('POST', '/v1/threads', { title, project_id: projectId }),
-  startRun: (threadId: string, prompt: string, projectId?: string) =>
-    request<Run>('POST', scoped(`/v1/threads/${threadId}/runs`, projectId), { prompt }),
+  startRun: (threadId: string, prompt: string, projectId?: string, modelId?: string) =>
+    request<Run>('POST', scoped(`/v1/threads/${threadId}/runs`, projectId), {
+      prompt,
+      ...(modelId ? { model_id: modelId } : {}),
+    }),
   run: (runId: string, projectId?: string) => request<Run>('GET', scoped(`/v1/runs/${runId}`, projectId)),
   cancel: (runId: string, projectId?: string) =>
     request<Run>('POST', scoped(`/v1/runs/${runId}/cancel`, projectId)),
@@ -280,24 +308,71 @@ export const api = {
     ),
   reportVersions: (projectId: string) =>
     request<ReportVersionSummary[]>('GET', `${projectPath(projectId)}/report/versions`),
+  reportBlueprint: (projectId: string) =>
+    request<ReportBlueprint>('GET', `${projectPath(projectId)}/report/blueprint`),
+  updateReportBlueprint: (projectId: string, body: ReportBlueprintUpdateRequest) =>
+    request<ReportBlueprint>('PUT', `${projectPath(projectId)}/report/blueprint`, body),
+  reportDiffs: (projectId: string, limit = 30) =>
+    request<ReportVersionDiff[]>('GET', `${projectPath(projectId)}/report/diffs?limit=${limit}`),
+  reportDiff: (projectId: string, fromVersion?: number, toVersion?: number) => {
+    const params = new URLSearchParams()
+    if (fromVersion !== undefined) params.set('from_version', String(fromVersion))
+    if (toVersion !== undefined) params.set('to_version', String(toVersion))
+    const qs = params.toString()
+    return request<ReportVersionDiff>('GET', `${projectPath(projectId)}/report/diff${qs ? `?${qs}` : ''}`)
+  },
+  applyLockedSuggestion: (projectId: string, diffId: string, slotId: string) =>
+    request<LivingReport>(
+      'POST',
+      `${projectPath(projectId)}/report/diffs/${encodeURIComponent(diffId)}/suggestions/${encodeURIComponent(slotId)}/apply`,
+    ),
+  dismissLockedSuggestion: (projectId: string, diffId: string, slotId: string) =>
+    request<ReportVersionDiff>(
+      'POST',
+      `${projectPath(projectId)}/report/diffs/${encodeURIComponent(diffId)}/suggestions/${encodeURIComponent(slotId)}/dismiss`,
+    ),
+  blockProvenance: (projectId: string, blockId: string) =>
+    request<BlockProvenanceResponse>(
+      'GET',
+      `${projectPath(projectId)}/report/blocks/${encodeURIComponent(blockId)}/provenance`,
+    ),
   exportReport: async (
     projectId: string,
-    format: 'markdown' | 'html',
-    version?: number,
-  ): Promise<{ content: string; filename: string; contentType: string }> => {
+    format: ReportExportFormat,
+    opts?: { version?: number; includeFactCheckAppendix?: boolean },
+  ): Promise<{ blob: Blob; filename: string; contentType: string }> => {
+    const payload: Record<string, unknown> = {
+      format,
+      include_fact_check_appendix: opts?.includeFactCheckAppendix ?? true,
+    }
+    if (opts?.version !== undefined) payload.version = opts.version
     const response = await fetch(`${projectPath(projectId)}/report/export`, {
       method: 'POST',
       headers: headers({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(version !== undefined ? { format, version } : { format }),
+      body: JSON.stringify(payload),
     })
-    if (!response.ok) throw new ApiError(response.status, response.statusText)
+    if (!response.ok) {
+      const msg = (await response.text().catch(() => '')) || response.statusText
+      throw new ApiError(response.status, msg)
+    }
     const disp = response.headers.get('content-disposition') ?? ''
     const match = disp.match(/filename="([^"]+)"/)
-    const ext = format === 'html' ? 'html' : 'md'
+    const extMap: Record<ReportExportFormat, string> = {
+      pdf: 'pdf',
+      docx: 'docx',
+      html: 'html',
+      markdown: 'md',
+    }
+    const fallbackType: Record<ReportExportFormat, string> = {
+      pdf: 'application/pdf',
+      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      html: 'text/html',
+      markdown: 'text/markdown',
+    }
     return {
-      content: await response.text(),
-      filename: match?.[1] ?? `report.${ext}`,
-      contentType: response.headers.get('content-type') ?? (format === 'html' ? 'text/html' : 'text/markdown'),
+      blob: await response.blob(),
+      filename: match?.[1] ?? `report.${extMap[format]}`,
+      contentType: response.headers.get('content-type') ?? fallbackType[format],
     }
   },
   projectOntology: (
@@ -409,6 +484,54 @@ export const api = {
     const suffix = qs.toString()
     return request<UsageSummary>('GET', `/v1/admin/usage${suffix ? `?${suffix}` : ''}`)
   },
+  mySettings: () => request<MySettingsResponse>('GET', '/v1/settings/me'),
+  updateMySettings: (patch: MySettingsPatch) =>
+    request<MySettingsResponse>('PATCH', '/v1/settings/me', patch),
+  availableModels: () => request<ModelCatalogItem[]>('GET', '/v1/models/available'),
+  adminLimits: () => request<RuntimeLimitsConfig>('GET', '/v1/admin/settings/limits'),
+  updateAdminLimits: (limits: RuntimeLimitsConfig) =>
+    request<RuntimeLimitsConfig>('PUT', '/v1/admin/settings/limits', limits),
+  adminProviders: () => request<LlmProviderPublic[]>('GET', '/v1/admin/providers'),
+  createAdminProvider: (input: LlmProviderWriteInput) =>
+    request<LlmProviderPublic>('POST', '/v1/admin/providers', input),
+  updateAdminProvider: (providerId: string, input: LlmProviderWriteInput) =>
+    request<LlmProviderPublic>(
+      'PUT',
+      `/v1/admin/providers/${encodeURIComponent(providerId)}`,
+      input,
+    ),
+  deleteAdminProvider: (providerId: string) =>
+    request<void>('DELETE', `/v1/admin/providers/${encodeURIComponent(providerId)}`),
+  testAdminProvider: (providerId: string) =>
+    request<ProviderTestResult>(
+      'POST',
+      `/v1/admin/providers/${encodeURIComponent(providerId)}/test`,
+    ),
+  adminUsers: (month?: string) =>
+    request<AdminUser[]>('GET', `/v1/admin/users${month ? `?month=${encodeURIComponent(month)}` : ''}`),
+  createAdminUser: (input: AdminUserCreateInput) =>
+    request<AdminUser>('POST', '/v1/admin/users', input),
+  updateAdminUser: (userId: string, patch: AdminUserPatchInput) =>
+    request<AdminUser>('PATCH', `/v1/admin/users/${encodeURIComponent(userId)}`, patch),
+  projectSettings: (projectId: string) =>
+    request<ProjectSettingsResponse>('GET', `/v1/settings/projects/${encodeURIComponent(projectId)}`),
+  updateProjectSettings: (projectId: string, patch: ProjectSettingsPatch) =>
+    request<ProjectSettingsResponse>('PATCH', `/v1/settings/projects/${encodeURIComponent(projectId)}`, patch),
+  adminSecuritySettings: () =>
+    request<SecuritySettingsConfig>('GET', '/v1/admin/settings/security'),
+  updateAdminSecuritySettings: (cfg: SecuritySettingsConfig) =>
+    request<SecuritySettingsConfig>('PUT', '/v1/admin/settings/security', cfg),
+  authorSkill: (input: SkillAuthorRequest) =>
+    request<SkillAuthorResponse>('POST', '/v1/skills/author', input),
+  dryRunSkill: (input: Omit<SkillAuthorRequest, 'scope' | 'project_id' | 'version'>) =>
+    request<SkillDryRunResponse>('POST', '/v1/skills/dry-run', input),
+  starterPacks: () => request<StarterPackSummary[]>('GET', '/v1/onboarding/starter-packs'),
+  launchStarterPack: (packId: string, projectName?: string) =>
+    request<StarterPackLaunchResponse>(
+      'POST',
+      `/v1/onboarding/starter-packs/${encodeURIComponent(packId)}/launch`,
+      projectName ? { project_name: projectName } : {},
+    ),
 }
 
 /** Split an SSE byte stream into complete `data:` payloads; returns the unconsumed remainder. */

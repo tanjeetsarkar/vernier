@@ -21,6 +21,16 @@ from omni_bi.api.deps import ServicesDep
 from omni_bi.harness.auto_visualizer import derive_safe_title, ensure_mandatory_view
 from omni_bi.harness.context_manager import ContextManager
 from omni_bi.harness.events import EventBus, RunEventBus
+from omni_bi.harness.llm import chat_with_options
+from omni_bi.harness.provenance import harvest_provenance_from_tool_outputs
+from omni_bi.llm_gateway import (
+    LlmGatewayError,
+    LlmGatewayTimeoutError,
+    ModelNotAllowedError,
+    ProviderNotConfiguredError,
+    execute_gateway_chat,
+    resolve_model_target,
+)
 from omni_bi.models import (
     TERMINAL_STATUSES,
     ApprovalRequest,
@@ -37,7 +47,11 @@ from omni_bi.plugins.packs import select_pack_for_query
 from omni_bi.plugins.protocols import ToolResult
 from omni_bi.plugins.tools.record_decision import record_decision_source_yield
 from omni_bi.redact import redact_text
-from omni_bi.reports import apply_report_patches, build_followup_patches, build_initial_report
+from omni_bi.reports import (
+    build_default_blueprint,
+    infer_blueprint_from_existing_report,
+    reconcile_turn_into_report,
+)
 from omni_bi.security.audit import AuditAction, record_audit_event
 from omni_bi.security.auth import AuthPrincipal, Role
 from omni_bi.security.principal_jwt import (
@@ -53,11 +67,19 @@ from omni_bi.security.rbac import ROLE_RANK, capabilities_for_role
 from omni_bi.store.base import MetadataStore
 from omni_bi.telemetry_usage import usage_scope
 from vernier_contracts.principal import canonical_args_digest
+from vernier_contracts.reports_v2 import (
+    ReportBlueprint,
+    ReportReconciliationBundle,
+    RichVizSpec,
+)
 from vernier_contracts.rpc import (
     InternalActionRequest,
     InternalApprovalCreateRequest,
     InternalApprovalResponse,
     InternalAuditRequest,
+    InternalLlmChatRequest,
+    InternalLlmChatResponse,
+    InternalLlmToolCall,
     InternalToolRequest,
     InternalToolResponse,
     InternalToolSpec,
@@ -397,13 +419,21 @@ async def commit_run(
         answer = answer.replace(bad, "unverified-source")
 
     try:
-        provenance = (
+        seed_provenance = (
             ExecutionProvenance.model_validate(body.provenance)
             if body.provenance
             else ExecutionProvenance()
         )
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=redact_text(str(exc), 400)) from exc
+    provenance = await harvest_provenance_from_tool_outputs(
+        services.store,
+        principal.project_id,
+        seed=seed_provenance,
+        sql_results=body.sql_results,
+        doc_snippets=body.doc_snippets,
+        verified_ids=verified_observed,
+    )
     if unverified_ids and "unverified_claim" not in provenance.uncertainty_flags:
         provenance.uncertainty_flags.append("unverified_claim")
 
@@ -450,85 +480,6 @@ async def commit_run(
             citations.append(cit)
 
     bus = _bus(services)
-    report_version: int | None = None
-    if body.update_living_report:
-        rpt_step_id = new_id("stp")
-        rpt_started = time.monotonic()
-        await bus.publish(
-            run_id,
-            "step_started",
-            {"step_id": rpt_step_id, "kind": "synthesis", "label": "Updating living report"},
-        )
-        rpt_summary = "Living report unchanged"
-        existing_report = await services.store.get_latest_report(principal.project_id)
-        if existing_report is None:
-            report = build_initial_report(
-                project_id=principal.project_id,
-                query=run.prompt,
-                answer=answer,
-                views=persisted_views,
-                sql_results=body.sql_results,
-                doc_snippets=body.doc_snippets,
-                citations=citations,
-                provenance=provenance,
-            )
-            changed = [b.block_id for b in report.blocks]
-            await services.store.save_living_report(
-                report,
-                changed_block_ids=changed,
-                patch_summary=[{"op": "init", "block_count": len(changed)}],
-                run_id=run_id,
-            )
-            report_version = report.version
-            rpt_summary = f"Created report v{report.version} ({len(changed)} block(s))"
-            await bus.publish(
-                run_id,
-                "report_patched",
-                {"version": report.version, "changed_block_ids": changed},
-            )
-        else:
-            patches = build_followup_patches(
-                existing_report,
-                query=run.prompt,
-                answer=answer,
-                views=persisted_views,
-                citations=citations,
-                provenance=provenance,
-            )
-            patch_res = apply_report_patches(existing_report, patches)
-            if patch_res.changed_block_ids:
-                await services.store.save_living_report(
-                    patch_res.report,
-                    changed_block_ids=patch_res.changed_block_ids,
-                    patch_summary=[
-                        {"op": p.op, "block_id": p.block_id} for p in patch_res.applied_patches
-                    ],
-                    run_id=run_id,
-                )
-                report_version = patch_res.report.version
-                rpt_summary = f"Updated report v{patch_res.report.version} ({len(patch_res.changed_block_ids)} block(s))"
-                await bus.publish(
-                    run_id,
-                    "report_patched",
-                    {
-                        "version": patch_res.report.version,
-                        "changed_block_ids": patch_res.changed_block_ids,
-                    },
-                )
-            else:
-                report_version = existing_report.version
-        await bus.publish(
-            run_id,
-            "step_completed",
-            {
-                "step_id": rpt_step_id,
-                "status": "ok",
-                "summary": rpt_summary,
-                "details": [],
-                "duration_ms": int((time.monotonic() - rpt_started) * 1000),
-            },
-        )
-
     nodes_added = 0
     edges_added = 0
     parsed_triples: list[ExtractedTriple] = []
@@ -620,6 +571,114 @@ async def commit_run(
         },
     )
 
+    report_version: int | None = None
+    blueprint_version: int | None = None
+    diff_id: str | None = None
+    if body.update_living_report:
+        rpt_step_id = new_id("stp")
+        rpt_started = time.monotonic()
+        await bus.publish(
+            run_id,
+            "step_started",
+            {"step_id": rpt_step_id, "kind": "synthesis", "label": "Reconciling living brief"},
+        )
+        rpt_summary = "Living brief unchanged"
+        existing_report = await services.store.get_latest_report(principal.project_id)
+        existing_bp = await services.store.get_report_blueprint(principal.project_id)
+        proj_prefs = await services.store.get_runtime_settings(
+            f"project:{principal.project_id}", "preferences"
+        )
+        draft_bp: ReportBlueprint | None = None
+        if isinstance(proj_prefs.get("draft_blueprint"), dict):
+            try:
+                draft_bp = ReportBlueprint.model_validate(proj_prefs["draft_blueprint"])
+            except ValidationError:
+                draft_bp = None
+        active_pack_id = str(
+            proj_prefs.get("active_pack_id")
+            or (existing_report.pack_id if existing_report else "general")
+        )
+        packs = await services.store.list_research_packs()
+        active_pack = next((p for p in packs if p.pack_id == active_pack_id), None)
+        max_slots = services.runtime_config.effective_limits().max_report_slots
+
+        parsed_bundle: ReportReconciliationBundle | None = None
+        if body.report_reconciliation:
+            try:
+                parsed_bundle = ReportReconciliationBundle.model_validate(body.report_reconciliation)
+            except ValidationError:
+                parsed_bundle = None
+        extra_viz: list[RichVizSpec] = []
+        for raw_rv in body.rich_viz_specs:
+            try:
+                extra_viz.append(RichVizSpec.model_validate(raw_rv))
+            except ValidationError:
+                continue
+
+        onto_nodes = await services.store.list_ontology_nodes(principal.project_id)
+        onto_edges = await services.store.list_ontology_edges(principal.project_id) if onto_nodes else []
+        reconciled_report, reconciled_bp, diff, changed = reconcile_turn_into_report(
+            project_id=principal.project_id,
+            existing_report=existing_report,
+            existing_blueprint=existing_bp,
+            draft_blueprint=draft_bp,
+            active_pack=active_pack,
+            max_slots=max_slots,
+            run_id=run_id,
+            query=run.prompt,
+            answer=answer,
+            views=persisted_views,
+            sql_results=body.sql_results,
+            doc_snippets=body.doc_snippets,
+            citations=citations,
+            provenance=provenance,
+            reconciliation=parsed_bundle,
+            extra_rich_viz=extra_viz,
+            verified_source_ids=verified_observed,
+            ontology_nodes=[n.model_dump(mode="json") for n in onto_nodes[:25]],
+            ontology_edges=[e.model_dump(mode="json") for e in onto_edges[:30]],
+            trigger_reason=body.trigger_reason,
+        )
+        await services.store.save_report_with_blueprint_and_diff(
+            reconciled_report,
+            reconciled_bp,
+            diff,
+            changed_block_ids=changed,
+            patch_summary=[
+                {"op": "init" if existing_report is None else "reconcile", "slot_id": d.slot_id, "change_type": d.change_type}
+                for d in diff.block_diffs
+            ],
+            run_id=run_id,
+        )
+        report_version = reconciled_report.version
+        blueprint_version = reconciled_bp.version
+        diff_id = diff.id if diff.block_diffs else None
+        locked_count = sum(1 for d in diff.block_diffs if d.change_type == "locked_suggestion")
+        if changed or locked_count:
+            rpt_summary = diff.summary or f"Updated living brief v{report_version}"
+            await bus.publish(
+                run_id,
+                "report_patched",
+                {
+                    "version": report_version,
+                    "blueprint_version": blueprint_version,
+                    "diff_id": diff_id,
+                    "changed_block_ids": changed,
+                    "locked_suggestion_count": locked_count,
+                },
+            )
+        await bus.publish(
+            run_id,
+            "step_completed",
+            {
+                "step_id": rpt_step_id,
+                "status": "ok",
+                "summary": rpt_summary,
+                "details": [],
+                "duration_ms": int((time.monotonic() - rpt_started) * 1000),
+            },
+        )
+
     await services.store.update_run(
         run_id, status="completed", final_answer=answer, provenance=provenance
     )
@@ -646,6 +705,8 @@ async def commit_run(
         view_spec_ids=[v.id for v in persisted_views],
         unverified_ids=unverified_ids,
         report_version=report_version,
+        blueprint_version=blueprint_version,
+        diff_id=diff_id,
         ontology_nodes_added=nodes_added,
         ontology_edges_added=edges_added,
     )
@@ -662,17 +723,52 @@ async def get_project_intel(
     if project_id != principal.project_id:
         raise HTTPException(status_code=403, detail="project_id does not match principal token")
 
-    await services.require_project(project_id)
+    project = await services.require_project(project_id)
     report = await services.store.get_latest_report(project_id)
     nodes = await services.store.list_ontology_nodes(project_id)
     edges = await services.store.list_ontology_edges(project_id) if nodes else []
     datasets = await services.store.list_datasets(project_id=project_id)
+    documents = await services.store.list_documents(limit=40, project_id=project_id)
+    semantic_entries = await services.store.list_semantic_entries(
+        endorsed_only=True, project_id=project_id
+    )
+    semantic_md = "\n".join(
+        f"- {e.name} [{e.kind}]: {e.description}"
+        + (f" | SQL: {e.sql_expression}" if e.sql_expression else "")
+        for e in semantic_entries[:30]
+    )
+    ws = await services.store.get_workspace_settings()
+    proj_prefs = await services.store.get_runtime_settings(
+        f"project:{project_id}", "preferences"
+    )
+    active_pack_id = str(proj_prefs.get("active_pack_id") or (report.pack_id if report else "general"))
+    packs = await services.store.list_research_packs()
+    matched_pack = next((p for p in packs if p.pack_id == active_pack_id), None)
+    active_pack_dict = matched_pack.model_dump(mode="json") if matched_pack is not None else None
 
     top_nodes, top_edges, _ = rank_subgraph(nodes, edges, limit=15) if nodes else ([], [], 0)
     tier1_text, has_intel = await ContextManager(services.store).build_tier1(project_id)
 
     report_outline: dict[str, Any] | None = None
     covered_facets: list[str] = []
+    max_slots = services.runtime_config.effective_limits().max_report_slots
+    bp = await services.store.get_report_blueprint(project_id)
+    if bp is None and isinstance(proj_prefs.get("draft_blueprint"), dict):
+        try:
+            bp = ReportBlueprint.model_validate(proj_prefs["draft_blueprint"])
+        except ValidationError:
+            bp = None
+    if bp is None and report is not None:
+        bp = infer_blueprint_from_existing_report(report, matched_pack, max_slots=max_slots)
+    elif bp is None:
+        bp = build_default_blueprint(
+            matched_pack,
+            report_id=f"pending_{project_id}",
+            project_id=project_id,
+            title=project.name,
+            max_slots=max_slots,
+        )
+
     if report is not None:
         covered_facets = list(report.covered_facets)
         report_outline = {
@@ -682,13 +778,15 @@ async def get_project_intel(
             "pack_id": report.pack_id,
             "version": report.version,
             "blocks": [
-                {"block_id": b.block_id, "kind": str(b.kind), "title": b.title, "order": b.order}
+                {"block_id": b.block_id, "slot_id": b.slot_id, "kind": str(b.kind), "title": b.title, "order": b.order, "locked": b.locked}
                 for b in sorted(report.blocks, key=lambda item: item.order)
             ],
         }
 
     return ProjectIntelSnapshot(
         project_id=project_id,
+        project_name=project.name,
+        deployment_mode=services.settings.deployment_mode,
         report_outline=report_outline,
         covered_facets=covered_facets,
         top_nodes=[n.model_dump(mode="json") for n in top_nodes],
@@ -697,14 +795,93 @@ async def get_project_intel(
             {
                 "id": d.id,
                 "name": d.name,
+                "snapshot_id": d.active_snapshot_path,
                 "row_count": d.row_count,
                 "columns": [{"name": c.name, "dtype": c.dtype} for c in d.columns],
             }
             for d in datasets
         ],
+        documents=[
+            {
+                "id": doc.id,
+                "title": doc.title,
+                "ingested_at": doc.ingested_at.isoformat(),
+            }
+            for doc in documents
+        ],
+        semantic_metrics_md=semantic_md,
+        blueprint=bp.model_dump(mode="json"),
+        active_pack=active_pack_dict,
+        web_search_enabled=ws.web_search_enabled,
         has_project_intelligence=has_intel,
         tier1_text=tier1_text,
     )
+
+
+@router.post("/llm/chat", response_model=InternalLlmChatResponse)
+async def gateway_llm_chat(
+    body: InternalLlmChatRequest,
+    services: ServicesDep,
+    principal: InternalPrincipalDep,
+) -> InternalLlmChatResponse:
+    """Zero-trust LLM completion gateway: decrypts keys & enforces SSRF strictly inside Core."""
+    require_capability(principal, "research:run")
+    limits = services.runtime_config.effective_limits()
+    if services.settings.llm_provider == "mock" and not body.model_id:
+        resp = await chat_with_options(
+            services.llm, body.messages, body.tools, temperature=body.temperature
+        )
+        return InternalLlmChatResponse(
+            content=resp.content,
+            tool_calls=[
+                InternalLlmToolCall(id=tc.id, name=tc.name, arguments=tc.arguments)
+                for tc in resp.tool_calls
+            ],
+            prompt_tokens=resp.prompt_tokens,
+            completion_tokens=resp.completion_tokens,
+            cached_tokens=0,
+            estimated_cost_usd=0.0,
+            resolved_model_id=services.llm.model,
+            provider_id="mock",
+        )
+    try:
+        target = await resolve_model_target(
+            services.store,
+            services.settings,
+            requested_model_id=body.model_id,
+            user_id=principal.sub,
+            user_role=principal.role,
+            limits=limits,
+            tier=body.tier,
+        )
+    except ModelNotAllowedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ProviderNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    timeout = float(body.timeout_seconds or limits.llm_timeout_seconds)
+    transport = services.extras.get("llm_gateway_transport")
+    resolver = services.extras.get("llm_gateway_resolver")
+    try:
+        return await execute_gateway_chat(
+            target,
+            messages=body.messages,
+            tools=body.tools,
+            temperature=body.temperature,
+            timeout_seconds=timeout,
+            allow_private_hosts=services.settings.allow_private_llm_hosts,
+            transport=transport,
+            resolver=resolver,
+        )
+    except LlmGatewayTimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except LlmGatewayError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        log.warning("LLM gateway request failed (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=502, detail=redact_text(f"{type(exc).__name__}: {exc}", 300)
+        ) from exc
 
 
 @router.post("/auth/refresh", response_model=TokenRefreshResponse)

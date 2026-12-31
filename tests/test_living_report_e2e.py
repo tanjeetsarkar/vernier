@@ -96,7 +96,7 @@ async def test_two_turn_living_report_preserves_v1_and_exports(
     assert {"executive_summary", "kpi_strip", "chart", "pros_cons", "narrative_section"} <= kinds_v1
     v1_exec_md = next(b["payload"]["markdown"] for b in r1["blocks"] if b["block_id"] == "exec_summary")
 
-    # Turn 2: follow-up question -> patches LivingReport incrementally to v2.
+    # Turn 2: follow-up question -> reconciles in place inside existing blueprint slots (0 duplicates).
     use_script(
         [
             MockTurn(
@@ -111,10 +111,12 @@ async def test_two_turn_living_report_preserves_v1_and_exports(
     events2 = await events_of(client, run2_id)
     rp2 = next(e.payload for e in events2 if e.event_type == "report_patched")
     assert rp2["version"] == 2
-    assert "followup_v2" in rp2["changed_block_ids"]
+    assert "pros_cons" in rp2["changed_block_ids"]
+    assert "followup_v2" not in rp2["changed_block_ids"]
 
     r2 = (await client.get("/v1/projects/prj_default/report")).json()
     assert r2["version"] == 2
+    assert len(r2["blocks"]) == len(r1["blocks"])
     by_id = {b["block_id"]: b for b in r2["blocks"]}
 
     # Untouched v1 blocks remain preserved verbatim with updated_in_version == 1.
@@ -124,20 +126,37 @@ async def test_two_turn_living_report_preserves_v1_and_exports(
     assert by_id["primary_chart"]["updated_in_version"] == 1
     assert by_id["key_findings"]["updated_in_version"] == 1
 
-    # Appended/updated v2 blocks carry updated_in_version == 2.
-    assert by_id["followup_v2"]["updated_in_version"] == 2
-    assert "single-supplier concentration" in by_id["followup_v2"]["payload"]["markdown"]
+    # Risk follow-up merged in place inside pros_cons at v2 (no duplicate followup_v2 block).
+    assert by_id["pros_cons"]["updated_in_version"] == 2
+    assert any(
+        "single-supplier concentration" in str(c.get("text", ""))
+        for c in by_id["pros_cons"]["payload"]["cons"]
+    )
+    assert "followup_v2" not in by_id
+
+    # Blueprint + Version Diff endpoints return canonical slots and v1->v2 diff.
+    bp = (await client.get("/v1/projects/prj_default/report/blueprint")).json()
+    assert len(bp["slots"]) >= 4
+    diff = (
+        await client.get(
+            "/v1/projects/prj_default/report/diff",
+            params={"from_version": 1, "to_version": 2},
+        )
+    ).json()
+    assert diff["from_version"] == 1 and diff["to_version"] == 2
+    assert any(d["slot_id"] == "strengths_and_risks" for d in diff["block_diffs"])
 
     # Version history and historical snapshot endpoint.
     versions = (await client.get("/v1/projects/prj_default/report/versions")).json()
     assert [v["version"] for v in versions] == [1, 2]
     assert versions[0]["run_id"] == run1_id
     assert versions[1]["run_id"] == run2_id
-    assert "followup_v2" in versions[1]["changed_block_ids"]
+    assert "pros_cons" in versions[1]["changed_block_ids"]
 
     hist_v1 = (await client.get("/v1/projects/prj_default/report", params={"version": 1})).json()
     assert hist_v1["version"] == 1
-    assert all(b["block_id"] != "followup_v2" for b in hist_v1["blocks"])
+    hist_pros = next(b for b in hist_v1["blocks"] if b["block_id"] == "pros_cons")
+    assert all("single-supplier concentration" not in str(c.get("text", "")) for c in hist_pros["payload"]["cons"])
 
     # Export endpoints (Markdown & HTML).
     md_resp = await client.post(

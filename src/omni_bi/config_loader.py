@@ -94,33 +94,15 @@ class ModelsConfig(BaseModel):
     embedding: str = "nomic-embed-text"
 
 
-class BudgetsConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    default_project_monthly_tokens: int = Field(default=2_000_000, ge=0)
-    warn_at_percent: int = Field(default=80, ge=1, le=100)
-
-
-class TimeoutsConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    llm_seconds: float = Field(default=120.0, gt=0)
-
-
 class LlmConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     models: ModelsConfig = Field(default_factory=ModelsConfig)
-    budgets: BudgetsConfig = Field(default_factory=BudgetsConfig)
-    timeouts: TimeoutsConfig = Field(default_factory=TimeoutsConfig)
 
 
 class ResearchConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    max_steps: int = Field(default=12, ge=1, le=100)
-    max_tool_calls: int = Field(default=24, ge=1, le=1000)
-    max_tokens: int = Field(default=500_000, ge=100)
     max_facets: int = Field(default=5, ge=1, le=25)
     urls_per_facet: int = Field(default=3, ge=1, le=10)
     web_search_policy: Literal["always", "when_missing", "disabled"] = "when_missing"
@@ -311,8 +293,6 @@ def yaml_to_settings_overrides(config_dir: Path | None = None) -> dict[str, Any]
             overrides["llm_model"] = parsed_llm.models.primary
         if _nested_get(raw, "models", "embedding")[0]:
             overrides["embedding_model"] = parsed_llm.models.embedding
-        if _nested_get(raw, "timeouts", "llm_seconds")[0]:
-            overrides["llm_timeout_seconds"] = parsed_llm.timeouts.llm_seconds
 
     agents_path = base / "agents.yaml"
     if agents_path.is_file():
@@ -399,22 +379,15 @@ def render_starter_configs(
             "  fetch_timeout_seconds: 15      # Impact: Max wait per web page fetch\n"
         ),
         "llm.yaml": (
-            "# Dual-model routing, budgets & timeouts (Admin Only)\n"
+            "# Default model routing (limits, timeouts & budgets are configured in Admin UI)\n"
             "models:\n"
             f'  primary: "{llm_primary}"          # Planning & Living Report synthesis (e.g. "openai/gpt-4o-mini")\n'
             f'  fast: "{llm_fast}"             # Ontology triples & thread compression (~60% cost savings)\n'
             f'  embedding: "{embedding_model}"   # Vector search indexing\n'
-            "budgets:\n"
-            "  default_project_monthly_tokens: 2000000  # Impact: Enforced in M14 when project hits monthly cap\n"
-            "  warn_at_percent: 80                      # Impact: Shows amber budget warning pill\n"
-            "timeouts:\n"
-            "  llm_seconds: 120\n"
         ),
         "agents.yaml": (
-            "# Harness & research behavior (Admin Only)\n"
+            "# Research & ontology behavior (step/tool/token limits are configured in Admin UI)\n"
             "research:\n"
-            "  max_steps: 12                  # Impact: Hard cap on tool-loop iterations per turn\n"
-            "  max_tool_calls: 24             # Impact: Hard cap on tool calls per turn\n"
             "  max_facets: 5                  # Impact: Breadth of parallel web angles planned per broad query\n"
             "  urls_per_facet: 3              # Impact: Max pages fetched per research angle\n"
             '  web_search_policy: "when_missing"  # Options: "always" | "when_missing" | "disabled"\n'

@@ -22,9 +22,10 @@ from omni_bi.security.principal_jwt import sign_principal_token
 from omni_bi.security.rbac import ROLE_RANK
 from omni_bi.services import Services
 from omni_bi.store.redis_setup import STREAM_HARNESS_RUN, STREAM_LEARNING_COMPLETED
-from omni_bi.telemetry_usage import check_project_budget
+from omni_bi.telemetry_usage import check_project_budget, check_user_budget
 from vernier_contracts.batches import LearningCompletedEvent
 from vernier_contracts.jobs import RunBudget, RunJob
+from vernier_contracts.settings_v2 import RuntimeLimitsConfig
 
 log = logging.getLogger(__name__)
 
@@ -47,31 +48,51 @@ class RunManager:
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._user_ids: dict[str, str] = {}
         self._user_roles: dict[str, Role] = {}
+        self._model_ids: dict[str, str | None] = {}
 
     def _is_remote(self) -> bool:
         return self.services.settings.harness_mode == "remote"
 
+    def _effective_limits(self) -> RuntimeLimitsConfig:
+        cache = getattr(self.services, "runtime_config", None)
+        if cache is not None and callable(getattr(cache, "effective_limits", None)):
+            return cache.effective_limits()
+        return RuntimeLimitsConfig()
+
     def _run_budget(self, *, remaining_monthly_tokens: int | None = None) -> RunBudget:
-        research_cfg = self.services.settings.modular.agents.research
-        max_tokens = max(100, int(research_cfg.max_tokens))
+        limits = self._effective_limits()
+        max_tokens = max(100, int(limits.max_tokens_per_run))
         if remaining_monthly_tokens is not None:
             max_tokens = max(100, min(max_tokens, int(remaining_monthly_tokens)))
         return RunBudget(
-            max_steps=research_cfg.max_steps,
-            max_tool_calls=research_cfg.max_tool_calls,
+            max_steps=limits.max_steps,
+            max_tool_calls=limits.max_tool_calls,
             max_tokens=max_tokens,
-            default_timeout_seconds=self.services.settings.default_timeout_seconds,
+            default_timeout_seconds=limits.wall_clock_seconds,
         )
 
-    async def _remote_budget_for_project(self, project_id: str) -> RunBudget:
+    async def _remote_budget_for_project(
+        self, project_id: str, *, user_id: str | None = None
+    ) -> tuple[RunBudget, int | None]:
+        limits = self._effective_limits()
         remaining: int | None = None
         try:
-            status = await check_project_budget(self.store, self.services.settings, project_id)
+            status = await check_project_budget(
+                self.store, self.services.settings, project_id, limits=limits
+            )
             if status.monthly_token_budget > 0:
                 remaining = max(100, status.monthly_token_budget - status.tokens_used)
         except Exception:
             log.debug("Could not compute remaining monthly token budget for %s", project_id)
-        return self._run_budget(remaining_monthly_tokens=remaining)
+        if user_id:
+            try:
+                user_status = await check_user_budget(self.store, limits, user_id)
+                if user_status.monthly_token_limit > 0:
+                    user_rem = max(100, user_status.monthly_token_limit - user_status.tokens_used)
+                    remaining = user_rem if remaining is None else min(remaining, user_rem)
+            except Exception:
+                log.debug("Could not compute remaining user token budget for %s", user_id)
+        return self._run_budget(remaining_monthly_tokens=remaining), remaining
 
     async def _resolve_run_initiator(
         self, run_id: str, project_id: str
@@ -111,6 +132,7 @@ class RunManager:
         project_id: str | None = None,
         user_id: str = "local",
         user_role: Role = "analyst",
+        model_id: str | None = None,
     ) -> Run:
         thread = await self.store.get_thread(thread_id)
         if thread is None or (project_id is not None and project_id != thread.project_id):
@@ -129,12 +151,16 @@ class RunManager:
         actor = user_id or "local"
         self._user_ids[run.id] = actor
         self._user_roles[run.id] = user_role
+        self._model_ids[run.id] = model_id
         if self._is_remote():
             token = sign_principal_token(
                 AuthPrincipal(subject=actor, role=user_role),
                 self.services.settings,
                 project_id=thread.project_id,
                 run_id=run.id,
+            )
+            budget, monthly_remaining = await self._remote_budget_for_project(
+                thread.project_id, user_id=actor
             )
             job = RunJob(
                 run_id=run.id,
@@ -143,19 +169,31 @@ class RunManager:
                 user_id=actor,
                 prompt=prompt,
                 principal_token=token,
-                budget=await self._remote_budget_for_project(thread.project_id),
+                model_id=model_id,
+                monthly_remaining_tokens=monthly_remaining,
+                budget=budget,
                 idempotency_key=f"run:{run.id}:init",
             )
             await self._enqueue_remote(job)
         else:
-            self._spawn(run.id, user_id=actor)
+            self._spawn(run.id, user_id=actor, model_id=model_id)
         return run
 
     def _spawn(
-        self, run_id: str, approval_id: str | None = None, *, user_id: str = "local"
+        self,
+        run_id: str,
+        approval_id: str | None = None,
+        *,
+        user_id: str = "local",
+        model_id: str | None = None,
     ) -> None:
         task = asyncio.create_task(
-            self.engine.run(run_id, resume_approval_id=approval_id, user_id=user_id),
+            self.engine.run(
+                run_id,
+                resume_approval_id=approval_id,
+                user_id=user_id,
+                model_id=model_id,
+            ),
             name=f"run:{run_id}",
         )
         self._tasks[run_id] = task
@@ -249,12 +287,16 @@ class RunManager:
         resume_user, resume_role = await self._resolve_run_initiator(
             approval.run_id, run.project_id
         )
+        resume_model_id = self._model_ids.get(approval.run_id)
         if self._is_remote():
             token = sign_principal_token(
                 AuthPrincipal(subject=resume_user, role=resume_role),
                 self.services.settings,
                 project_id=run.project_id,
                 run_id=approval.run_id,
+            )
+            budget, monthly_remaining = await self._remote_budget_for_project(
+                run.project_id, user_id=resume_user
             )
             job = RunJob(
                 run_id=approval.run_id,
@@ -263,13 +305,17 @@ class RunManager:
                 user_id=resume_user,
                 prompt=run.prompt,
                 principal_token=token,
+                model_id=resume_model_id,
+                monthly_remaining_tokens=monthly_remaining,
                 resume_approval_id=approval_id,
-                budget=await self._remote_budget_for_project(run.project_id),
+                budget=budget,
                 idempotency_key=f"run:{approval.run_id}:resume:{approval_id}",
             )
             await self._enqueue_remote(job)
         else:
-            self._spawn(approval.run_id, approval_id, user_id=resume_user)
+            self._spawn(
+                approval.run_id, approval_id, user_id=resume_user, model_id=resume_model_id
+            )
         resolved = await self.store.get_approval(approval_id)
         assert resolved is not None
         if status == "rejected":

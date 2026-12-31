@@ -9,6 +9,7 @@ from redis.exceptions import ResponseError
 from vernier_contracts.streams import (
     CHANNEL_PLUGINS_RELOADED,
     CHANNEL_RUN_EVENTS_PREFIX,
+    CHANNEL_SETTINGS_UPDATED,
     GROUP_CORE_WORKERS,
     GROUP_HARNESS_WORKERS,
     GROUP_REFLECTOR_WORKERS,
@@ -24,6 +25,7 @@ from vernier_contracts.streams import (
 __all__ = [
     "CHANNEL_PLUGINS_RELOADED",
     "CHANNEL_RUN_EVENTS_PREFIX",
+    "CHANNEL_SETTINGS_UPDATED",
     "GROUP_CORE_WORKERS",
     "GROUP_HARNESS_WORKERS",
     "GROUP_REFLECTOR_WORKERS",

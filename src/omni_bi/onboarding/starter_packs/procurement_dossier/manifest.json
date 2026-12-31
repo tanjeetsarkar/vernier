@@ -1,0 +1,71 @@
+{
+  "pack_id": "procurement_dossier",
+  "name": "Public Procurement & Investigative Dossier",
+  "tagline": "Spot threshold-splitting, single-bid clusters, and shared-director vendor networks.",
+  "description": "Pre-loaded with 180 municipal contract awards and a 3-page corporate registry extract demonstrating cross-source investigative synthesis.",
+  "persona": "Journalists & OSINT",
+  "default_project_name": "Procurement Investigation Dossier",
+  "report_title": "Municipal Procurement & Shell-Company Dossier",
+  "report_subject": "2024\u20132025 Municipal Vendor Contracts",
+  "trigger_keywords": [
+    "procurement",
+    "tender",
+    "vendor",
+    "contract",
+    "bid",
+    "shell company"
+  ],
+  "default_facets": [
+    "Threshold Clustering",
+    "Single-Bid Spend",
+    "Director Interlocks",
+    "Officer Approvals",
+    "Verification Gaps"
+  ],
+  "entity_types": [
+    "Vendor",
+    "Director",
+    "Officer",
+    "Address",
+    "Agency",
+    "Contract"
+  ],
+  "relation_types": [
+    "DIRECTED_BY",
+    "LOCATED_AT",
+    "APPROVED_BY",
+    "AWARDED_BY",
+    "SHARES_AGENT_WITH"
+  ],
+  "sample_files": [
+    {
+      "alias": "municipal_contracts",
+      "filename": "municipal_contracts_2024_2025.csv",
+      "kind": "csv",
+      "title": "Municipal Contracts 2024\u20132025"
+    },
+    {
+      "alias": "corporate_registry",
+      "filename": "corporate_registry_extract.pdf",
+      "kind": "pdf",
+      "title": "Corporate Registry Extract (PDF)"
+    }
+  ],
+  "playbooks": [
+    {
+      "slug": "shell-company-audit",
+      "name": "shell-company-audit",
+      "description": "Detect threshold-splitting, single-bid clustering, and shared-director vendor networks."
+    },
+    {
+      "slug": "officer-spend-review",
+      "name": "officer-spend-review",
+      "description": "Rank approving officers by sole-source share and flagged-vendor award volume."
+    }
+  ],
+  "suggested_prompts": [
+    "Which approving officers signed off on the most single-bid contracts just under $100k? Update the dossier.",
+    "Cross-check Apex Civic Works and Northstar Supply in the registry PDF \u2014 do they share directors or addresses?",
+    "Export this dossier as a PDF with the full Fact-Check Appendix for my editor."
+  ]
+}
